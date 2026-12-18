@@ -127,10 +127,10 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 
 ```bash
 fly launch --no-deploy --copy-config
-fly volumes create signalops_data --size 1
+fly volumes create signalops_data --size 1 --region iad
 fly secrets set SIGNALOPS_HASH_SALT=$(openssl rand -hex 16) TAVILY_API_KEY=... OPENAI_API_KEY=...
 fly deploy
-fly certs add signalops.example.com   # then add a CNAME record: signalops -> <app>.fly.dev
+fly certs add signalops.yourdomain.com   # then add a CNAME record: signalops -> <app>.fly.dev
 ```
 
 Before you share the link, check that `/api/health` returns `ok` and that one live run completes.

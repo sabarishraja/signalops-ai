@@ -110,7 +110,19 @@ async def clean_daily(workflow: Workflow) -> None:
 
 
 app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
+
+
+class HostCheck(TrustedHostMiddleware):
+    """Reject unknown Host headers, except on the health check: Fly probes it by the machine's private IP."""
+
+    async def __call__(self, scope, receive, send):  # type: ignore[no-untyped-def]
+        if scope["type"] == "http" and scope["path"] == "/api/health":
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
+
+
+app.add_middleware(HostCheck, allowed_hosts=allowed_hosts())
 
 
 @app.middleware("http")

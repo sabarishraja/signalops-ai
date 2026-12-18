@@ -199,3 +199,8 @@ def test_allowed_hosts_from_dotenv_apply_to_the_app(tmp_path):
     env = {key: value for key, value in __import__("os").environ.items() if key != "SIGNALOPS_ALLOWED_HOSTS"}
     output = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, env=env, check=True).stdout
     assert "dotenv-host.example" in output
+
+
+def test_health_check_answers_any_host_but_other_routes_do_not(client):
+    assert client.get("/api/health", headers={"Host": "172.19.44.201:8080"}).status_code == 200
+    assert client.get("/api/settings", headers={"Host": "172.19.44.201:8080"}).status_code == 400

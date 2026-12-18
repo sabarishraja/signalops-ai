@@ -1,6 +1,6 @@
 # Fly.io deployment for the public demo. See "Deploying to Fly.io" in the README.
 app = "signalops"
-primary_region = "ord"
+primary_region = "iad"
 
 [build]
   dockerfile = "Dockerfile"
