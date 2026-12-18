@@ -1,0 +1,36 @@
+# Fly.io deployment for the public demo. See "Deploying to Fly.io" in the README.
+app = "signalops"
+primary_region = "ord"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  SIGNALOPS_PUBLIC = "1"
+  SIGNALOPS_TRUST_PROXY = "1"
+  SIGNALOPS_MAX_CONCURRENT_RUNS = "3"
+  SIGNALOPS_ALLOWED_HOSTS = "signalops.sabarishraja.com,signalops.fly.dev,localhost,127.0.0.1"
+  PORT = "8080"
+
+[[mounts]]
+  source = "signalops_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

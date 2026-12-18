@@ -1,0 +1,278 @@
+﻿"""Validated API and workflow records."""
+
+from datetime import UTC, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Mode = Literal["demo", "live"]
+Channel = Literal["email", "linkedin", "cold_call", "follow_up", "objections", "handoff"]
+RunStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled"]
+StepStatus = Literal["running", "completed", "failed", "awaiting_review"]
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class CampaignInput(Record):
+    name: str = Field(min_length=1, max_length=100)
+    industry: str = Field(default="Any industry", max_length=100)
+    geography: str = Field(default="Any geography", max_length=100)
+    company_size: str = Field(default="Any size", max_length=60)
+    product_focus: str = Field(default="Any product", max_length=100)
+    account_limit: int = Field(default=6, ge=1, le=12)
+    mode: Mode = "demo"
+    companies: list[str] = Field(default_factory=list, max_length=20)
+    urls: list[str] = Field(default_factory=list, max_length=20)
+    technology_interests: str | list[str] = ""
+    objective: str = Field(default="Find accounts worth a discovery conversation", max_length=500)
+    seller_profile: str = Field(default="kong", max_length=60)
+
+
+class Campaign(CampaignInput):
+    id: str
+    created_at: str
+    is_sample: bool = False
+    owner: str | None = None  # Hashed visitor id in public mode; never a raw address.
+
+
+class ImportInput(Record):
+    companies: list[str] = Field(default_factory=list, max_length=20)
+    urls: list[str] = Field(default_factory=list, max_length=20)
+
+
+class Candidate(Record):
+    name: str
+    domain: str
+    industry: str = "Unknown"
+    geography: str = "Unknown"
+    size: str = "Unknown"
+    description: str = "Company profile is unverified."
+    reason: str = "Imported by the user."
+    origin: str = "Imported"
+    urls: list[str] = Field(default_factory=list)
+
+
+class Evidence(Record):
+    id: str
+    title: str
+    url: str
+    excerpt: str
+    retrieved_at: str
+    source_type: str
+    published_at: str | None = None
+    simulated: bool = False
+    origin: str
+    category_hint: str | None = None
+
+
+class Signal(Record):
+    id: str
+    category: str
+    evidence_ids: list[str] = Field(min_length=1)
+    explanation: str
+    relevance: str
+    recency: str
+    confidence: Literal["High", "Medium", "Low"]
+    implication: str
+
+
+class PersonaTemplate(Record):
+    role: str
+    responsibilities: str
+    priorities: str
+    concerns: str
+    angle: str
+
+
+class Product(Record):
+    id: str
+    name: str
+    url: str
+    description: str
+    categories: list[str] = Field(min_length=1)
+    problem: str
+    value: str
+    question: str
+    disqualifier: str
+    personas: list[PersonaTemplate] = Field(default_factory=list)
+
+
+class SellerProfile(Record):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,59}$")
+    name: str
+    website: str
+    description: str
+    exclude_domains: list[str] = Field(default_factory=list)
+    discovery_topics: str
+    discovery_queries: list[str] = Field(min_length=1)
+    competitor_hint: str
+    products: list[Product] = Field(min_length=1)
+
+
+class Recommendation(Record):
+    product: str
+    product_id: str
+    url: str
+    signal_ids: list[str] = Field(min_length=1)
+    problem: str
+    value: str
+    confidence: Literal["High", "Medium", "Low"]
+    questions: list[str]
+    disqualifiers: list[str]
+
+
+class Persona(Record):
+    role: str
+    responsibilities: str
+    priorities: str
+    concerns: str
+    angle: str
+    questions: list[str]
+
+
+class ScorePart(Record):
+    label: str
+    points: int = Field(ge=0)
+    max: int = Field(gt=0)
+    reason: str
+
+
+LineKind = Literal["evidence", "seller", "ask", "unsupported"]
+
+
+class LineCheck(Record):
+    """Where one line of a draft comes from: a stored source, the seller's own claim, or a question."""
+
+    text: str
+    kind: LineKind
+    evidence_id: str | None = None
+    note: str = ""
+
+
+class QualityReview(Record):
+    status: Literal["pass", "needs_review"]
+    score: int = Field(ge=0, le=100)
+    issues: list[str]
+    evidence_ids: list[str]
+    suggestions: list[str]
+    lines: list[LineCheck] = Field(default_factory=list)
+    rounds: int = 1
+
+
+class AgentMessage(Record):
+    agent: str
+    action: str
+    detail: str
+    at: str
+
+
+class DraftEdit(Record):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+class Draft(Record):
+    id: str
+    account_id: str
+    channel: Channel
+    body: str
+    status: Literal["pending", "approved"]
+    evidence_ids: list[str]
+    review: QualityReview
+    generated_body: str
+    version: int = 1
+    updated_at: str
+    approved_at: str | None = None
+
+
+class Action(Record):
+    next_step: str
+    reason: str
+    persona: str | None
+    product: str | None
+    gaps: list[str]
+
+
+class AccountSummary(Record):
+    id: str
+    campaign_id: str
+    name: str
+    domain: str
+    industry: str
+    description: str
+    mode: Mode
+    score: int = Field(default=0, ge=0, le=100)
+    priority: Literal["high", "medium", "low"] = "low"
+    product: str | None = None
+    strongest_signal: str | None = None
+    research_status: str = "pending"
+    outreach_status: str = "pending"
+    created_at: str
+    updated_at: str
+
+
+class Account(AccountSummary):
+    geography: str
+    size: str
+    discovery_reason: str
+    origin: str
+    urls: list[str]
+    evidence: list[Evidence] = Field(default_factory=list)
+    signals: list[Signal] = Field(default_factory=list)
+    recommendations: list[Recommendation] = Field(default_factory=list)
+    personas: list[Persona] = Field(default_factory=list)
+    score_breakdown: list[ScorePart] = Field(default_factory=list)
+    drafts: list[Draft] = Field(default_factory=list)
+    action: Action | None = None
+    research_notes: list[str] = Field(default_factory=list)
+
+
+class Step(Record):
+    id: str
+    name: str
+    account_id: str | None
+    status: StepStatus
+    started_at: str
+    finished_at: str | None = None
+    duration_ms: int | None = None
+    attempts: int = 1
+    summary: str = ""
+    error: str | None = None
+    inputs: dict[str, str | int] = Field(default_factory=dict)
+    outputs: dict[str, str | int] = Field(default_factory=dict)
+    trace: list[AgentMessage] = Field(default_factory=list)
+
+
+class Run(Record):
+    id: str
+    campaign_id: str
+    status: RunStatus
+    started_at: str
+    finished_at: str | None = None
+    steps: list[Step] = Field(default_factory=list)
+    cancellation_requested: bool = False
+
+
+class ResetResult(Record):
+    campaign_id: str
+    run_id: str
+
+
+def no_webhook() -> dict[str, bool | str | None]:
+    return {"configured": False, "last_status": None, "last_at": None}
+
+
+class Settings(Record):
+    mode: Mode
+    search_configured: bool
+    model_configured: bool
+    model: str | None
+    limits: dict[str, int]
+    products: list[Product]
+    sellers: list[SellerProfile]
+    webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())

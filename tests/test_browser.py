@@ -1,0 +1,313 @@
+import csv
+import io
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+pytest.importorskip("playwright", reason="Install requirements-dev.txt to run browser tests.")
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
+
+
+
+BROWSER_SERVER = """
+import sys
+import time
+
+import uvicorn
+from signalops import providers
+from signalops.models import Evidence
+
+
+def public_page(url, account_id):
+    assert url == "https://live-probe.example/announcement"
+    time.sleep(2)
+    return Evidence(
+        id=account_id + "-public", title="Public announcement",
+        url=url, excerpt="Live Probe announced a new AI product for its customers.",
+        retrieved_at="2026-12-07T19:00:00+00:00", source_type="Public webpage",
+        published_at="2026-12-01", origin="Controlled public fetch",
+    )
+
+
+providers.fetch_public_page = public_page
+providers.fetch_page_and_links = lambda url, account_id: (public_page(url, account_id), [])
+uvicorn.run("signalops.main:app", port=int(sys.argv[1]))
+"""
+
+
+@pytest.fixture(scope="module")
+def website(tmp_path_factory):
+    yield from serve(tmp_path_factory.mktemp("browser"), {})
+
+
+@pytest.fixture(scope="module")
+def public_website(tmp_path_factory):
+    yield from serve(tmp_path_factory.mktemp("public"), {"SIGNALOPS_PUBLIC": "1", "SIGNALOPS_HASH_SALT": "browser-test"})
+
+
+def serve(folder, extra):
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    env = os.environ | {
+        "SIGNALOPS_DB": str(folder / "browser.sqlite3"),
+        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", **extra,
+    }
+    with (folder / "server.log").open("w+", encoding="utf-8") as log:
+        with subprocess.Popen(
+            [sys.executable, "-c", BROWSER_SERVER, str(port)],
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        ) as process:
+            try:
+                with httpx.Client(timeout=0.5, trust_env=False) as client:
+                    for _ in range(100):
+                        try:
+                            if client.get(base_url + "/api/health").is_success:
+                                break
+                        except httpx.RequestError:
+                            pass
+                        if process.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                    else:
+                        raise AssertionError("Local server did not start")
+                if process.poll() is not None:
+                    log.seek(0)
+                    raise AssertionError(log.read())
+                yield base_url, folder / "browser.sqlite3"
+            finally:
+                process.terminate()
+
+
+@pytest.fixture
+def page(website):
+    yield from browse(website[0])
+
+
+@pytest.fixture
+def public_page(public_website):
+    yield from browse(public_website[0])
+
+
+def browse(base_url):
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(base_url=base_url, viewport={"width": 1440, "height": 1000})
+        page.set_default_timeout(7000)
+        remote = []
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def local_only(route):
+            if route.request.url.startswith(base_url + "/"):
+                route.continue_()
+            else:
+                remote.append(route.request.url)
+                route.abort()
+
+        page.route("**/*", local_only)
+        yield page
+        assert not errors, errors
+        assert not remote, remote
+        browser.close()
+
+
+def screenshot(page, name):
+    output = os.getenv("SIGNALOPS_SCREENSHOTS")
+    if output:
+        target = Path(output) / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        page.evaluate("window.scrollTo(0, 0)")
+        page.screenshot(path=target, full_page=False, animations="disabled", style="#toast { visibility: hidden }")
+
+
+def test_offline_demo_workflow(page):
+    page.goto("/")
+    expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
+    screenshot(page, "overview.png")
+    page.locator('nav a[href="#campaigns"]').click()
+    page.get_by_role("button", name=re.compile("run campaign", re.I)).first.click()
+    page.locator('nav a[href="#activity"]').click()
+    expect(page.get_by_test_id("agent-step").first).to_be_visible(timeout=12000)
+    expect(page.get_by_test_id("run-status")).to_have_count(2)
+    expect(page.get_by_test_id("run-status").first).to_have_text("Completed", timeout=12000)
+    screenshot(page, "activity.png")
+
+    page.locator('nav a[href="#accounts"]').click()
+    search = page.get_by_role("searchbox").first
+    search.fill("Aster")
+    expect(page.get_by_test_id("account-row")).to_have_count(1)
+    expect(page.get_by_role("link", name=re.compile("^Aster Relay"))).to_be_visible()
+    page.get_by_role("link", name=re.compile("^Aster Relay")).click()
+    expect(page.get_by_test_id("score-dimension")).to_have_count(6)
+    expect(page.get_by_text("Kong AI Gateway", exact=True).first).to_be_visible()
+    expect(page.get_by_role("heading", name="Buying signals", exact=True)).to_be_visible()
+    page.locator('button[data-action="show-evidence"]').first.click()
+    source = page.get_by_role("dialog")
+    expect(source).to_be_visible()
+    expect(source.get_by_text("Simulated source", exact=True)).to_be_visible()
+    expect(source.get_by_text(re.compile("announced the launch", re.I))).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(source).not_to_be_visible()
+    screenshot(page, "account.png")
+
+    page.get_by_role("link", name=re.compile("edit outreach|open studio", re.I)).first.click()
+    editor = page.locator("textarea").first
+    expect(editor).to_be_visible()
+    editor.fill(editor.input_value() + "\nThanks for considering.")
+    page.get_by_role("button", name=re.compile("save draft", re.I)).click()
+    approve = page.get_by_role("button", name=re.compile("approve draft", re.I))
+    expect(approve).to_be_enabled()
+    approve.click()
+    expect(page.get_by_text("Approved", exact=True).first).to_be_visible()
+    screenshot(page, "outreach.png")
+    page.reload()
+    expect(page.get_by_text("Approved", exact=True).first).to_be_visible()
+
+    with page.expect_download() as download_info:
+        page.get_by_text("Export approved CSV", exact=True).first.click()
+    download = download_info.value
+    reader = csv.reader(io.StringIO(Path(download.path()).read_text(encoding="utf-8-sig")))
+    assert any("Thanks for considering." in field for row in reader for field in row)
+
+
+def test_create_campaign_and_distinguish_modes(page):
+    page.goto("/#campaigns")
+    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
+    page.get_by_label(re.compile("campaign name", re.I)).fill("Browser validation campaign")
+    mode = page.get_by_label(re.compile("research mode", re.I))
+    expect(mode.locator("option")).to_have_count(2)
+    mode.select_option("live")
+    expect(mode).to_have_value("live")
+    page.get_by_role("button", name="Create campaign").click()
+    expect(page.get_by_role("alert")).to_contain_text("company domain or public research URL")
+    page.get_by_role("button", name="Use suggested public URLs").click()
+    expect(page.get_by_label("Public research URLs")).to_have_value(re.compile(r"^https://"))
+    mode.select_option("demo")
+    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
+    expect(page.get_by_text("Browser validation campaign", exact=True).first).to_be_visible()
+    page.locator('nav a[href="#settings"]').click()
+    expect(page.get_by_text(re.compile("demo|fixture", re.I)).first).to_be_visible()
+
+
+def test_line_by_line_sources_and_agent_trace(page):
+    page.goto("/#outreach")
+    lines = page.get_by_test_id("draft-line")
+    expect(page.get_by_role("heading", name="Line by line", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile(r"claim lines traced"))).to_be_visible()
+    expect(lines.filter(has_text="Source").first).to_be_visible()
+    lines.filter(has_text="Source").first.locator('button[data-action="show-evidence"]').click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.locator('nav a[href="#activity"]').click()
+    step = page.get_by_test_id("agent-step").filter(has_text="Outreach Generation").first
+    step.locator("summary").click()
+    trace = step.get_by_test_id("agent-trace")
+    expect(trace).to_contain_text("Writer")
+    expect(trace).to_contain_text("Fact-checker")
+
+
+def test_campaign_uses_selected_seller_profile(page):
+    page.goto("/#campaigns")
+    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
+    page.get_by_label(re.compile("campaign name", re.I)).fill("Lumen prospects")
+    seller = page.get_by_label("Seller profile")
+    expect(seller).to_have_value("kong")
+    focus = page.get_by_label("Product focus")
+    expect(focus.locator("option", has_text="Kong Gateway")).to_have_count(1)
+    seller.select_option("lumen")
+    expect(focus.locator("option", has_text="Lumen Traces")).to_have_count(1)
+    expect(focus.locator("option", has_text="Kong Gateway")).to_have_count(0)
+    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
+    card = page.locator("article.campaign-card", has_text="Lumen prospects")
+    expect(card).to_contain_text("Lumen Telemetry (fictional example)")
+    page.locator('nav a[href="#settings"]').click()
+    expect(page.get_by_role("heading", name="Kong", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Lumen Telemetry (fictional example)", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Lumen AI Observability", exact=True)).to_be_visible()
+
+
+def test_public_banner_shows_runs_left(public_page):
+    public_page.goto("/")
+    expect(public_page.get_by_role("status").filter(has_text="Public demo")).to_have_text(
+        "Public demo · data resets daily · live runs left today: 3"
+    )
+    public_page.locator('nav a[href="#settings"]').click()
+    expect(public_page.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
+    expect(public_page.get_by_role("button", name="Reset demo")).to_have_count(0)
+
+
+def test_settings_shows_integrations(page):
+    page.goto("/#settings")
+    panel = page.locator("section, article, div.panel").filter(has=page.get_by_role("heading", name="Integrations", exact=True)).first
+    expect(panel).to_contain_text("Webhook")
+    expect(panel).to_contain_text("Not configured")
+    expect(panel).to_contain_text("SIGNALOPS_WEBHOOK_URL")
+
+
+def test_mobile_navigation_stays_in_viewport(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/")
+    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.get_by_role("button", name="Toggle navigation").click()
+    page.locator('nav a[href="#accounts"]').click()
+    expect(page.get_by_role("heading", name="Accounts", exact=True)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_live_shortcut_launches_a_fresh_run_and_opens_scoped_results(page):
+    page.goto("/")
+    page.get_by_role("button", name="Run live research", exact=True).click()
+    source_urls = page.get_by_label("Public research URLs")
+    expect(source_urls).to_have_value(re.compile(r"^https://"))
+    source_urls.fill("https://live-probe.example/announcement")
+    with page.expect_request(lambda request: request.url.endswith("/api/campaigns") and request.method == "POST") as submitted:
+        page.get_by_role("button", name="Start live run").click()
+    payload = submitted.value.post_data_json
+    assert payload["mode"] == "live"
+    assert payload["urls"] == ["https://live-probe.example/announcement"]
+
+    expect(page.get_by_role("heading", name="Agent Activity")).to_be_visible()
+    expect(page.get_by_text("Fetching public sources", exact=False).first).to_be_visible()
+    expect(page.get_by_test_id("run-status").first).to_have_text("Completed", timeout=12000)
+    page.get_by_role("link", name="View researched accounts").first.click()
+    expect(page.get_by_test_id("account-row")).to_have_count(1)
+    page.get_by_role("link", name=re.compile(r"live-probe\.example")).click()
+    page.locator('button[data-action="show-evidence"]').first.click()
+    source = page.get_by_role("dialog")
+    expect(source.get_by_text("Public source", exact=True)).to_be_visible()
+    expect(source.get_by_role("link", name="Open public source")).to_have_attribute(
+        "href", "https://live-probe.example/announcement"
+    )
+
+
+def test_repair_existing_failed_campaign_in_activity(page, website):
+    from signalops.models import CampaignInput, Run, now
+    from signalops.store import Store
+
+    _, database = website
+    store = Store(database)
+    campaign = store.create_campaign(CampaignInput(name="AI platform teams", mode="live"))
+    stamp = now()
+    run = Run(id="legacy-failed-campaign", campaign_id=campaign.id, started_at=stamp, finished_at=stamp, status="failed")
+    with store.connect(write=True) as connection:
+        store.write_run(connection, run)
+
+    page.goto("/#activity")
+    page.get_by_role("button", name="Add research sources").first.click()
+    page.get_by_label("Public research URLs").fill("https://live-probe.example/announcement")
+    page.get_by_role("button", name="Save sources and retry").click()
+    expect(page.get_by_test_id("run-status").first).to_have_text("Completed", timeout=12000)
+    assert store.campaign(campaign.id).urls == ["https://live-probe.example/announcement"]
+    assert store.run(run.id).status == "completed"

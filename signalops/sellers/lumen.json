@@ -1,0 +1,64 @@
+{
+  "id": "lumen",
+  "name": "Lumen Telemetry (fictional example)",
+  "website": "https://example.com/",
+  "description": "A fictional observability and platform-engineering vendor, included to show how any seller can be described. Not a real company.",
+  "exclude_domains": [],
+  "discovery_topics": "observability, reliability and platform engineering",
+  "discovery_queries": [
+    "{who}{where} announce launch of AI features in production",
+    "{who}{where} engineering blog {topics} incident reliability",
+    "{who}{where} migrating to microservices Kubernetes observability",
+    "{who}{where} multi-cloud expansion platform engineering",
+    "{who}{where} hiring site reliability platform engineers 2026"
+  ],
+  "competitor_hint": "observability and monitoring vendors",
+  "products": [
+    {
+      "id": "traces",
+      "name": "Lumen Traces",
+      "url": "https://example.com/lumen/traces",
+      "description": "Distributed tracing across services, clusters and clouds.",
+      "categories": ["microservices", "kubernetes", "multi_cloud", "modernization"],
+      "problem": "Request paths may become hard to follow as services and clusters multiply.",
+      "value": "Follow a request across services and environments from one view.",
+      "question": "How do teams find the service behind a slow or failing request today?",
+      "disqualifier": "The application is a single service with adequate logging and no migration planned.",
+      "personas": [
+        {"role": "Site Reliability Engineering Manager", "responsibilities": "Owns uptime, incident response and service-level objectives.", "priorities": "Faster incident resolution.", "concerns": "Another agent to deploy and maintain.", "angle": "Ask how long it takes to find the failing service during an incident."},
+        {"role": "Director of Platform Engineering", "responsibilities": "Sets shared platform standards across teams.", "priorities": "Consistent tooling across clusters.", "concerns": "Tool sprawl and migration effort.", "angle": "Ask which teams still run their own tracing setup."}
+      ]
+    },
+    {
+      "id": "ai-observability",
+      "name": "Lumen AI Observability",
+      "url": "https://example.com/lumen/ai",
+      "description": "Monitor latency, cost and errors of model calls in production.",
+      "categories": ["ai_launch", "ai_scale", "ai_hiring"],
+      "problem": "New AI features may ship without visibility into model latency, cost or failures.",
+      "value": "Track every model call's latency, cost and errors alongside the rest of the stack.",
+      "question": "How do teams see the cost and latency of model calls in production?",
+      "disqualifier": "AI usage is experimental, low-volume and not customer-facing."
+    ,
+      "personas": [
+        {"role": "Head of AI", "responsibilities": "Owns AI product delivery.", "priorities": "Reliable AI launches.", "concerns": "Slowing down experimentation.", "angle": "Ask how the team catches model regressions after launch."},
+        {"role": "VP of Engineering", "responsibilities": "Sets engineering priorities and budget.", "priorities": "Predictable AI spend.", "concerns": "Cost of yet another tool.", "angle": "Ask how AI spend is attributed to features today."}
+      ]
+    },
+    {
+      "id": "developer-insights",
+      "name": "Lumen Developer Insights",
+      "url": "https://example.com/lumen/developer",
+      "description": "API usage and error analytics for platform and developer-experience teams.",
+      "categories": ["api_expansion", "developer_platform", "platform_hiring"],
+      "problem": "Growing public APIs may hide which partners and endpoints are failing.",
+      "value": "See API usage, errors and latency per partner and endpoint.",
+      "question": "How do teams learn that a partner integration is failing?",
+      "disqualifier": "The company has no external API consumers.",
+      "personas": [
+        {"role": "API Platform Lead", "responsibilities": "Owns API publishing and partner onboarding.", "priorities": "Partner reliability.", "concerns": "Instrumentation effort.", "angle": "Ask how partner-facing errors are detected today."},
+        {"role": "Developer Experience Lead", "responsibilities": "Owns documentation and developer onboarding.", "priorities": "Developer adoption.", "concerns": "Data without clear actions.", "angle": "Ask which signals show a developer is stuck."}
+      ]
+    }
+  ]
+}

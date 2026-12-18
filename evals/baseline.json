@@ -1,0 +1,6 @@
+{
+  "about": "Minimum offline (rules) scores, rounded down from the measured values. CI fails below these. Raise them when accuracy improves; never lower them to make a change pass. Never tune rules on the holdout set.",
+  "signals": {"precision": 1.0, "recall": 0.77},
+  "lines": {"accuracy": 0.93, "unsupported_caught": 1.0},
+  "holdout": {"precision": 0.73, "recall": 0.64}
+}

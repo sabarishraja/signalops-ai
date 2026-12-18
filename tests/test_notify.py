@@ -1,0 +1,113 @@
+import hashlib
+import hmac
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from signalops import notify
+from tests.test_api import accounts, campaign_run, checked
+
+
+class Recorder:
+    def __init__(self, fail=0):
+        self.calls = []
+        self.fail = fail
+
+    def __call__(self, url, content=None, headers=None, timeout=None):
+        self.calls.append({"url": url, "body": json.loads(content), "headers": headers})
+        if self.fail:
+            self.fail -= 1
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+
+@pytest.fixture
+def hooked(tmp_path, monkeypatch):
+    def make(url="https://hooks.example.com/in", secret="s3cret", fail=0):
+        monkeypatch.setenv("SIGNALOPS_DB", str(tmp_path / "hook.sqlite3"))
+        monkeypatch.setenv("SIGNALOPS_WEBHOOK_URL", url)
+        monkeypatch.setenv("SIGNALOPS_WEBHOOK_SECRET", secret)
+        recorder = Recorder(fail)
+        monkeypatch.setattr(notify.httpx, "post", recorder)
+        from signalops.main import app
+
+        return TestClient(app), recorder
+    return make
+
+
+def approve_top(client):
+    campaign_id = campaign_run(client)
+    top = accounts(client, campaign_id)[0]
+    draft = checked(client.get(f"/api/accounts/{top['id']}"))["drafts"][0]
+    return checked(client.post(f"/api/drafts/{draft['id']}/approve")), top
+
+
+def test_approval_posts_signed_event_with_sources(hooked):
+    client, recorder = hooked()
+    with client:
+        draft, top = approve_top(client)
+    assert len(recorder.calls) == 1
+    call = recorder.calls[0]
+    body = call["body"]
+    assert body["event"] == "draft.approved"
+    assert body["account"]["domain"] == top["domain"]
+    assert body["draft"]["body"] == draft["body"]
+    assert body["draft"]["sources"] and body["draft"]["sources"][0]["url"].startswith("https://")
+    assert body["draft"]["lines_traced"] <= body["draft"]["claim_lines"]
+    raw = json.dumps(body, separators=(",", ":"), sort_keys=True).encode()
+    expected = "sha256=" + hmac.new(b"s3cret", raw, hashlib.sha256).hexdigest()
+    assert call["headers"]["X-SignalOps-Signature"] == expected
+
+
+def test_reapproval_does_not_post_twice(hooked):
+    client, recorder = hooked()
+    with client:
+        draft, _ = approve_top(client)
+        checked(client.post(f"/api/drafts/{draft['id']}/approve"))
+    assert len(recorder.calls) == 1
+
+
+def test_slack_urls_get_a_text_message(hooked):
+    client, recorder = hooked(url="https://hooks.slack.com/services/T/B/X")
+    with client:
+        approve_top(client)
+    assert set(recorder.calls[0]["body"]) == {"text"}
+    assert "approved" in recorder.calls[0]["body"]["text"]
+
+
+def test_failed_delivery_retries_once_and_never_blocks_approval(hooked):
+    client, recorder = hooked(fail=5)
+    with client:
+        draft, _ = approve_top(client)
+        status = checked(client.get("/api/settings"))["webhook"]
+    assert draft["status"] == "approved"
+    assert len(recorder.calls) == 2
+    assert status == {"configured": True, "last_status": "failed", "last_at": status["last_at"]}
+
+
+def test_test_endpoint_and_settings_status(hooked):
+    client, recorder = hooked()
+    with client:
+        checked(client.post("/api/integrations/webhook/test"))
+        status = checked(client.get("/api/settings"))["webhook"]
+    assert recorder.calls[0]["body"]["event"] == "test"
+    assert status["last_status"] == "delivered"
+
+
+def test_webhook_disabled_in_public_mode(hooked, monkeypatch):
+    monkeypatch.setenv("SIGNALOPS_PUBLIC", "1")
+    monkeypatch.setenv("SIGNALOPS_HASH_SALT", "x")
+    client, recorder = hooked()
+    with client:
+        assert client.post("/api/integrations/webhook/test").status_code == 404
+        approve_top(client)
+        assert checked(client.get("/api/settings"))["webhook"]["configured"] is False
+    assert recorder.calls == []
+
+
+def test_webhook_must_be_https(monkeypatch):
+    monkeypatch.setenv("SIGNALOPS_WEBHOOK_URL", "http://hooks.example.com/in")
+    with pytest.raises(ValueError, match="https"):
+        notify.Webhook.from_env()

@@ -1,0 +1,366 @@
+"""Persistent, finite campaign orchestration and stage replay."""
+
+import logging
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from uuid import uuid4
+
+from . import agents, crew
+from .models import Account, AgentMessage, Campaign, Candidate, Run, RunStatus, SellerProfile, Step, now
+from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
+from .store import Store, identifier
+
+LOG = logging.getLogger("signalops.workflow")
+CREATED = "Campaign created"
+DISCOVERY = "Account Discovery"
+RESEARCH = "Company Research"
+SIGNALS = "Buying Signal Detection"
+PRODUCT = "Product Matching"
+PERSONA = "Persona Intelligence"
+OUTREACH = "Outreach Generation"
+QUALITY = "Quality Verification"
+STRATEGY = "Strategy and Prioritization"
+HUMAN = "Human Review"
+STAGES = (RESEARCH, SIGNALS, PRODUCT, PERSONA, OUTREACH, QUALITY, STRATEGY, HUMAN)
+
+
+class WorkflowConflict(ValueError):
+    """A local operation conflicts with a queued or active campaign run."""
+
+
+class SiteBusy(WorkflowConflict):
+    """The site-wide limit of concurrent runs is reached."""
+
+
+@dataclass
+class StageResult:
+    summary: str
+    outputs: dict[str, int | str] = field(default_factory=dict)
+    account: Account | None = None
+    candidates: list[Candidate] | None = None
+    trace: list[AgentMessage] = field(default_factory=list)
+
+
+class Workflow:
+    def __init__(
+        self, store: Store, sellers: dict[str, SellerProfile], live: LiveResearch, model: OpenAIClassifier | None,
+        max_concurrent: int = 1,
+    ) -> None:
+        self.store = store
+        self.max_concurrent = max_concurrent
+        self.sellers = sellers
+        self.live = live
+        self.model = model
+        self.demo = DemoResearch()
+
+    def seller(self, campaign: Campaign) -> SellerProfile:
+        return self.sellers.get(campaign.seller_profile) or self.sellers["kong"]
+
+    def provider(self, campaign: Campaign) -> ResearchProvider:
+        if campaign.mode == "demo":
+            return self.demo
+        return self.live
+
+    def enqueue(self, campaign_id: str, retry_id: str | None = None) -> Run:
+        try:
+            with self.store.connect(write=True) as connection:
+                campaign = self.store.read_campaign(connection, campaign_id)
+                if campaign is None:
+                    raise KeyError(campaign_id)
+                if campaign.mode == "live":
+                    self.live.require_discovery_input(campaign)
+                if self.active(connection, campaign_id):
+                    raise WorkflowConflict("This campaign is already running. Wait or cancel it before starting it again.")
+                running = connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
+                if running >= self.max_concurrent:
+                    raise SiteBusy("A campaign is already running. Wait or cancel it before starting another.")
+                if retry_id:
+                    run = self.store.read_run(connection, retry_id)
+                    if run is None:
+                        raise KeyError(retry_id)
+                    latest = connection.execute(
+                        "SELECT id FROM runs WHERE campaign_id=? ORDER BY rowid DESC LIMIT 1", (campaign_id,)
+                    ).fetchone()
+                    if run.status not in ("failed", "partial", "cancelled") or latest[0] != retry_id:
+                        raise WorkflowConflict("Retry the latest failed or cancelled run, or start a new campaign run.")
+                    run.status = "queued"
+                    run.finished_at = None
+                    run.cancellation_requested = False
+                else:
+                    run = Run(id=str(uuid4()), campaign_id=campaign_id, status="queued", started_at=now())
+                self.store.write_run(connection, run)
+                return run
+        except sqlite3.IntegrityError as exc:
+            raise WorkflowConflict("A campaign is already running. Wait or cancel it before starting another.") from exc
+
+    def cancel(self, run_id: str) -> Run:
+        with self.store.connect(write=True) as connection:
+            run = self.store.read_run(connection, run_id)
+            if run is None:
+                raise KeyError(run_id)
+            if run.status in ("queued", "running"):
+                run.cancellation_requested = True
+                self.store.write_run(connection, run)
+            return run
+
+    def active(self, connection: sqlite3.Connection, campaign_id: str | None = None) -> bool:
+        if campaign_id is None:
+            row = connection.execute("SELECT 1 FROM runs WHERE status IN ('queued', 'running')").fetchone()
+        else:
+            row = connection.execute(
+                "SELECT 1 FROM runs WHERE campaign_id=? AND status IN ('queued', 'running')", (campaign_id,)
+            ).fetchone()
+        return row is not None
+
+    def execute(self, run_id: str) -> None:
+        with self.store.connect(write=True) as connection:
+            run = self.store.read_run(connection, run_id)
+            if run is None or run.status != "queued":
+                return
+            campaign = self.store.read_campaign(connection, run.campaign_id)
+            run.status = "running"
+            self.store.write_run(connection, run)
+        if not campaign:
+            return
+        try:
+            if not self.run_stage(run_id, campaign, CREATED):
+                self.finish(run_id, "failed")
+                return
+            if not self.run_stage(run_id, campaign, DISCOVERY):
+                self.finish(run_id, "failed")
+                return
+            accounts = self.store.accounts(campaign.id)
+            with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="signalops-account") as workers:
+                outcomes = list(workers.map(lambda item: self.run_account(run_id, campaign, item.id), accounts))
+            outcome: RunStatus
+            if all(outcomes):
+                outcome = "completed"
+            elif any(outcomes):
+                outcome = "partial"
+            else:
+                outcome = "failed"
+            self.finish(run_id, outcome)
+        except Exception as exc:
+            LOG.error("Campaign worker stopped unexpectedly (%s).", type(exc).__name__)
+            self.finish(run_id, "failed")
+
+    def run_account(self, run_id: str, campaign: Campaign, account_id: str) -> bool:
+        for stage in STAGES:
+            if not self.run_stage(run_id, campaign, stage, account_id):
+                return False
+        return True
+
+    def finish(self, run_id: str, outcome: RunStatus) -> None:
+        with self.store.connect(write=True) as connection:
+            run = self.store.read_run(connection, run_id)
+            if run is None:
+                return
+            run.status = "cancelled" if run.cancellation_requested else outcome
+            run.finished_at = now()
+            self.store.write_run(connection, run)
+
+    def run_stage(self, run_id: str, campaign: Campaign, stage: str, account_id: str | None = None) -> bool:
+        step_id = identifier(run_id, stage, account_id or "campaign")
+        with self.store.connect(write=True) as connection:
+            run = self.store.read_run(connection, run_id)
+            if run is None or run.cancellation_requested:
+                return False
+            prior = next((item for item in run.steps if item.id == step_id), None)
+            if prior and prior.status in ("completed", "awaiting_review"):
+                return True
+            step = Step(
+                id=step_id, name=stage, account_id=account_id, status="running", started_at=now(),
+                attempts=prior.attempts + 1 if prior else 1,
+                summary="Fetching public sources." if stage == RESEARCH and campaign.mode == "live" else "",
+                inputs={"mode": campaign.mode, "campaign_id": campaign.id, "account_limit": campaign.account_limit},
+            )
+            if account_id:
+                step.inputs["account_id"] = account_id
+            self.store.write_step(connection, run_id, step)
+        started = time.perf_counter()
+        try:
+            result = self.compute(campaign, stage, account_id)
+            step.duration_ms = round((time.perf_counter() - started) * 1000)
+            step.finished_at = now()
+            step.summary = result.summary
+            step.outputs = result.outputs
+            step.trace = result.trace
+            step.status = "awaiting_review" if stage == HUMAN else "completed"
+            with self.store.connect(write=True) as connection:
+                if result.candidates is not None:
+                    count = self.persist_candidates(connection, campaign, result.candidates)
+                    step.summary = f"{count} unique account(s) in this campaign."
+                    step.outputs["accounts"] = count
+                if result.account:
+                    self.store.write_account(connection, result.account)
+                    if stage in (RESEARCH, OUTREACH, QUALITY):
+                        for draft in result.account.drafts:
+                            self.store.write_draft(connection, draft)
+                self.store.write_step(connection, run_id, step)
+            return True
+        except Exception as exc:
+            if isinstance(exc, ProviderError):
+                step.error = str(exc)
+            else:
+                LOG.error("Stage %s failed (%s).", stage, type(exc).__name__)
+                step.error = "This stage could not finish. Retry the run after checking inputs and provider settings."
+            step.summary = ""
+            step.status = "failed"
+            step.duration_ms = round((time.perf_counter() - started) * 1000)
+            step.finished_at = now()
+            with self.store.connect(write=True) as connection:
+                if stage == RESEARCH and account_id:
+                    account = self.store.read_account(connection, account_id)
+                    if account:
+                        account.research_status = "failed"
+                        account.research_notes = [step.error]
+                        self.store.write_account(connection, account)
+                self.store.write_step(connection, run_id, step)
+            return False
+
+    @staticmethod
+    def coverage(account: Account) -> tuple[int, int]:
+        traced = claims = 0
+        for draft in account.drafts:
+            done, total = agents.coverage(draft.review.lines)
+            traced, claims = traced + done, claims + total
+        return traced, claims
+
+    @staticmethod
+    def unique_candidates(campaign: Campaign, candidates: list[Candidate]) -> list[Candidate]:
+        unique: dict[str, Candidate] = {}
+        for candidate in candidates:
+            if candidate.domain in unique:
+                previous = unique[candidate.domain]
+                previous.urls = list(dict.fromkeys([*previous.urls, *candidate.urls]))
+            elif len(unique) < campaign.account_limit:
+                unique[candidate.domain] = candidate
+        return list(unique.values())
+
+    def persist_candidates(self, connection: sqlite3.Connection, campaign: Campaign, candidates: list[Candidate]) -> int:
+        count = connection.execute("SELECT COUNT(*) FROM accounts WHERE campaign_id=?", (campaign.id,)).fetchone()[0]
+        for item in candidates:
+            account_id = identifier(campaign.id, item.domain)
+            account = self.store.read_account(connection, account_id)
+            if account:
+                account.urls = list(dict.fromkeys([*item.urls, *account.urls]))
+            elif count < campaign.account_limit:
+                account = Account(
+                    id=account_id, campaign_id=campaign.id, name=item.name, domain=item.domain, industry=item.industry,
+                    description=item.description, mode=campaign.mode, geography=item.geography, size=item.size,
+                    discovery_reason=item.reason, origin=item.origin, urls=item.urls, created_at=now(), updated_at=now(),
+                )
+                count += 1
+            else:
+                continue
+            self.store.write_account(connection, account)
+        return count
+
+    def compute(self, campaign: Campaign, stage: str, account_id: str | None) -> StageResult:
+        provider = self.provider(campaign)
+        if stage == CREATED:
+            return StageResult(f"{campaign.name} is ready for {campaign.mode} research.", {"mode": campaign.mode})
+        if stage == DISCOVERY:
+            discovered = provider.discover(campaign)
+            if campaign.mode == "demo" and not campaign.companies and not campaign.urls:
+                focus = campaign.product_focus.casefold()
+                product = next((item for item in self.seller(campaign).products if focus in {item.id.casefold(), item.name.casefold()}), None)
+                if product:
+                    by_domain = {
+                        row["domain"]: sum(source[5] in product.categories for source in row["sources"])
+                        for row in self.demo.fixtures
+                    }
+                    discovered.sort(key=lambda item: -by_domain.get(item.domain, 0))
+            candidates = self.unique_candidates(campaign, discovered)
+            return StageResult(f"{len(candidates)} unique account(s) selected.", {"accounts": len(candidates)}, candidates=candidates)
+        account = self.store.account(account_id or "")
+        if account is None:
+            raise ProviderError("The selected account no longer exists.")
+        if stage == RESEARCH:
+            account.evidence, account.research_notes = provider.research(account)
+            account.research_status = "researched"
+            account.signals = []
+            account.recommendations = []
+            account.personas = []
+            account.score = 0
+            account.priority = "low"
+            account.score_breakdown = []
+            account.product = None
+            account.strongest_signal = None
+            account.action = None
+            for draft in account.drafts:
+                draft.status = "pending"
+                draft.approved_at = None
+                draft.updated_at = now()
+                draft.review.status = "needs_review"
+                draft.review.issues = ["Research was refreshed. Regenerate and verify before approving."]
+                draft.review.score = 0
+            summary = f"{len(account.evidence)} source record(s) collected"
+            if account.research_notes:
+                summary += f" with {len(account.research_notes)} research note(s)"
+            return StageResult(summary + ".", {"evidence_collected": len(account.evidence)}, account)
+        if stage == SIGNALS:
+            votes = None
+            provider_failure = ""
+            if campaign.mode == "live" and self.model and account.evidence:
+                try:
+                    votes = self.model.classify(account.evidence, list(agents.RULES))
+                except ProviderError as exc:
+                    provider_failure = str(exc)
+                    account.research_notes.append(provider_failure)
+            account.signals = agents.detect_signals(account, votes)
+            summary = f"{len(account.signals)} evidence-backed signal(s)."
+            if provider_failure:
+                summary += " Model unavailable. Deterministic classification used."
+            return StageResult(summary, {
+                "signals": len(account.signals),
+                "classifier": "schema-validated model and rules" if votes is not None else "rules",
+            }, account)
+        if stage == PRODUCT:
+            account.recommendations = agents.match_products(account, campaign, self.seller(campaign).products)
+            return StageResult(
+                f"{len(account.recommendations)} product hypothesis(es).",
+                {"recommendations": len(account.recommendations)}, account,
+            )
+        if stage == PERSONA:
+            account.personas = agents.recommend_personas(account, self.seller(campaign).products)
+            return StageResult(f"{len(account.personas)} role suggestion(s).", {"personas": len(account.personas)}, account)
+        if stage == OUTREACH:
+            writer: crew.Writer = crew.TemplateWriter()
+            checker: crew.Checker = crew.RuleChecker()
+            # Model agents only where research is real and found something to say; demos stay free, and an
+            # account without a recommendation gets the template's "research first" note at no cost.
+            if campaign.mode == "live" and self.model and account.recommendations:
+                writer, checker = crew.ModelWriter(self.model), crew.ModelChecker(self.model)
+            account.drafts, trace = crew.run_crew(account, writer, checker)
+            traced, claims = self.coverage(account)
+            rounds = max(draft.review.rounds for draft in account.drafts)
+            return StageResult(
+                f"{len(account.drafts)} unsent drafts written and fact-checked in {rounds} round(s); "
+                f"{traced}/{claims} claim lines traced.",
+                {"drafts": len(account.drafts), "rounds": rounds, "lines_traced": traced, "claim_lines": claims},
+                account, trace=trace,
+            )
+        if stage == QUALITY:
+            for draft in account.drafts:
+                crew.recheck(draft, account)
+            passed = sum(draft.review.status == "pass" for draft in account.drafts)
+            traced, claims = self.coverage(account)
+            note = AgentMessage(
+                agent="Fact-checker", action="final check",
+                detail=f"Independent rule check: {passed}/{len(account.drafts)} drafts pass; {traced}/{claims} claim lines traced.",
+                at=now(),
+            )
+            return StageResult(
+                f"{passed}/{len(account.drafts)} passed the pre-approval checks; {traced}/{claims} claim lines traced.",
+                {"passed": passed, "lines_traced": traced, "claim_lines": claims}, account, trace=[note],
+            )
+        if stage == STRATEGY:
+            account.action = agents.prioritize(account, campaign)
+            return StageResult(
+                f"{account.score}/100 fit and {account.priority} priority.",
+                {"score": account.score, "priority": account.priority}, account,
+            )
+        return StageResult("Drafts are available for human review.", {"drafts_waiting": len(account.drafts)})

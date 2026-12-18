@@ -1,0 +1,158 @@
+# SignalOps AI
+
+[![CI](https://github.com/sabarishraja/signalops-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/sabarishraja/signalops-ai/actions/workflows/ci.yml)
+
+**Every line in your outreach traces to a source.**
+
+SignalOps researches target accounts from public sources, finds buying signals and drafts outreach. Every claim in a draft links back to the page it came from. Nothing is sent automatically: a person reviews, edits and approves each draft.
+
+It's built for founders who still do the selling, and for small GTM agencies who research accounts for several clients. Read the [case study](docs/case-study.md) for the design decisions and measured accuracy.
+
+![SignalOps AI overview with account rankings and agent status](docs/screenshots/overview.png)
+
+## How it works
+
+1. **Pick a seller and an audience.** A campaign names the seller profile (whose products you're selling) and filters such as industry, geography, company size, or a list of companies and URLs.
+2. **Discover and research.** The agents find candidate companies, then fetch public pages and recent news for each one. Every source is stored with its URL, excerpt and retrieval time.
+3. **Detect signals.** Rules find ten kinds of buying signals, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. An optional model can add signals, but only with an exact quote that it can tie to a stored source.
+4. **Match and prioritize.** Signals map to the seller's products, with a problem hypothesis, a discovery question, a disqualifier and the roles to contact. A six-part score ranks the accounts.
+5. **Draft, fact-check, revise.** An agent crew writes and checks the outreach. A **Writer** drafts six channels: email, LinkedIn, cold call, follow-up, objection handling and handoff. An independent **Fact-checker** then labels every line:
+   - **Source:** the line comes from a stored source, and links to it.
+   - **Seller claim:** the line restates the seller's product hypothesis.
+   - **Question or framing:** the line makes no claim.
+   - **No source:** nothing backs the line.
+
+   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
+6. **Review and export.** Edit, approve and export approved drafts as CSV or JSON for your CRM or sequencer.
+
+Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
+
+## Accuracy
+
+The claims are measured, not asserted. `evals/` holds labeled cases about fictional companies, including hard negatives: hedged plans, paused projects, other companies' news and prompt injection. `python -m signalops.evals` prints the report, and CI fails if a score drops below `evals/baseline.json`.
+
+Offline results (rules only, no model):
+
+| Measure | Dev set | Holdout |
+| --- | --- | --- |
+| Signal precision | 100% (45 excerpts) | **73%** (24 excerpts) |
+| Signal recall | 77% | **65%** |
+| Line attribution accuracy | 94% (33 lines) | n/a |
+| Unsupported lines caught | 100% | n/a |
+
+The dev set was used while fixing the rules. The holdout was written afterwards and is never used for tuning, so it's the fairer number.
+
+- **What the rules miss:** statements that skip the usual verbs ("now runs on Kubernetes"), and paraphrases. That gap is why live campaigns add a model as a second vote, with a verbatim quote required.
+- **What the rules wrongly count:** another company's launch, a reversed project from years ago, and a prompt-injection line.
+
+That's why every signal links to its source and a person approves every draft. To measure the model vote with your own key, run `python -m signalops.evals --model`. Reports are saved in `evals/results/`.
+
+## Seller profiles
+
+A seller profile is one JSON file. It holds the seller's name, website and description, the domains to leave out of discovery (the seller itself and its competitors), discovery search templates, and products. Each product lists:
+
+- the signal categories it answers
+- a problem hypothesis and the value it offers
+- a discovery question and a disqualifier
+- the personas who buy it
+
+Two profiles ship in `signalops/sellers/`:
+
+- **Kong:** API and AI gateways. This was the original use case.
+- **Lumen Telemetry:** a fictional observability vendor that shows how another seller is described.
+
+To add your own, put profiles in a folder and set `SIGNALOPS_SELLER_DIR` to it. They are validated at startup.
+
+## Run locally
+
+You need Python 3.11 or newer. The offline demo needs no API keys.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn signalops.main:app --host 127.0.0.1 --port 8784
+```
+
+Open <http://127.0.0.1:8784>. The first launch creates `data/signalops.sqlite3` and seeds a sample campaign of six fictional companies. **Settings → Reset demo** restores it.
+
+To try live research without keys, select **Run live research** on the Overview page. It fetches the prefilled public pages and walks them through every stage.
+
+Or run it with Docker:
+
+```bash
+docker build -t signalops .
+docker run -p 8080:8080 -v signalops-data:/data signalops
+```
+
+## Configuration
+
+Copy `.env.example` to `.env`. Every setting is optional.
+
+| Variable | Purpose |
+| --- | --- |
+| `TAVILY_API_KEY` | Search, for discovery from filters and for news about each account |
+| `OPENAI_API_KEY` | OpenAI-compatible key for company extraction and signal classification |
+| `OPENAI_MODEL` | Model ID, `gpt-4o-mini` by default when a key is set |
+| `OPENAI_BASE_URL` | OpenAI-compatible base URL, `https://api.openai.com/v1` by default |
+| `SIGNALOPS_DB` | SQLite file location |
+| `SIGNALOPS_SELLER_DIR` | Folder of extra seller profiles |
+| `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
+| `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
+
+### Send approved drafts to your stack
+
+When `SIGNALOPS_WEBHOOK_URL` is set, every newly approved draft is posted as a `draft.approved` event. The event carries:
+
+- the account: name, domain, score, priority and product
+- the draft body
+- its sources, with links and publication dates
+- its line coverage
+
+Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n, Zapier, Clay or your own service, gets JSON. Delivery happens after the approval response and retries once, and a failure never blocks an approval. **Settings → Integrations** shows the last delivery and can send a test event. Webhooks are turned off in public demo mode.
+
+### Public demo mode
+
+Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
+
+- **Spending limits:** live runs are limited to 3 per visitor and 30 for the whole site each UTC day (`SIGNALOPS_VISITOR_DAILY_RUNS`, `SIGNALOPS_SITE_DAILY_RUNS`). Offline demo runs are unlimited. Over the limit, the API returns HTTP 429.
+- **Concurrency:** each campaign runs one job at a time, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` jobs at once (3 by default).
+- **Visitor identity:** visitors are identified by a salted SHA-256 hash of their IP address, never the address itself. `SIGNALOPS_HASH_SALT` is required. With `SIGNALOPS_TRUST_PROXY=1`, the IP comes from the rightmost `X-Forwarded-For` entry.
+- **Ownership:** only a campaign's creator can run it or change its drafts. The sample campaign is shared.
+- **Cleanup:** visitor campaigns are deleted after 24 hours, and a "Public demo" banner shows the live runs left today.
+- **Allowed hosts:** set them with `SIGNALOPS_ALLOWED_HOSTS`.
+
+## Deploying to Fly.io
+
+`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request.
+
+```bash
+fly launch --no-deploy --copy-config
+fly volumes create signalops_data --size 1
+fly secrets set SIGNALOPS_HASH_SALT=$(openssl rand -hex 16) TAVILY_API_KEY=... OPENAI_API_KEY=...
+fly deploy
+fly certs add signalops.example.com   # then add a CNAME record: signalops -> <app>.fly.dev
+```
+
+Before you share the link, check that `/api/health` returns `ok` and that one live run completes.
+
+## Development
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m mypy signalops
+Get-ChildItem web/*.js | ForEach-Object { node --check $_.FullName }
+```
+
+CI runs the same checks and builds the Docker image on every push. The browser tests start a temporary loopback server with isolated storage and block external traffic. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+
+## Limits
+
+- **Sources:** live research sees only accessible public pages. It can miss pages rendered with JavaScript or blocked to crawlers, and public claims may be outdated.
+- **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
+- **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
+- **Not built yet:** native CRM sync (approved drafts reach a CRM through the webhook today), sending, user accounts and scheduled monitoring are on the roadmap.
+
+SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

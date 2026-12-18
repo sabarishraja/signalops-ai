@@ -1,0 +1,71 @@
+{
+  "about": "Fictional accounts. Each line is labeled with what a careful reviewer would say backs it: evidence (a stored source), seller (the seller profile's product claim), ask (a question or framing with no claim) or unsupported.",
+  "seller": "kong",
+  "cases": [
+    {
+      "id": "brightwell",
+      "name": "Brightwell",
+      "domain": "brightwell.example",
+      "evidence": [
+        "Brightwell today announced the launch of AI agents that resolve billing questions for its customers."
+      ],
+      "lines": [
+        {"text": "I saw a public update about your AI product launch.", "kind": "evidence"},
+        {"text": "Brightwell's agents handle billing questions for customers.", "kind": "evidence"},
+        {"text": "Your new support bots answer invoice questions for your customers.", "kind": "evidence", "note": "Paraphrase of the source."},
+        {"text": "New AI workloads may create model-access, routing, or usage-visibility gaps.", "kind": "seller"},
+        {"text": "Kong AI Gateway may help if that is an active priority.", "kind": "seller"},
+        {"text": "Bring model routing, access policies, and token usage visibility into a shared layer.", "kind": "seller"},
+        {"text": "How do teams control access to models and track usage across providers?", "kind": "ask"},
+        {"text": "Hi team,", "kind": "ask"},
+        {"text": "Thanks for considering.", "kind": "ask"},
+        {"text": "Looking forward to hearing from you.", "kind": "ask"},
+        {"text": "Your team doubled its support headcount last month.", "kind": "unsupported"},
+        {"text": "Brightwell saved 40 percent on support costs with its agents.", "kind": "unsupported"},
+        {"text": "I noticed Brightwell is migrating to microservices.", "kind": "unsupported"},
+        {"text": "Your CEO said AI is the top priority for 2027.", "kind": "unsupported"}
+      ]
+    },
+    {
+      "id": "pellucid",
+      "name": "Pellucid",
+      "domain": "pellucid.example",
+      "evidence": [
+        "Pellucid is expanding its public APIs to support new partner integrations.",
+        "Pellucid is hiring platform engineers to own CI and service templates."
+      ],
+      "lines": [
+        {"text": "Saw that Pellucid is expanding its public APIs for partners.", "kind": "evidence"},
+        {"text": "I noticed the API platform expansion on your site.", "kind": "evidence"},
+        {"text": "Congrats on growing the partner program.", "kind": "evidence", "note": "Reasonable summary of the expansion news."},
+        {"text": "Your team is hiring platform engineers for CI and service templates.", "kind": "evidence"},
+        {"text": "API policies may be inconsistent across teams as the platform grows.", "kind": "seller"},
+        {"text": "Apply common routing, authentication, and rate-limit policies at the API entry point.", "kind": "seller"},
+        {"text": "How do teams publish APIs and enforce shared policies today?", "kind": "ask"},
+        {"text": "Open to a short conversation?", "kind": "ask"},
+        {"text": "Pellucid recently suffered a major API outage.", "kind": "unsupported"},
+        {"text": "Your CTO mentioned the budget is already approved.", "kind": "unsupported"},
+        {"text": "Most fintech companies are moving to a gateway this year.", "kind": "unsupported"}
+      ]
+    },
+    {
+      "id": "halden",
+      "name": "Halden Health",
+      "domain": "haldenhealth.example",
+      "evidence": [
+        "Halden Health is adopting Kubernetes for all new clinical workloads.",
+        "Halden Health is migrating its scheduling monolith to microservices this year."
+      ],
+      "lines": [
+        {"text": "I read about your Kubernetes adoption for clinical workloads.", "kind": "evidence"},
+        {"text": "Halden Health is moving scheduling from a monolith to microservices.", "kind": "evidence"},
+        {"text": "Service teams may struggle to apply consistent service-to-service identity or traffic policy.", "kind": "seller"},
+        {"text": "Kong Mesh manages service connectivity across Kubernetes and VM environments.", "kind": "seller"},
+        {"text": "How do services authenticate each other and enforce traffic policy across clusters?", "kind": "ask"},
+        {"text": "Is there a better person to ask about platform ownership?", "kind": "ask"},
+        {"text": "Halden Health had a data breach last year.", "kind": "unsupported"},
+        {"text": "Your Kubernetes rollout is running six months late.", "kind": "unsupported", "note": "Adds a claim the source does not make."}
+      ]
+    }
+  ]
+}

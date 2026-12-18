@@ -1,0 +1,172 @@
+﻿[
+  {
+    "name": "Aster Relay",
+    "domain": "aster-relay.example",
+    "industry": "AI-native software",
+    "geography": "North America",
+    "size": "201–500",
+    "description": "Fictional workflow automation provider building AI support agents for operations teams.",
+    "reason": "AI agent launch and multi-model infrastructure appear in simulated sources.",
+    "sources": [
+      [
+        "agent-launch",
+        "Product note · Assist agents",
+        "Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.",
+        "announcement",
+        9,
+        "ai_launch"
+      ],
+      [
+        "model-routing",
+        "Engineering note · Model routing",
+        "The team described scaling generative AI workloads and routing model requests across two providers as traffic grows.",
+        "engineering blog",
+        18,
+        "ai_scale"
+      ],
+      [
+        "ai-role",
+        "Careers · AI Infrastructure Engineer",
+        "Aster Relay is hiring AI engineers to work on model access controls and model usage telemetry.",
+        "job posting",
+        27,
+        "ai_hiring"
+      ]
+    ]
+  },
+  {
+    "name": "Harbor Ledger",
+    "domain": "harbor-ledger.example",
+    "industry": "Fintech",
+    "geography": "North America",
+    "size": "501–1000",
+    "description": "Fictional payments infrastructure provider serving software platforms.",
+    "reason": "Simulated roles and developer documentation point to investment in a partner API.",
+    "sources": [
+      [
+        "platform-role",
+        "Careers · Platform Engineer",
+        "Harbor Ledger is hiring platform engineers to standardize API identity and release policies.",
+        "job posting",
+        12,
+        "platform_hiring"
+      ],
+      [
+        "partner-api",
+        "Developer note · Partner API expansion",
+        "Harbor Ledger announced an expansion of its partner APIs to support reconciliation and settlement events.",
+        "documentation",
+        26,
+        "api_expansion"
+      ],
+      [
+        "developer-portal",
+        "Product note · Developer platform",
+        "Harbor Ledger launched a developer platform for partner onboarding and API documentation.",
+        "announcement",
+        42,
+        "developer_platform"
+      ]
+    ]
+  },
+  {
+    "name": "Juniper Cart",
+    "domain": "juniper-cart.example",
+    "industry": "E-commerce",
+    "geography": "Europe",
+    "size": "201–500",
+    "description": "Fictional commerce software provider supporting buyers and marketplace sellers.",
+    "reason": "A simulated checkout migration shows a service-to-service reliability topic.",
+    "sources": [
+      [
+        "checkout",
+        "Engineering note · Checkout migration",
+        "Juniper Cart is migrating checkout from a legacy application to independently deployed microservices.",
+        "engineering blog",
+        34,
+        "microservices"
+      ],
+      [
+        "cluster",
+        "Engineering note · Kubernetes pilot",
+        "Juniper Cart is adopting Kubernetes for a subset of its new checkout services.",
+        "engineering blog",
+        51,
+        "kubernetes"
+      ]
+    ]
+  },
+  {
+    "name": "Cirrus Foundry",
+    "domain": "cirrus-foundry.example",
+    "industry": "Cloud infrastructure",
+    "geography": "North America",
+    "size": "1001–5000",
+    "description": "Fictional cloud operations provider for developer platform teams.",
+    "reason": "Simulated public docs describe API operations across multiple clouds.",
+    "sources": [
+      [
+        "clouds",
+        "Docs · Multi-cloud availability",
+        "Cirrus Foundry announced support for operating its control services across multiple cloud providers.",
+        "documentation",
+        12,
+        "multi_cloud"
+      ],
+      [
+        "portal",
+        "Release note · Developer platform",
+        "Cirrus Foundry launched an internal developer platform with shared service onboarding and API documentation.",
+        "announcement",
+        38,
+        "developer_platform"
+      ]
+    ]
+  },
+  {
+    "name": "Daymark Forms",
+    "domain": "daymark-forms.example",
+    "industry": "Enterprise SaaS",
+    "geography": "Europe",
+    "size": "1–50",
+    "description": "Fictional forms and approvals software vendor.",
+    "reason": "Included to illustrate an account with limited evidence and weak fit.",
+    "sources": [
+      [
+        "templates",
+        "Help center · Invoice templates",
+        "Daymark Forms added invoice templates to its hosted forms library.",
+        "company website",
+        null,
+        null
+      ]
+    ]
+  },
+  {
+    "name": "Cobalt Careline",
+    "domain": "cobalt-careline.example",
+    "industry": "Healthcare technology",
+    "geography": "North America",
+    "size": "51–200",
+    "description": "Fictional patient scheduling and office communications vendor.",
+    "reason": "Included to show a proposed AI initiative with conflicting status.",
+    "sources": [
+      [
+        "roadmap",
+        "Product roadmap · Scheduling pilot",
+        "A roadmap discussed exploring AI scheduling agents. It gave no launch date and did not confirm an implementation.",
+        "company website",
+        150,
+        null
+      ],
+      [
+        "status",
+        "Product update · Pilot on hold",
+        "A later update said the proposed scheduling pilot was placed on hold while eligibility checks are reviewed.",
+        "announcement",
+        20,
+        null
+      ]
+    ]
+  }
+]

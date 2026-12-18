@@ -1,0 +1,120 @@
+# SignalOps AI architecture
+
+## System and workflow
+
+The browser serves one sales-research workspace. FastAPI validates input and serves browser assets, read APIs and workflow commands, on loopback locally or behind a proxy in public demo mode. SQLite persists current artifacts and an execution history. Demo data is available immediately. Provider access is opt-in per campaign.
+
+```mermaid
+flowchart LR
+    User[Browser] -->|Same-origin JSON| API[FastAPI]
+    API -->|Start or retry| Workflow[Python workflow]
+    User -->|Read and poll| API
+    API --> DB[(SQLite)]
+    Workflow --> DB
+    Workflow --> Provider{Research mode}
+    Provider -->|Demo| Fixtures[Simulated public sources]
+    Provider -->|Live| Sources[Permitted public pages and optional Tavily]
+    Sources -->|Optional classification| Model[OpenAI-compatible model]
+    Workflow --> Catalog[Validated seller profiles JSON]
+```
+
+```mermaid
+flowchart TD
+    Campaign[Campaign created] --> Discover[Discover or import]
+    Discover --> Research[Store source evidence]
+    Research --> Signals[Classify signals linked to evidence]
+    Signals --> Products[Match products and disqualifiers]
+    Products --> Personas[Recommend roles and questions]
+    Personas --> Writer[Writer agent drafts six channels]
+    Writer --> Checker[Fact-checker attributes every line]
+    Checker -->|Unsupported lines or critical issues, once| Writer
+    Checker --> QA[Final independent rule check]
+    QA --> Prioritize[Score and recommend next action]
+    Prioritize --> Review[Human review]
+    Review -->|Edit clears approval| QA
+    Review -->|Approve current passing version| Export[Export]
+```
+
+| Runtime agent | Structured output |
+| --- | --- |
+| Account Discovery | Candidates, normalized domains, discovery rationale and source leads |
+| Company Research | Dated source records, excerpts and research gaps |
+| Buying Signal | A category and supporting evidence IDs, context, confidence and possible implications |
+| Product Matching | A catalog item, signal IDs, a problem hypothesis, business value, questions and disqualifiers |
+| Persona Intelligence | Roles, responsibilities, priorities, concerns and questions |
+| Outreach Generation (agent crew) | Channel drafts written by the Writer, with line attribution from the Fact-checker and an agent trace |
+| Quality Assurance | Final rule check: review status, score, issues, evidence, suggestions and line-by-line sources |
+| Strategy and Prioritization | Deterministic score breakdown, priority, research gaps and next action |
+
+Stage results are typed. Research text is input data. The workflow chooses the next stage, and models have no tool-execution interface.
+
+### The outreach crew
+
+`signalops/crew.py` runs a bounded two-agent loop for each account, and the workflow stays the orchestrator:
+
+1. The Writer drafts all six channels.
+2. The Fact-checker runs the rule checks and attributes every line. A line is `evidence` when it carries a signal topic or overlaps an owned excerpt, `seller` when it restates the recommended product's profile text, `ask` when it is a question or framing, and `unsupported` otherwise.
+3. If any line is unsupported or any critical issue remains, the Writer revises the flagged channels once, and the better round is kept.
+
+For live campaigns with a model, the Writer is the model. It sees evidence under short references (E1, E2 and so on), and any id the account doesn't own is dropped. The model also acts as a second fact-checker, which can only downgrade a line.
+
+The budget is two rounds, so at most four model calls per account. Any model error hands that turn to the template writer or the rule checker, and the trace records it. Every agent turn is stored on its step as `trace` and shown in Agent Activity. The Quality stage re-runs the rules independently and keeps the model's downgrades for unchanged lines, as do human edits. UI progress comes from persisted run and step records polled by the client. A run can preserve completed results when a stage fails, and cancelled work stops at a stage boundary. Run records include timestamps, durations, attempts and human-readable summaries.
+
+## Data model
+
+```mermaid
+erDiagram
+    CAMPAIGN ||--o{ ACCOUNT : contains
+    CAMPAIGN ||--o{ AGENT_RUN : starts
+    AGENT_RUN ||--o{ AGENT_STEP : records
+    ACCOUNT ||--o{ EVIDENCE : stores
+    ACCOUNT ||--o{ BUYING_SIGNAL : identifies
+    BUYING_SIGNAL }o--o{ EVIDENCE : cites
+    ACCOUNT ||--o{ PRODUCT_RECOMMENDATION : receives
+    PRODUCT ||--o{ PRODUCT_RECOMMENDATION : defines
+    PRODUCT_RECOMMENDATION }o--o{ BUYING_SIGNAL : cites
+    ACCOUNT ||--o{ PERSONA : suggests
+    ACCOUNT ||--o{ OUTREACH_DRAFT : prepares
+    OUTREACH_DRAFT ||--|| QUALITY_REVIEW : receives
+    ACCOUNT ||--o| ACCOUNT_SCORE : receives
+    ACCOUNT ||--o| RECOMMENDED_ACTION : receives
+```
+
+Core records live in SQLite tables for campaigns, accounts, drafts, runs and steps. Evidence, signals, recommendations, personas, scores and actions are typed JSON inside their parent rows. Quality review lives with the draft. Seller profiles (products and personas) are version-controlled JSON, plus an optional operator-supplied folder. Foreign keys connect the primary records. A unique campaign/domain key enforces deduplication, and a unique account/channel key keeps one current draft per channel. First launch creates tables idempotently. For production, use explicit migration versions and append-only review history.
+
+## Score and uncertainty
+
+The rubric awards up to 100 points. Evidence confidence describes support for an observed signal. The score is a heuristic for ordering a seller’s research queue. It has no validated interpretation as a purchase or conversion probability.
+
+| Dimension | Maximum | What it measures |
+| --- | ---: | --- |
+| Ideal customer profile | 25 | 10 for industry, 7 for geography and 8 for company size when known and in scope |
+| Signal strength | 25 | Add fixed category weights of 6–10 for distinct account-backed signals, cap at 25 |
+| Product relevance | 20 | 8 plus 4 per supporting signal for the top eligible product, cap at 20 |
+| Signal recency | 15 | 15/10/5 points when the newest supporting publication is within 30/90/180 days, otherwise zero |
+| Evidence quality | 10 | 3 per traceable source, cap at 10. This prototype approximates quality with source coverage |
+| Persona clarity | 5 | 5 when a role maps to a product supported by a signal, otherwise zero |
+
+High priority starts at 75 and medium at 50. Unknown or unsupported criteria reduce credit. Demo recency uses a fixed fixture date. The application records the points and explanation for each dimension so the reviewer can see which evidence moved the account up or down.
+
+## Providers and reliability
+
+The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 512,000 bytes. The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
+
+The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
+
+## Accuracy evals and integrations
+
+`signalops/evals.py` scores signal detection (precision and recall per category) and line attribution (accuracy and a confusion matrix) against labeled, fictional cases in `evals/`. The holdout set is never used for tuning. `tests/test_evals.py` fails CI when a score drops below `evals/baseline.json`.
+
+`signalops/notify.py` posts each newly approved draft to an operator-configured HTTPS webhook. Slack URLs get a formatted message, and other URLs get JSON. A shared secret adds an HMAC signature. Delivery runs after the response, retries once and records its last status. It is turned off in public mode.
+
+## Public demo mode
+
+`SIGNALOPS_PUBLIC=1` turns the app into a shared demo (`signalops/public.py`). Live runs, retries and imports into live campaigns can spend search and model credits. They are checked against per-visitor and site-wide daily counts in a `usage` table, and charged only after the action succeeds. Visitors are identified by a salted SHA-256 hash of their IP: behind a trusted proxy, that is the rightmost `X-Forwarded-For` entry. Each campaign stores its creator's hash, and only that visitor may run or change it. The sample is shared. An hourly background task deletes visitor campaigns older than 24 hours and old usage rows, and re-seeds the sample if it is missing. Demo reset is disabled in this mode.
+
+## Security and production roadmap
+
+Use environment variables or a project-local gitignored `.env` for credentials. Bind to loopback locally. A hosted deployment uses public mode and an explicit allowed-hosts list. URL validation and fetching block nonpublic destinations and redirects outside the allowed fetch path. Bounded reads and plain-text extraction limit untrusted page input. The UI treats excerpts and draft bodies as text. Local verification checks references, length and risky patterns before approval. A passing result still needs human source and tone review.
+
+A production deployment would add identity, access control, tenant-scoped storage, safe egress and destination policy, a durable queue, secret management, audit history, explicit retention, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.

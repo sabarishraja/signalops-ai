@@ -1,0 +1,537 @@
+"""HTTP entry point for the SignalOps AI local application."""
+
+import asyncio
+import csv
+import logging
+import io
+import os
+from contextlib import asynccontextmanager
+from html import escape
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from typing_extensions import TypedDict
+
+from . import agents, crew, notify, public
+from .models import (
+    Account, AccountSummary, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run, Settings, now,
+)
+from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
+from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
+from .sellers import load_sellers
+from .store import Store
+from .workflow import HUMAN, SiteBusy, Workflow, WorkflowConflict
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+load_dotenv(ROOT / ".env")  # Before anything reads the environment, including the allowed-hosts middleware below.
+
+
+class Metrics(TypedDict):
+    accounts_discovered: int
+    accounts_researched: int
+    high_priority_accounts: int
+    buying_signals_detected: int
+    outreach_drafts_generated: int
+    drafts_awaiting_review: int
+
+
+def load_workflow(max_concurrent: int = 1) -> Workflow:
+    load_dotenv(ROOT / ".env")
+    database = Path(os.environ.get("SIGNALOPS_DB") or ROOT / "data" / "signalops.sqlite3")
+    seller_dir = os.getenv("SIGNALOPS_SELLER_DIR")
+    key = os.getenv("OPENAI_API_KEY")
+    model_name = os.getenv("OPENAI_MODEL") or ("gpt-4o-mini" if key else None)
+    base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    model = OpenAIClassifier(base, key, model_name) if key and model_name else None
+    store = Store(database)
+    store.initialize()
+    sellers = load_sellers(Path(seller_dir) if seller_dir else None)
+    return Workflow(store, sellers, LiveResearch(os.getenv("TAVILY_API_KEY"), model, sellers), model, max_concurrent)
+
+
+def seed_demo(workflow: Workflow, replace: bool = False) -> ResetResult:
+    sample = Campaign(
+        id=str(uuid4()), created_at=now(), is_sample=True,
+        name="API & AI infrastructure signals", mode="demo", account_limit=6,
+        objective="Find evidence-backed reasons to start an infrastructure discovery conversation.",
+        technology_interests="AI infrastructure, APIs, Kubernetes",
+    )
+    run = Run(id=str(uuid4()), campaign_id=sample.id, status="queued", started_at=now())
+    with workflow.store.connect(write=True) as connection:
+        if connection.execute(
+            "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
+            "WHERE runs.status IN ('queued', 'running') AND json_extract(campaigns.payload, '$.is_sample')=1"
+        ).fetchone():
+            raise WorkflowConflict("Wait for the active sample run before preparing the sample.")
+        running = connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
+        if running >= workflow.max_concurrent:
+            raise WorkflowConflict("Wait for the active campaign before preparing the sample.")
+        if replace:
+            connection.execute("DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=1")
+        workflow.store.insert_campaign(connection, sample)
+        workflow.store.write_run(connection, run)
+    workflow.execute(run.id)
+    return ResetResult(campaign_id=sample.id, run_id=run.id)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    load_dotenv(ROOT / ".env")
+    config = PublicConfig.from_env()
+    workflow = load_workflow(config.max_concurrent)
+    app.state.public = config
+    app.state.workflow = workflow
+    # Visitors must not be able to post into the operator's Slack, so public mode has no webhook.
+    app.state.webhook = None if config.enabled else notify.Webhook.from_env()
+    if not any(item.is_sample for item in workflow.store.campaigns()):
+        seed_demo(workflow)
+    task = asyncio.create_task(clean_daily(workflow)) if config.enabled else None
+    yield
+    if task:
+        task.cancel()
+
+
+async def clean_daily(workflow: Workflow) -> None:
+    """Public mode keeps visitor data for a day: clean at startup and then hourly."""
+    while True:
+        try:
+            await asyncio.to_thread(public.cleanup, workflow, lambda: seed_demo(workflow))
+        except Exception as exc:  # A failed pass is retried in an hour; it must not stop the server.
+            logging.getLogger("signalops.public").error("Cleanup failed (%s).", type(exc).__name__)
+        await asyncio.sleep(3600)
+
+
+app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
+
+
+@app.middleware("http")
+async def browser_boundary(request: Request, call_next):
+    if request.method in ("POST", "PATCH", "PUT", "DELETE"):
+        expected = request.headers.get("host", "").casefold()
+        origin = request.headers.get("origin")
+        site = request.headers.get("sec-fetch-site")
+        if site == "cross-site" or (origin and urlsplit(origin).netloc.casefold() != expected):
+            return JSONResponse({"detail": "Use this application from its own address to change data."}, status_code=403)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    if request.url.path not in ("/docs", "/redoc", "/docs/oauth2-redirect"):
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def current(request: Request) -> Workflow:
+    return request.app.state.workflow
+
+
+@app.exception_handler(ProviderError)
+async def provider_error(request: Request, exc: ProviderError):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+@app.exception_handler(WorkflowConflict)
+async def workflow_error(request: Request, exc: WorkflowConflict):
+    if isinstance(exc, SiteBusy) and config_of(request).enabled:
+        return JSONResponse({"detail": "The demo is busy, try again in a minute."}, status_code=429)
+    return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(LimitExceeded)
+async def limit_error(request: Request, exc: LimitExceeded):
+    return JSONResponse({"detail": str(exc)}, status_code=429)
+
+
+def config_of(request: Request) -> PublicConfig:
+    return request.app.state.public
+
+
+def require_owner(request: Request, campaign: Campaign) -> None:
+    """In public mode only a campaign's creator may change it. The sample is shared."""
+    config = config_of(request)
+    if config.enabled and not campaign.is_sample and campaign.owner not in (None, visitor_hash(request, config)):
+        raise HTTPException(403, "Only the visitor who created this campaign can change it.")
+
+
+def check_paid_action(request: Request, workflow: Workflow, campaign: Campaign) -> str | None:
+    """Live actions can spend search and model credits, so public mode limits them. Returns who to charge."""
+    config = config_of(request)
+    if not config.enabled or campaign.mode != "live":
+        return None
+    visitor = visitor_hash(request, config)
+    with workflow.store.connect() as connection:
+        public.check(connection, config, visitor)
+    return visitor
+
+
+def charge_paid_action(workflow: Workflow, visitor: str | None) -> None:
+    if visitor:
+        with workflow.store.connect(write=True) as connection:
+            public.charge(connection, visitor)
+
+
+def require_draft_owner(request: Request, workflow: Workflow, draft_id: str) -> None:
+    if not config_of(request).enabled:
+        return
+    with workflow.store.connect() as connection:
+        draft = workflow.store.read_draft(connection, draft_id)
+        account = workflow.store.read_account(connection, draft.account_id) if draft else None
+        campaign = workflow.store.read_campaign(connection, account.campaign_id) if account else None
+    if campaign:
+        require_owner(request, campaign)
+
+
+@app.get("/api/health")
+def health() -> dict[str, str]:
+    return {"status": "ok", "product": "SignalOps AI"}
+
+
+@app.get("/api/public")
+def public_status(request: Request, workflow: Workflow = Depends(current)) -> dict[str, bool | int | None]:
+    config = config_of(request)
+    if not config.enabled:
+        return {"enabled": False, "live_runs_left": None}
+    with workflow.store.connect() as connection:
+        left = public.remaining(connection, config, visitor_hash(request, config))
+    return {"enabled": True, "live_runs_left": left}
+
+
+@app.get("/api/settings")
+def settings(request: Request, workflow: Workflow = Depends(current)) -> Settings:
+    hook: notify.Webhook | None = request.app.state.webhook
+    return Settings(
+        webhook=hook.status() if hook else {"configured": False, "last_status": None, "last_at": None},
+        mode="demo", search_configured=bool(workflow.live.tavily_key),
+        model_configured=bool(workflow.model), model=workflow.model.model if workflow.model else None,
+        limits={
+            "max_accounts": 12, "max_sources_per_account": MAX_SOURCES, "concurrent_accounts": WORKERS,
+            "request_timeout_seconds": HTTP_TIMEOUT, "max_response_bytes": MAX_BYTES, "max_provider_attempts": 2,
+        },
+        products=workflow.sellers["kong"].products,
+        sellers=list(workflow.sellers.values()),
+    )
+
+
+@app.get("/api/campaigns")
+def campaigns(workflow: Workflow = Depends(current)) -> list[Campaign]:
+    return workflow.store.campaigns()
+
+
+@app.post("/api/campaigns", status_code=201)
+def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow = Depends(current)) -> Campaign:
+    validate_inputs(payload.companies, payload.urls)
+    if payload.seller_profile not in workflow.sellers:
+        raise HTTPException(422, "Unknown seller profile.")
+    if payload.mode == "live":
+        workflow.live.require_discovery_input(payload)
+    config = config_of(request)
+    return workflow.store.create_campaign(payload, owner=visitor_hash(request, config) if config.enabled else None)
+
+
+@app.get("/api/campaigns/{campaign_id}")
+def get_campaign(campaign_id: str, workflow: Workflow = Depends(current)) -> Campaign:
+    campaign = workflow.store.campaign(campaign_id)
+    if campaign is None:
+        raise HTTPException(404, "Campaign was not found.")
+    return campaign
+
+
+@app.post("/api/campaigns/{campaign_id}/import")
+def import_accounts(
+    campaign_id: str, payload: ImportInput, request: Request, workflow: Workflow = Depends(current),
+) -> list[AccountSummary]:
+    validate_inputs(payload.companies, payload.urls)
+    target = get_campaign(campaign_id, workflow)
+    require_owner(request, target)
+    visitor = check_paid_action(request, workflow, target)
+    if not payload.companies and not payload.urls:
+        raise HTTPException(422, "Provide at least one company or URL.")
+    with workflow.store.connect(write=True) as connection:
+        campaign = workflow.store.read_campaign(connection, campaign_id)
+        if campaign is None:
+            raise HTTPException(404, "Campaign was not found.")
+        if workflow.active(connection, campaign_id):
+            raise WorkflowConflict("Wait for this campaign run to finish before importing accounts.")
+        companies = list(dict.fromkeys([*campaign.companies, *payload.companies]))
+        urls = list(dict.fromkeys([*campaign.urls, *payload.urls]))
+        if len(companies) > 20 or len(urls) > 20:
+            raise HTTPException(422, "A campaign supports up to 20 company entries and 20 source URLs.")
+        campaign.companies = companies
+        campaign.urls = urls
+        candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
+        workflow.persist_candidates(connection, campaign, candidates)
+        workflow.store.write_campaign(connection, campaign)
+    charge_paid_action(workflow, visitor)
+    return workflow.store.accounts(campaign_id)
+
+
+@app.post("/api/campaigns/{campaign_id}/run", status_code=202)
+def run_campaign(
+    campaign_id: str, background_tasks: BackgroundTasks, request: Request, workflow: Workflow = Depends(current),
+) -> Run:
+    campaign = get_campaign(campaign_id, workflow)
+    require_owner(request, campaign)
+    visitor = check_paid_action(request, workflow, campaign)
+    try:
+        run = workflow.enqueue(campaign_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Campaign was not found.") from exc
+    charge_paid_action(workflow, visitor)
+    background_tasks.add_task(workflow.execute, run.id)
+    return run
+
+
+@app.get("/api/runs")
+def runs(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[Run]:
+    return workflow.store.runs(campaign_id)
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str, workflow: Workflow = Depends(current)) -> Run:
+    run = workflow.store.run(run_id)
+    if run is None:
+        raise HTTPException(404, "Run was not found.")
+    return run
+
+
+@app.post("/api/runs/{run_id}/retry", status_code=202)
+def retry_run(
+    run_id: str, background_tasks: BackgroundTasks, request: Request, workflow: Workflow = Depends(current),
+) -> Run:
+    prior = get_run(run_id, workflow)
+    campaign = get_campaign(prior.campaign_id, workflow)
+    require_owner(request, campaign)
+    visitor = check_paid_action(request, workflow, campaign)
+    run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
+    charge_paid_action(workflow, visitor)
+    background_tasks.add_task(workflow.execute, run.id)
+    return run
+
+
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: str, request: Request, workflow: Workflow = Depends(current)) -> Run:
+    prior = get_run(run_id, workflow)
+    require_owner(request, get_campaign(prior.campaign_id, workflow))
+    try:
+        return workflow.cancel(run_id)
+    except KeyError as exc:
+        raise HTTPException(404, "Run was not found.") from exc
+
+
+@app.get("/api/accounts")
+def accounts(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[AccountSummary]:
+    return workflow.store.accounts(campaign_id)
+
+
+@app.get("/api/accounts/{account_id}")
+def get_account(account_id: str, workflow: Workflow = Depends(current)) -> Account:
+    account = workflow.store.account(account_id)
+    if account is None:
+        raise HTTPException(404, "Account was not found.")
+    return account
+
+
+@app.get("/api/metrics")
+def metrics(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> Metrics:
+    summaries = workflow.store.accounts(campaign_id)
+    records = [record for item in summaries if (record := workflow.store.account(item.id)) is not None]
+    return {
+        "accounts_discovered": len(records),
+        "accounts_researched": sum(item.research_status == "researched" for item in records),
+        "high_priority_accounts": sum(item.priority == "high" for item in records),
+        "buying_signals_detected": sum(len(item.signals) for item in records),
+        "outreach_drafts_generated": sum(len(item.drafts) for item in records),
+        "drafts_awaiting_review": sum(draft.status == "pending" for item in records for draft in item.drafts),
+    }
+
+
+def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve"], body: str | None = None) -> Draft:
+    store = workflow.store
+    with store.connect(write=True) as connection:
+        draft = store.read_draft(connection, draft_id)
+        account = store.read_account(connection, draft.account_id) if draft else None
+        if not draft or not account:
+            raise HTTPException(404, "Draft was not found.")
+        if workflow.active(connection, account.campaign_id):
+            raise WorkflowConflict("Wait for this campaign run to finish before changing a draft.")
+        if operation == "edit" and body is not None and draft.body != body:
+            draft.body = body
+        elif operation == "regenerate":
+            updated = next(item for item in agents.generate_drafts(account) if item.channel == draft.channel)
+            draft.body = draft.generated_body = updated.body
+            draft.evidence_ids = updated.evidence_ids
+        elif operation == "edit":
+            return draft
+        crew.recheck(draft, account)
+        if operation == "approve":
+            if account.research_status != "researched" or draft.review.status != "pass":
+                raise HTTPException(409, "Resolve verification issues and complete research before approval. " + " ".join(draft.review.issues))
+            if draft.status == "approved":
+                return draft
+            draft.status = "approved"
+            draft.approved_at = now()
+        else:
+            draft.status = "pending"
+            draft.approved_at = None
+            draft.version += 1
+        draft.updated_at = now()
+        store.write_draft(connection, draft)
+        latest = connection.execute(
+            "SELECT id FROM runs WHERE campaign_id=? ORDER BY rowid DESC LIMIT 1", (account.campaign_id,)
+        ).fetchone()
+        run = store.read_run(connection, latest[0]) if latest else None
+        step = next((item for item in run.steps if item.name == HUMAN and item.account_id == account.id), None) if run else None
+        if run and step:
+            drafts = store.read_drafts(connection, account.id)
+            approved = sum(item.status == "approved" for item in drafts)
+            step.status = "completed" if approved else "awaiting_review"
+            step.summary = f"{approved} approved, {len(drafts) - approved} waiting for review."
+            step.outputs = {"approved": approved, "drafts_waiting": len(drafts) - approved}
+            store.write_step(connection, run.id, step)
+        return draft
+
+
+@app.patch("/api/drafts/{draft_id}")
+def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Workflow = Depends(current)) -> Draft:
+    require_draft_owner(request, workflow, draft_id)
+    return revise_draft(draft_id, workflow, "edit", payload.body)
+
+
+@app.post("/api/drafts/{draft_id}/approve")
+def approve_draft(
+    draft_id: str, request: Request, background_tasks: BackgroundTasks, workflow: Workflow = Depends(current),
+) -> Draft:
+    require_draft_owner(request, workflow, draft_id)
+    with workflow.store.connect() as connection:
+        prior = workflow.store.read_draft(connection, draft_id)
+    draft = revise_draft(draft_id, workflow, "approve")
+    hook: notify.Webhook | None = request.app.state.webhook
+    if hook and prior and prior.status != "approved" and draft.status == "approved":
+        account = workflow.store.account(draft.account_id)
+        if account:
+            background_tasks.add_task(hook.send, notify.draft_event(account, draft))
+    return draft
+
+
+@app.post("/api/integrations/webhook/test")
+def test_webhook(request: Request) -> dict[str, bool]:
+    hook: notify.Webhook | None = request.app.state.webhook
+    if hook is None:
+        raise HTTPException(404, "No webhook is configured. Set SIGNALOPS_WEBHOOK_URL and restart.")
+    return {"delivered": hook.send({"event": "test", "at": now()})}
+
+
+@app.post("/api/drafts/{draft_id}/regenerate")
+def regenerate_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
+    require_draft_owner(request, workflow, draft_id)
+    return revise_draft(draft_id, workflow, "regenerate")
+
+
+EXPORT_FIELDS = (
+    "campaign_id", "account_id", "account", "domain", "mode", "score", "priority", "channel",
+    "status", "approved_at", "body", "evidence_ids", "evidence_urls",
+)
+
+
+def csv_value(value: str | int | None) -> str | int | None:
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    if isinstance(value, str) and value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
+@app.get("/api/export")
+def export(
+    format: Literal["csv", "json"] = "csv", approved_only: bool = True, campaign_id: str | None = None,
+    account_id: str | None = None, draft_id: str | None = None, workflow: Workflow = Depends(current),
+) -> Response:
+    store = workflow.store
+    with store.connect() as connection:
+        connection.execute("BEGIN")
+        matches = connection.execute(
+            "SELECT id FROM accounts WHERE (? IS NULL OR campaign_id=?) AND (? IS NULL OR id=?)",
+            (campaign_id, campaign_id, account_id, account_id),
+        ).fetchall()
+        records = [record for row in matches if (record := store.read_account(connection, row[0])) is not None]
+    rows: list[dict[str, str | int | None]] = []
+    for account in records:
+        evidence_map = {item.id: item.url for item in account.evidence}
+        for draft in account.drafts:
+            if (approved_only and draft.status != "approved") or (draft_id and draft.id != draft_id):
+                continue
+            rows.append({
+                "campaign_id": account.campaign_id,
+                "account_id": account.id,
+                "account": account.name,
+                "domain": account.domain,
+                "mode": account.mode,
+                "score": account.score,
+                "priority": account.priority,
+                "channel": draft.channel,
+                "status": draft.status,
+                "approved_at": draft.approved_at,
+                "body": draft.body,
+                "evidence_ids": " | ".join(draft.evidence_ids),
+                "evidence_urls": " | ".join(evidence_map[item] for item in draft.evidence_ids if item in evidence_map),
+            })
+    headers = {"Content-Disposition": f'attachment; filename="signalops-outreach.{format}"'}
+    if format == "json":
+        return JSONResponse(rows, headers=headers)
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=EXPORT_FIELDS)
+    writer.writeheader()
+    writer.writerows({key: csv_value(value) for key, value in row.items()} for row in rows)
+    return Response(output.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
+
+
+@app.post("/api/demo/reset")
+def reset_demo(request: Request, workflow: Workflow = Depends(current)) -> ResetResult:
+    if config_of(request).enabled:
+        raise HTTPException(403, "The public demo resets itself daily.")
+    return seed_demo(workflow, replace=True)
+
+
+@app.get("/api/demo/evidence/{evidence_id}", response_class=HTMLResponse)
+def fixture_evidence(evidence_id: str, workflow: Workflow = Depends(current)) -> HTMLResponse:
+    for summary in workflow.store.accounts():
+        if summary.mode != "demo":
+            continue
+        account = workflow.store.account(summary.id)
+        if not account:
+            continue
+        for item in account.evidence:
+            if item.simulated and item.id == evidence_id:
+                page = (
+                    '<!doctype html><html lang="en"><meta charset="utf-8">'
+                    f'<title>{escape(item.title)} | SignalOps AI</title><body><main>'
+                    '<p>SignalOps AI · Simulated evidence</p>'
+                    f'<h1>{escape(item.title)}</h1><p>{escape(account.name)} · {escape(item.source_type)}</p>'
+                    f'<p>{escape(item.excerpt)}</p><p>Simulated publication: {escape(item.published_at or "Unknown")}</p>'
+                    f'<p>Reserved source URL: {escape(item.url)}</p><p><a href="/">Back to SignalOps AI</a></p>'
+                    '</main></body></html>'
+                )
+                return HTMLResponse(page)
+    raise HTTPException(404, "Simulated source was not found.")
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")

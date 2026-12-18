@@ -1,0 +1,148 @@
+{
+  "id": "kong",
+  "name": "Kong",
+  "website": "https://konghq.com/",
+  "description": "API and AI gateway platform for managing API and AI traffic.",
+  "exclude_domains": [
+    "konghq.com"
+  ],
+  "discovery_topics": "AI, APIs and platform engineering",
+  "discovery_queries": [
+    "{who}{where} announce launch of generative AI features or AI agents",
+    "{who}{where} engineering blog {topics} platform modernization",
+    "{who}{where} expanding public API developer platform partners",
+    "{who}{where} CTO cloud migration microservices Kubernetes modernization",
+    "{who}{where} hiring platform engineers AI engineers 2026"
+  ],
+  "competitor_hint": "API gateway vendors such as Kong",
+  "products": [
+    {
+      "id": "gateway",
+      "name": "Kong Gateway",
+      "url": "https://developer.konghq.com/gateway/",
+      "description": "Manage API traffic with routing and policies such as authentication, rate limiting, and observability.",
+      "categories": [
+        "api_expansion",
+        "developer_platform",
+        "platform_hiring",
+        "modernization",
+        "microservices"
+      ],
+      "problem": "API policies may be inconsistent across teams as the platform grows.",
+      "value": "Apply common routing, authentication, and rate-limit policies at the API entry point.",
+      "question": "How do teams publish APIs and enforce shared policies today?",
+      "disqualifier": "An existing gateway already covers the required policies and the team has no migration or consolidation goal.",
+      "personas": [
+        {
+          "role": "API Platform Lead",
+          "responsibilities": "Owns gateway, API publishing, and developer onboarding.",
+          "priorities": "Consistent API policies and stability.",
+          "concerns": "A migration interrupting partner traffic.",
+          "angle": "Ask where teams manage API policies and onboarding today."
+        },
+        {
+          "role": "Director of Platform Engineering",
+          "responsibilities": "Sets shared platform priorities and adoption standards.",
+          "priorities": "Developer productivity.",
+          "concerns": "Additional operational overhead.",
+          "angle": "Ask which parts of API delivery teams still own individually."
+        }
+      ]
+    },
+    {
+      "id": "ai-gateway",
+      "name": "Kong AI Gateway",
+      "url": "https://developer.konghq.com/ai-gateway/",
+      "description": "Route and govern AI traffic, manage access to models, and observe token usage.",
+      "categories": [
+        "ai_launch",
+        "ai_hiring",
+        "ai_scale"
+      ],
+      "problem": "New AI workloads may create model-access, routing, or usage-visibility gaps.",
+      "value": "Bring model routing, access policies, and token usage visibility into a shared layer.",
+      "question": "How do teams control access to models and track usage across providers?",
+      "disqualifier": "The workload uses a single, low-volume model with adequate controls and no governance requirement.",
+      "personas": [
+        {
+          "role": "Head of AI",
+          "responsibilities": "Owns AI product delivery and model adoption.",
+          "priorities": "Model access and reliable launches.",
+          "concerns": "Governance that slows product delivery.",
+          "angle": "Ask how model access and usage visibility change as adoption grows."
+        },
+        {
+          "role": "Security Engineering Lead",
+          "responsibilities": "Manages security policies for engineering systems.",
+          "priorities": "Access control and auditability.",
+          "concerns": "Uneven controls across AI providers.",
+          "angle": "Ask which AI traffic needs access policy and traceability."
+        }
+      ]
+    },
+    {
+      "id": "konnect",
+      "name": "Kong Konnect",
+      "url": "https://developer.konghq.com/konnect/",
+      "description": "A platform for managing APIs and AI traffic, with centralized management across distributed infrastructure.",
+      "categories": [
+        "multi_cloud",
+        "developer_platform",
+        "api_expansion",
+        "platform_hiring"
+      ],
+      "problem": "Teams may need a consistent way to manage policies and see traffic across environments.",
+      "value": "Centralize management and visibility for distributed API and AI infrastructure.",
+      "question": "Where do policy ownership and visibility differ between your environments?",
+      "disqualifier": "The team has a single environment or cannot use a SaaS control plane under its policies.",
+      "personas": [
+        {
+          "role": "Director of Platform Engineering",
+          "responsibilities": "Owns platform standards across teams and environments.",
+          "priorities": "Consistent policies and visibility.",
+          "concerns": "Change management across teams.",
+          "angle": "Ask where policy management diverges across environments."
+        },
+        {
+          "role": "VP of Engineering",
+          "responsibilities": "Sets engineering priorities and funding.",
+          "priorities": "Operational consistency and clear ownership.",
+          "concerns": "Cost and transition risk.",
+          "angle": "Ask which cross-team operational problems warrant investment."
+        }
+      ]
+    },
+    {
+      "id": "mesh",
+      "name": "Kong Mesh",
+      "url": "https://developer.konghq.com/mesh/",
+      "description": "Manage service-to-service connectivity and traffic policies across distributed applications.",
+      "categories": [
+        "microservices",
+        "kubernetes",
+        "multi_cloud",
+        "modernization"
+      ],
+      "problem": "Service teams may struggle to apply consistent service-to-service identity or traffic policy.",
+      "value": "Manage service connectivity and policies across supported Kubernetes and VM environments.",
+      "question": "How do services authenticate each other and enforce traffic policy across clusters?",
+      "disqualifier": "Service-to-service policy is already solved, or the main need is inbound API routing.",
+      "personas": [
+        {
+          "role": "Infrastructure Engineering Manager",
+          "responsibilities": "Owns service connectivity and runtime infrastructure.",
+          "priorities": "Service reliability and identity.",
+          "concerns": "Complexity of managing proxies and policies.",
+          "angle": "Ask which service-to-service controls are hardest to maintain."
+        },
+        {
+          "role": "Security Engineering Lead",
+          "responsibilities": "Sets identity and traffic policy requirements.",
+          "priorities": "Auditability and policy consistency.",
+          "concerns": "Incomplete rollout across clusters.",
+          "angle": "Ask how teams handle identity between services."
+        }
+      ]
+    }
+  ]
+}
