@@ -1,5 +1,5 @@
 const paths = {
-  logo: '<path d="M2 13h5l3-7 4 12 3-7h5"/>',
+  logo: '<path d="M6 6.5h12M6 17.5h8" stroke-width="2.6"/><path d="M4.5 12h15" stroke="#FFE873" stroke-width="3.6"/>',
   overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   campaigns: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   accounts: '<rect x="4" y="3" width="13" height="18" rx="2"/><path d="M17 9h3v10a2 2 0 0 1-2 2H9M8 8h5m-5 4h5m-5 4h1"/>',

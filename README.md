@@ -4,6 +4,8 @@
 
 **Every line in your outreach traces to a source.**
 
+**Live demo:** <https://signalops.sabarishraja.com>. The front page explains the idea; the working app is at [/app](https://signalops.sabarishraja.com/app).
+
 SignalOps researches target accounts from public sources, finds buying signals and drafts outreach. Every claim in a draft links back to the page it came from. Nothing is sent automatically: a person reviews, edits and approves each draft.
 
 It's built for founders who still do the selling, and for small GTM agencies who research accounts for several clients. Read the [case study](docs/case-study.md) for the design decisions and measured accuracy.
@@ -73,7 +75,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m uvicorn signalops.main:app --host 127.0.0.1 --port 8784
 ```
 
-Open <http://127.0.0.1:8784>. The first launch creates `data/signalops.sqlite3` and seeds a sample campaign of six fictional companies. **Settings → Reset demo** restores it.
+Open <http://127.0.0.1:8784> for the front page, or <http://127.0.0.1:8784/app> for the app. The first launch creates `data/signalops.sqlite3` and seeds a sample campaign of six fictional companies. **Settings → Reset demo** restores it.
 
 To try live research without keys, select **Run live research** on the Overview page. It fetches the prefilled public pages and walks them through every stage.
 

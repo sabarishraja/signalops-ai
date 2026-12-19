@@ -1,5 +1,7 @@
 # Case study: outreach where every line traces to a source
 
+[Live demo](https://signalops.sabarishraja.com) · [Code](https://github.com/sabarishraja/signalops-ai)
+
 ## The problem
 
 AI sales tools write fluent outreach fast, and a lot of it is invented. A rep who sends "Congrats on your Kubernetes migration!" to a company that never did one loses the deal and the domain's reputation. Founders who still do the selling, and small agencies who research accounts for clients, need speed without that risk. They need to see why each line is there.

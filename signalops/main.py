@@ -546,6 +546,11 @@ def home() -> FileResponse:
     return FileResponse(WEB / "home.html", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    return FileResponse(WEB / "favicon.ico", media_type="image/x-icon")
+
+
 @app.get("/app", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
