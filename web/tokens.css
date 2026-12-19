@@ -1,0 +1,33 @@
+/* Shared design tokens for the front page and the dashboard. Fonts are self-hosted (SIL Open Font License). */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  src: url("/static/fonts/schibstedgrotesk.woff2") format("woff2");
+  font-weight: 400 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("/static/fonts/sourceserif4.woff2") format("woff2");
+  font-weight: 400 600;
+  font-display: swap;
+}
+:root {
+  --ink: #22262B;
+  --mute: #5C626A;
+  --line: #E4E4E1;
+  --paper: #FFFFFF;
+  --wash: #F5F5F2;
+  --src: #FFE873;   /* from a source */
+  --sel: #DCD6FF;   /* seller claim */
+  --no: #E0483E;    /* no source */
+  --no-ink: #A3271D;
+  --ok: #1F6B47;
+  --ok-wash: #E3F2E9;
+  --warn-ink: #7A5200;
+  --warn-wash: #FFF4D6;
+  --sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
+  --serif: "Source Serif 4", Georgia, serif;
+}
+.mark-src { background: linear-gradient(transparent 12%, var(--src) 12%, var(--src) 88%, transparent 88%); }
+.mark-sel { background: linear-gradient(transparent 12%, var(--sel) 12%, var(--sel) 88%, transparent 88%); }
+.mark-no { text-decoration: underline wavy var(--no); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }

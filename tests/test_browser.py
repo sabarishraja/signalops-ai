@@ -131,8 +131,33 @@ def screenshot(page, name):
         page.screenshot(path=target, full_page=False, animations="disabled", style="#toast { visibility: hidden }")
 
 
-def test_offline_demo_workflow(page):
+def test_front_page_hero_marks_reveal_sources(page):
     page.goto("/")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Every line in your outreach traces to a source.")
+    first = page.locator("mark").first
+    first.focus()
+    expect(first.locator(".note")).to_be_visible()
+    expect(first.locator(".note")).to_contain_text("careers page")
+    page.get_by_role("link", name="Open the live demo").first.click()
+    expect(page).to_have_url(re.compile(r"/app$"))
+    expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
+
+
+def test_front_page_fits_a_phone(page):
+    page.set_viewport_size({"width": 360, "height": 780})
+    page.goto("/")
+    expect(page.get_by_role("heading", level=1)).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 360
+
+
+def test_old_hash_links_reach_the_dashboard(page):
+    page.goto("/#campaigns")
+    expect(page).to_have_url(re.compile(r"/app#campaigns$"))
+    expect(page.get_by_role("heading", name="Campaigns", exact=True)).to_be_visible()
+
+
+def test_offline_demo_workflow(page):
+    page.goto("/app")
     expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
     screenshot(page, "overview.png")
     page.locator('nav a[href="#campaigns"]').click()
@@ -182,7 +207,7 @@ def test_offline_demo_workflow(page):
 
 
 def test_create_campaign_and_distinguish_modes(page):
-    page.goto("/#campaigns")
+    page.goto("/app#campaigns")
     page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
     page.get_by_label(re.compile("campaign name", re.I)).fill("Browser validation campaign")
     mode = page.get_by_label(re.compile("research mode", re.I))
@@ -201,7 +226,7 @@ def test_create_campaign_and_distinguish_modes(page):
 
 
 def test_line_by_line_sources_and_agent_trace(page):
-    page.goto("/#outreach")
+    page.goto("/app#outreach")
     lines = page.get_by_test_id("draft-line")
     expect(page.get_by_role("heading", name="Line by line", exact=True)).to_be_visible()
     expect(page.get_by_text(re.compile(r"claim lines traced"))).to_be_visible()
@@ -218,7 +243,7 @@ def test_line_by_line_sources_and_agent_trace(page):
 
 
 def test_campaign_uses_selected_seller_profile(page):
-    page.goto("/#campaigns")
+    page.goto("/app#campaigns")
     page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
     page.get_by_label(re.compile("campaign name", re.I)).fill("Lumen prospects")
     seller = page.get_by_label("Seller profile")
@@ -238,7 +263,7 @@ def test_campaign_uses_selected_seller_profile(page):
 
 
 def test_public_banner_shows_runs_left(public_page):
-    public_page.goto("/")
+    public_page.goto("/app")
     expect(public_page.get_by_role("status").filter(has_text="Public demo")).to_have_text(
         "Public demo · data resets daily · live runs left today: 3"
     )
@@ -248,7 +273,7 @@ def test_public_banner_shows_runs_left(public_page):
 
 
 def test_settings_shows_integrations(page):
-    page.goto("/#settings")
+    page.goto("/app#settings")
     panel = page.locator("section, article, div.panel").filter(has=page.get_by_role("heading", name="Integrations", exact=True)).first
     expect(panel).to_contain_text("Webhook")
     expect(panel).to_contain_text("Not configured")
@@ -257,7 +282,7 @@ def test_settings_shows_integrations(page):
 
 def test_mobile_navigation_stays_in_viewport(page):
     page.set_viewport_size({"width": 390, "height": 844})
-    page.goto("/")
+    page.goto("/app")
     expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.get_by_role("button", name="Toggle navigation").click()
@@ -267,7 +292,7 @@ def test_mobile_navigation_stays_in_viewport(page):
 
 
 def test_live_shortcut_launches_a_fresh_run_and_opens_scoped_results(page):
-    page.goto("/")
+    page.goto("/app")
     page.get_by_role("button", name="Run live research", exact=True).click()
     source_urls = page.get_by_label("Public research URLs")
     expect(source_urls).to_have_value(re.compile(r"^https://"))
@@ -304,7 +329,7 @@ def test_repair_existing_failed_campaign_in_activity(page, website):
     with store.connect(write=True) as connection:
         store.write_run(connection, run)
 
-    page.goto("/#activity")
+    page.goto("/app#activity")
     page.get_by_role("button", name="Add research sources").first.click()
     page.get_by_label("Public research URLs").fill("https://live-probe.example/announcement")
     page.get_by_role("button", name="Save sources and retry").click()

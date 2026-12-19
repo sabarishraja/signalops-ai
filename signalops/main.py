@@ -542,6 +542,11 @@ def fixture_evidence(evidence_id: str, workflow: Workflow = Depends(current)) ->
 
 
 @app.get("/", include_in_schema=False)
+def home() -> FileResponse:
+    return FileResponse(WEB / "home.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/app", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
 

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>SignalOps: outreach where every line traces to a source</title>
+  <meta name="description" content="SignalOps researches target accounts, finds buying signals and drafts outreach. A fact-checker agent checks every line and cuts what it can't back up.">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/static/fonts/schibstedgrotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/home.css">
+  <script src="/static/home.js"></script>
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="nav">
+    <a class="logo" href="/">SignalOps</a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#accuracy">Accuracy</a>
+      <a href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Case study</a>
+      <a href="https://github.com/sabarishraja/signalops-ai">GitHub</a>
+    </nav>
+    <a class="btn primary small" href="/app">Open the live demo</a>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <h1>Every line in your outreach traces to a source.</h1>
+          <p class="lede">SignalOps researches target accounts, finds buying signals and drafts outreach. A fact-checker agent checks every line and cuts what it can't back up.</p>
+          <div class="actions">
+            <a class="btn primary" href="/app">Open the live demo</a>
+            <a class="btn" href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Read the case study</a>
+          </div>
+        </div>
+        <figure class="draft">
+          <figcaption>Email to Maya Chen, VP Platform at Aster Relay. Select a highlighted line to see where it came from.</figcaption>
+          <p class="letter">Hi Maya,
+            <mark class="mark-src" tabindex="0">I saw Aster Relay opened three platform engineering roles this month.<span class="note" role="tooltip">From a source: Aster Relay careers page, retrieved Dec 12. “We’re hiring three platform engineers to scale our inference layer.”</span></mark>
+            <mark class="mark-sel" tabindex="0">Kong AI Gateway routes and governs model traffic across providers.<span class="note" role="tooltip">Seller claim, from the seller profile. A statement about the product, not about Aster Relay.</span></mark>
+            <mark class="mark-no" tabindex="0">Congrats on the Series C!<span class="note" role="tooltip">No source. The fact-checker flagged this line, and the writer removed it in its revision.</span></mark>
+            How are you routing requests across model providers today?</p>
+          <ul class="legend" aria-label="Legend">
+            <li><span class="swatch src"></span>From a source</li>
+            <li><span class="swatch sel"></span>Seller claim</li>
+            <li><span class="swatch no"></span>No source</li>
+          </ul>
+        </figure>
+      </div>
+    </section>
+
+    <section id="how">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <p class="lede">One campaign, five stages. Every stage is saved, can be retried, and shows its work.</p>
+        <ol class="steps">
+          <li><strong>Find accounts</strong>From filters, a list of names or URLs. Your competitors and the press are left out.</li>
+          <li><strong>Research</strong>Public pages, saved with dates and excerpts.</li>
+          <li><strong>Spot signals</strong>Hiring, launches, migrations and seven more, each linked to its page.</li>
+          <li><strong>Write and check</strong>Two agents draft and fact-check outreach for six channels.</li>
+          <li><strong>You approve</strong>Edit and approve, then export or send to Slack, n8n or Clay.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="agents">
+      <div class="wrap">
+        <h2>Two agents, one budget</h2>
+        <p class="lede">A writer drafts. A separate fact-checker labels every line. Lines without a source go back for one revision.</p>
+        <div class="loop">
+          <div class="agent"><strong>Writer</strong>Drafts from the account’s evidence and your seller profile. It may only cite sources it was given.</div>
+          <div class="handoff" aria-hidden="true"><span>draft</span><span>flagged lines</span><span>revision</span></div>
+          <div class="agent"><strong>Fact-checker</strong>Labels each line as from a source, a seller claim, a question, or no source. It can take support away, never add it.</div>
+        </div>
+        <p class="aside">At most two rounds and four model calls per account. Every turn is saved and shown in the activity log.</p>
+      </div>
+    </section>
+
+    <section id="accuracy">
+      <div class="wrap">
+        <h2>Measured, including where it misses</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col"><span class="sr-only">Measure</span></th><th scope="col">Tuning set</th><th scope="col">Unseen set</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Signals it flags that are real (precision)</th><td>100%</td><td>73%</td></tr>
+              <tr><th scope="row">Real signals it finds (recall)</th><td>77%</td><td>65%</td></tr>
+              <tr><th scope="row">Draft lines labelled correctly</th><td>94%</td><td class="na">Not measured</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="aside wide">The unseen set was written after tuning and never used to adjust the rules. The rules miss sentences that skip the usual verbs, and another company’s news can fool them. That’s why every signal links to its page and a person approves every draft.</p>
+      </div>
+    </section>
+
+    <section id="about">
+      <div class="wrap about">
+        <div>
+          <h2>Built by Sabarish Raja</h2>
+          <p class="lede">I build research and outreach systems that sales teams can check before they send. SignalOps is open source: the code, the tests and the accuracy evals are all on GitHub.</p>
+        </div>
+        <div class="actions">
+          <a class="btn primary" href="/app">Open the live demo</a>
+          <a class="btn" href="https://github.com/sabarishraja/signalops-ai">View on GitHub</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>SignalOps is an independent project. Not affiliated with Kong or any vendor in its seller profiles.</p>
+  </footer>
+</body>
+</html>
