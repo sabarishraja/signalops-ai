@@ -39,7 +39,7 @@ function accountTable(accounts, condensed = false) {
 }
 
 function heroGraphic() {
-  return '<svg aria-hidden="true" viewBox="0 0 260 171" preserveAspectRatio="xMidYMid slice"><path d="M0 113h38l20-34h34l24 43 31-70h42l15-22h57" fill="none" stroke="#84bbaa" stroke-width="1.5"/><path d="M0 141h52l15-20h29l25 20h34l31-47h74" fill="none" stroke="#abd2c4" stroke-width="1.5" stroke-dasharray="5 6"/><circle cx="38" cy="113" r="4" fill="#77b5a0"/><circle cx="92" cy="79" r="4" fill="#77b5a0"/><circle cx="116" cy="122" r="4" fill="#77b5a0"/><circle cx="146" cy="52" r="6" fill="#1b8b71"/><circle cx="189" cy="52" r="6" fill="#378f78"/><circle cx="205" cy="30" r="6" fill="#1b8b71"/><rect x="154" y="87" width="60" height="48" rx="10" fill="#fff" stroke="#bcdfd1"/><path d="M167 113h7l5-10 6 16 5-10h10" fill="none" stroke="#0c7e68" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return '<svg aria-hidden="true" viewBox="0 0 260 171" preserveAspectRatio="xMidYMid slice"><path d="M0 113h38l20-34h34l24 43 31-70h42l15-22h57" fill="none" stroke="#a4a39b" stroke-width="1.5"/><path d="M0 141h52l15-20h29l25 20h34l31-47h74" fill="none" stroke="#c2c1bb" stroke-width="1.5" stroke-dasharray="5 6"/><circle cx="38" cy="113" r="4" fill="#9b9a91"/><circle cx="92" cy="79" r="4" fill="#9b9a91"/><circle cx="116" cy="122" r="4" fill="#9b9a91"/><circle cx="146" cy="52" r="6" fill="#58574e"/><circle cx="189" cy="52" r="6" fill="#69685d"/><circle cx="205" cy="30" r="6" fill="#58574e"/><rect x="154" y="87" width="60" height="48" rx="10" fill="#fff" stroke="#d0d0cb"/><path d="M167 113h7l5-10 6 16 5-10h10" fill="none" stroke="#494841" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 }
 
 function dailyActions(state) {

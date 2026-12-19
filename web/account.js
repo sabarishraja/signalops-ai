@@ -155,11 +155,14 @@ function draftLines(account, review) {
     ((review.rounds ?? 1) > 1 ? ' · revised once after fact-check' : '') + '</p><ol class="draft-lines">' +
     lines.map(line => {
       const kind = lineKinds[line.kind] ? line.kind : 'unsupported';
-      const source = kind === 'evidence' && account.evidence.some(item => String(item.id) === String(line.evidence_id))
-        ? '<button type="button" class="evidence-link" data-action="show-evidence" aria-label="Open source" data-value="' + html(account.id + '~' + line.evidence_id) + '">' + icon('source',13) + 'Open</button>' : '';
+      const number = account.evidence.findIndex(item => String(item.id) === String(line.evidence_id)) + 1;
+      const source = kind === 'evidence' && number
+        ? '<button type="button" class="evidence-link source-note" data-action="show-evidence" aria-label="Open source ' + number + '" data-value="' + html(account.id + '~' + line.evidence_id) + '"><span class="source-number">' + number + '</span>Open</button>' : '';
       const name = kind === 'ask' && !line.text.trim().endsWith('?') ? 'Framing' : lineKinds[kind];
+      const mark = {evidence:'mark-src',seller:'mark-sel',unsupported:'mark-no'}[kind];
+      const text = mark ? '<mark class="' + mark + '">' + html(line.text) + '</mark>' : html(line.text);
       return '<li class="draft-line line-' + kind + '" data-testid="draft-line"><span class="line-kind">' + name + '</span>' +
-        '<span class="line-text">' + html(line.text) + (line.note && kind !== 'ask' ? '<small>' + html(line.note) + '</small>' : '') + '</span>' + source + '</li>';
+        '<span class="line-text">' + text + (line.note && kind !== 'ask' ? '<small>' + html(line.note) + '</small>' : '') + '</span>' + source + '</li>';
     }).join('') + '</ol></div>';
 }
 

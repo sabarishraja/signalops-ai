@@ -225,6 +225,16 @@ def test_create_campaign_and_distinguish_modes(page):
     expect(page.get_by_text(re.compile("demo|fixture", re.I)).first).to_be_visible()
 
 
+def test_draft_lines_use_source_marks(page):
+    page.goto("/app#outreach")
+    sourced = page.locator(".draft-line.line-evidence").first
+    expect(sourced.locator(".line-text mark.mark-src")).to_be_visible()
+    expect(sourced.locator(".source-number")).to_have_text(re.compile(r"^\d+$"))
+    seller = page.locator(".draft-line.line-seller .line-text mark.mark-sel")
+    if seller.count():
+        expect(seller.first).to_be_visible()
+
+
 def test_line_by_line_sources_and_agent_trace(page):
     page.goto("/app#outreach")
     lines = page.get_by_test_id("draft-line")
