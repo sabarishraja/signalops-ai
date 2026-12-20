@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from .models import Account, AccountSummary, Campaign, CampaignInput, Draft, Run, SellerProfile, Step, now
+from .models import Account, AccountSummary, Alert, Campaign, CampaignInput, Draft, Run, SellerProfile, Step, Watch, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS seller_profiles (
     id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS watches (
+    campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS alerts_by_campaign ON alerts(campaign_id, created_at);
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     scheduled INTEGER NOT NULL, payload TEXT NOT NULL
@@ -73,6 +81,68 @@ class Store:
                     run.status = "failed"
                     run.finished_at = now()
                     self.write_run(connection, run)
+
+    # ---- Monitoring -----------------------------------------------------------------------
+
+    def save_watch(self, watch: Watch) -> None:
+        with self.connect(write=True) as connection:
+            self.write_watch(connection, watch)
+
+    @staticmethod
+    def write_watch(connection: sqlite3.Connection, watch: Watch) -> None:
+        connection.execute(
+            "INSERT INTO watches VALUES (?, ?) ON CONFLICT(campaign_id) DO UPDATE SET payload=excluded.payload",
+            (watch.campaign_id, watch.model_dump_json()),
+        )
+
+    def watch(self, campaign_id: str) -> Watch | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT payload FROM watches WHERE campaign_id=?", (campaign_id,)).fetchone()
+        return Watch.model_validate_json(row[0]) if row else None
+
+    def watches(self) -> list[Watch]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT payload FROM watches ORDER BY json_extract(payload, '$.next_at')")
+            return [Watch.model_validate_json(row[0]) for row in rows]
+
+    def delete_watch(self, campaign_id: str) -> bool:
+        with self.connect(write=True) as connection:
+            return connection.execute("DELETE FROM watches WHERE campaign_id=?", (campaign_id,)).rowcount > 0
+
+    @staticmethod
+    def write_alerts(connection: sqlite3.Connection, alerts: Sequence[Alert]) -> None:
+        """Insert once: a retried stage produces the same ids and adds nothing."""
+        connection.executemany(
+            "INSERT OR IGNORE INTO alerts(id, campaign_id, created_at, read, payload) VALUES (?, ?, ?, 0, ?)",
+            [(item.id, item.campaign_id, item.created_at, item.model_dump_json(exclude={"read"})) for item in alerts],
+        )
+
+    def alerts(self, campaign_id: str | None = None, unread: bool = False, run_id: str | None = None,
+               limit: int = 200) -> list[Alert]:
+        clauses, values = [], []
+        if campaign_id:
+            clauses.append("campaign_id=?")
+            values.append(campaign_id)
+        if unread:
+            clauses.append("read=0")
+        if run_id:
+            clauses.append("json_extract(payload, '$.run_id')=?")
+            values.append(run_id)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT payload, read FROM alerts" + where + " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (*values, limit),
+            ).fetchall()
+        return [Alert.model_validate_json(row[0]).model_copy(update={"read": bool(row[1])}) for row in rows]
+
+    def mark_alerts_read(self, campaign_id: str | None = None) -> int:
+        with self.connect(write=True) as connection:
+            if campaign_id:
+                cursor = connection.execute("UPDATE alerts SET read=1 WHERE read=0 AND campaign_id=?", (campaign_id,))
+            else:
+                cursor = connection.execute("UPDATE alerts SET read=1 WHERE read=0")
+            return cursor.rowcount
 
     def save_seller_profile(self, profile: SellerProfile, owner: str | None) -> None:
         with self.connect(write=True) as connection:

@@ -1,8 +1,9 @@
 import { alert, badge, button, empty, html, icon, label, options, pageHead, panel, safeLink, when } from './ui.js';
+import { watchControls } from './monitoring.js';
 
 export const pages = [
   ['overview', 'Overview', 'overview'], ['company', 'Your company', 'company'], ['campaigns', 'Campaigns', 'campaigns'],
-  ['accounts', 'Accounts', 'accounts'], ['signals', 'Buying Signals', 'signals'],
+  ['accounts', 'Accounts', 'accounts'], ['signals', 'Buying Signals', 'signals'], ['monitoring', 'Monitoring', 'bell'],
   ['outreach', 'Outreach Studio', 'outreach'], ['activity', 'Agent Activity', 'activity'],
   ['settings', 'Settings', 'settings']
 ];
@@ -120,11 +121,12 @@ export function campaignsPage(state) {
       const accountCount = state.accounts.filter(account => account.campaign_id === campaign.id).length;
       const focus = typeof campaign.product_focus === 'string' ? campaign.product_focus : (campaign.product_focus ?? []).join(', ');
       const seller = (state.settings.sellers ?? []).find(item => item.id === (campaign.seller_profile ?? 'kong'));
-      return '<article class="panel campaign-card"><div class="campaign-card-head"><h2>' + html(campaign.name) + '</h2><div class="cluster">' + badge(campaign.mode,campaign.mode === 'demo' ? 'Offline demo' : 'Live research') + (run ? badge(run.status) : '') + '</div></div>' +
+      const watching = watchControls(campaign,state);
+      return '<article class="panel campaign-card"><div class="campaign-card-head"><h2>' + html(campaign.name) + '</h2><div class="cluster">' + badge(campaign.mode,campaign.mode === 'demo' ? 'Offline demo' : 'Live research') + watching.badge + (run ? badge(run.status) : '') + '</div></div>' +
         (campaign.objective ? '<p>' + html(campaign.objective) + '</p>' : '') + '<div class="cluster muted fine">' +
         [seller?.name,campaign.industry,campaign.geography,campaign.company_size,focus].filter(Boolean).map(item => '<span>' + html(item) + '</span>').join('<span aria-hidden="true">·</span>') +
         '</div><div class="campaign-card-footer"><span class="fine muted">' + accountCount + ' accounts · Limit ' + html(campaign.account_limit) + '</span><div class="row-actions">' +
-        anchor('View accounts',path('accounts') + '?campaign=' + encodeURIComponent(campaign.id),'accounts') +
+        anchor('View accounts',path('accounts') + '?campaign=' + encodeURIComponent(campaign.id),'accounts') + watching.button +
         (campaign.mode === 'live' ? button('Add research sources',{action:'add-research-sources',value:campaign.id,icon:'source',disabled:activeRun(run)}) : '') +
         button(run && activeRun(run) ? 'Campaign running' : 'Run campaign',{action:'run-campaign',value:campaign.id,icon:'play',style:'primary',disabled:active || missingLiveSources(campaign,state.settings)}) +
         '</div></div></article>';

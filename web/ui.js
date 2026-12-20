@@ -32,6 +32,7 @@ const paths = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   cloud: '<path d="M6 18h12a4 4 0 0 0 .8-7.9A7 7 0 0 0 5.5 9 4.5 4.5 0 0 0 6 18Z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
+  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'
 };

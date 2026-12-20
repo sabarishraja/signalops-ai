@@ -56,6 +56,29 @@ About the fields:
 
 The **Send test** button sends `{"event": "test", "at": "…"}`.
 
+### Monitoring changes
+
+When a run of a campaign finds new signals or new sources (see Monitoring in the README), SignalOps posts one event for the whole run:
+
+```json
+{
+  "event": "signals.new",
+  "at": "2026-12-20T09:00:00+00:00",
+  "campaign": "API & AI infrastructure signals",
+  "alerts": [
+    {
+      "kind": "new_signal",
+      "category": "Compliance program",
+      "explanation": "The stored source describes compliance certification work.",
+      "account": {"name": "Harbor Ledger", "domain": "harbor-ledger.example"},
+      "sources": [{"title": "Security note · PCI DSS", "url": "https://harbor-ledger.example/pci", "published_at": "2026-12-05"}]
+    }
+  ]
+}
+```
+
+`kind` is `new_signal` for a signal type the account didn't have, or `new_source` for a known signal with a page it didn't cite before. `sources` lists only the new pages. Route on the `event` field when one endpoint receives both events.
+
 If the URL is a Slack incoming webhook (`hooks.slack.com`), SignalOps sends a formatted Slack message instead of this JSON.
 
 ## Check the signature

@@ -1,6 +1,7 @@
 import { alert, badge, button, empty, html, icon, label, options, panel } from './ui.js';
 import { accountPage, evidenceRecord, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
+import { monitoringPage, unreadCount } from './monitoring.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -17,6 +18,7 @@ const liveStarterUrls = [
 ];
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
+  watches: [], alerts: [],
   filters: defaultFilters(), accountTab: 'summary', studioTab: 'email', edits: new Map(), busy: false
 };
 
@@ -69,7 +71,9 @@ async function api(url, { method = 'GET', body } = {}) {
 }
 
 function navLink(page, title, glyph, current) {
-  return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) + '</a>';
+  const unread = page === 'monitoring' ? unreadCount(state) : 0;
+  return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) +
+    (unread ? '<span class="nav-count" aria-label="' + unread + ' unread changes">' + unread + '</span>' : '') + '</a>';
 }
 
 function renderShell(current, account) {
@@ -196,10 +200,12 @@ function actionDialog(title, message, confirm, action, value) {
 }
 
 async function fetchBase() {
-  const [accounts,campaigns,runs,settings,metrics,publicMode] = await Promise.all([
+  const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
-    api('/api/public').catch(() => ({ enabled: false }))
+    api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => [])
   ]);
+  state.watches = watches;
+  state.alerts = alerts;
   state.public = publicMode;
   state.accounts = accounts;
   state.campaigns = campaigns;
@@ -218,6 +224,11 @@ async function refreshPage() {
       const detail = id ? await api('/api/accounts/' + encodeURIComponent(id)) : null;
       if (token !== navigationVersion) return;
       state.account = detail;
+    } else if (current.page === 'monitoring') {
+      const ids = [...new Set(state.alerts.map(alert => alert.account_id))].slice(0,20);
+      const details = await Promise.all(ids.map(id => api('/api/accounts/' + encodeURIComponent(id)).catch(() => null)));
+      if (token !== navigationVersion) return;
+      state.details = details.filter(Boolean);
     } else if (current.page === 'signals' || current.page === 'overview') {
       const accounts = current.page === 'overview' && state.metrics
         ? [...state.accounts].sort((a,b) => (b.score ?? -1) - (a.score ?? -1)).slice(0,3) : state.accounts;
@@ -248,6 +259,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'campaigns': return campaignsPage(state);
       case 'accounts': return accountsPage(state);
       case 'signals': return signalsPage(state);
+      case 'monitoring': return monitoringPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
       case 'settings': return settingsPage(state);
@@ -362,6 +374,29 @@ async function runAction(action, value, trigger) {
       if (evidence) showDialog('Source evidence',account.name,evidenceRecord(evidence,account));
       return;
     }
+    case 'watch-campaign': {
+      const campaign = state.campaigns.find(item => item.id === value);
+      if (!campaign) return;
+      showDialog('Watch ' + campaign.name,'SignalOps reruns the campaign on this schedule and lists new signals and sources on the Monitoring page.',
+        field('How often','<select name="interval_hours">' + options([['24','Daily'],['168','Weekly']],'168') + '</select>',
+          {full:true,hint:campaign.mode === 'live' ? 'Each check is a full live run and spends search and model credits.' : 'Offline demo checks are free.'}) +
+        '<p class="form-error" id="watch-error" role="alert"></p><div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
+        button('Start watching',{type:'submit',style:'primary',icon:'bell'}) + '</div>','watch-form');
+      dialog.querySelector('form').dataset.campaignId = value;
+      return;
+    }
+    case 'unwatch-campaign':
+      await api('/api/campaigns/' + encodeURIComponent(value) + '/watch',{method:'DELETE'});
+      await fetchBase();
+      render();
+      notify('Stopped watching.');
+      return;
+    case 'read-alerts':
+      await post('/api/alerts/read',{});
+      await fetchBase();
+      render();
+      notify('All changes marked as read.');
+      return;
     case 'run-campaign':
       await post('/api/campaigns/' + encodeURIComponent(value) + '/run');
       await fetchBase();
@@ -538,6 +573,17 @@ document.addEventListener('submit',event => {
         if (submit?.isConnected) submit.innerHTML = original;
       }
     },submit,document.getElementById('company-error'));
+  } else if (form.id === 'watch-form') {
+    event.preventDefault();
+    const id = form.dataset.campaignId;
+    const interval = Number(new FormData(form).get('interval_hours'));
+    void mutation(async () => {
+      await api('/api/campaigns/' + encodeURIComponent(id) + '/watch',{method:'PUT',body:{interval_hours:interval}});
+      dialog.close();
+      await fetchBase();
+      render();
+      notify(interval === 24 ? 'Watching daily.' : 'Watching weekly.');
+    },event.submitter,document.getElementById('watch-error'));
   } else if (form.id === 'profile-edit-form') {
     event.preventDefault();
     const id = form.dataset.profileId;

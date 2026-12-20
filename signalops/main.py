@@ -20,10 +20,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import agents, crew, notify, profiles, public
+from . import agents, crew, monitor, notify, profiles, public
 from .models import (
-    Account, AccountSummary, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run, SellerProfile,
-    SellerEdit, SellerRequest, Settings, now,
+    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run,
+    SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
@@ -93,12 +93,37 @@ async def lifespan(app: FastAPI):
     app.state.workflow = workflow
     # Visitors must not be able to post into the operator's Slack, so public mode has no webhook.
     app.state.webhook = None if config.enabled else notify.Webhook.from_env()
+    hook = app.state.webhook
+    if hook:
+        workflow.on_alerts = lambda campaign, alerts: deliver_alerts(hook, workflow, campaign, alerts)
     if not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
-    task = asyncio.create_task(clean_daily(workflow)) if config.enabled else None
+    tasks = [asyncio.create_task(watch_loop(workflow))]
+    if config.enabled:
+        tasks.append(asyncio.create_task(clean_daily(workflow)))
     yield
-    if task:
+    for task in tasks:
         task.cancel()
+
+
+def deliver_alerts(hook: notify.Webhook, workflow: Workflow, campaign: Campaign, alerts: list[Alert]) -> None:
+    accounts = {item: account for item in {alert.account_id for alert in alerts}
+                if (account := workflow.store.account(item)) is not None}
+    hook.send(notify.alerts_event(campaign.name, alerts, accounts))
+
+
+async def watch_loop(workflow: Workflow) -> None:
+    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts."""
+    running: set[asyncio.Task] = set()  # Holds references so finished runs are not garbage-collected early.
+    while True:
+        await asyncio.sleep(monitor.tick_seconds())
+        try:
+            for run_id in await asyncio.to_thread(monitor.tick, workflow):
+                task = asyncio.create_task(asyncio.to_thread(workflow.execute, run_id))
+                running.add(task)
+                task.add_done_callback(running.discard)
+        except Exception as exc:  # A failed tick is retried on the next one; it must not stop the server.
+            logging.getLogger("signalops.monitor").error("Monitoring tick failed (%s).", type(exc).__name__)
 
 
 async def clean_daily(workflow: Workflow) -> None:
@@ -373,6 +398,51 @@ def run_campaign(
             raise HTTPException(404, "Campaign was not found.") from exc
     background_tasks.add_task(workflow.execute, run.id)
     return run
+
+
+@app.get("/api/watches")
+def watches(workflow: Workflow = Depends(current)) -> list[Watch]:
+    return workflow.store.watches()
+
+
+@app.put("/api/campaigns/{campaign_id}/watch")
+def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, workflow: Workflow = Depends(current)) -> Watch:
+    campaign = get_campaign(campaign_id, workflow)
+    require_owner(request, campaign)
+    if config_of(request).enabled and (campaign.is_sample or campaign.mode == "live"):
+        raise HTTPException(
+            403, "The public demo can watch your own offline demo campaigns. Self-host SignalOps to watch live research."
+        )
+    watch = monitor.new_watch(campaign_id, payload.interval_hours)
+    existing = workflow.store.watch(campaign_id)
+    if existing:
+        watch = watch.model_copy(update={
+            "created_at": existing.created_at, "last_checked_at": existing.last_checked_at,
+            "last_run_id": existing.last_run_id,
+        })
+    workflow.store.save_watch(watch)
+    return watch
+
+
+@app.delete("/api/campaigns/{campaign_id}/watch", status_code=204)
+def unwatch_campaign(campaign_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
+    require_owner(request, get_campaign(campaign_id, workflow))
+    workflow.store.delete_watch(campaign_id)
+    return Response(status_code=204)
+
+
+@app.get("/api/alerts")
+def alerts(campaign_id: str | None = None, unread: bool = False, workflow: Workflow = Depends(current)) -> list[Alert]:
+    return workflow.store.alerts(campaign_id, unread)
+
+
+@app.post("/api/alerts/read")
+def read_alerts(payload: AlertsRead, request: Request, workflow: Workflow = Depends(current)) -> dict[str, int]:
+    if config_of(request).enabled:
+        if not payload.campaign_id:
+            raise HTTPException(422, "Name the campaign whose alerts to mark as read.")
+        require_owner(request, get_campaign(payload.campaign_id, workflow))
+    return {"updated": workflow.store.mark_alerts_read(payload.campaign_id)}
 
 
 @app.get("/api/runs")

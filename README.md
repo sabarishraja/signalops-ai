@@ -83,6 +83,15 @@ A generated profile is a draft. **Edit profile** corrects names, problems, quest
 
 One profile costs one model call. In public mode it counts as one live run, profiles are private to the visitor who built them, and they are deleted after a day. Timing signals (funding, leadership, compliance, expansion, acquisitions) let profiles work for sellers outside infrastructure, such as compliance, security, HR or finance software.
 
+## Monitoring
+
+Buying signals are about timing, so the useful question a week later is "what changed?" Choose **Watch** on a campaign to rerun it daily or weekly. Every run, scheduled or not, compares each account with its previous check:
+
+- **New signal:** a signal type the account did not have before.
+- **New source:** a known signal now backed by a page it did not cite before.
+
+The first check of an account sets its baseline and raises nothing. Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
+
 ## Run locally
 
 You need Python 3.11 or newer. The offline demo needs no API keys.
@@ -118,6 +127,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_SELLER_DIR` | Folder of extra seller profiles |
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
+| `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
 
 ### Send approved drafts to your stack
 

@@ -32,6 +32,16 @@
         27,
         "ai_hiring"
       ]
+    ],
+    "followups": [
+      [
+        "billing-agents",
+        "Product note · Billing agents",
+        "Aster Relay announced the launch of AI agents that answer billing questions inside its operator console.",
+        "announcement",
+        1,
+        "ai_launch"
+      ]
     ]
   },
   {
@@ -66,6 +76,16 @@
         "announcement",
         42,
         "developer_platform"
+      ]
+    ],
+    "followups": [
+      [
+        "pci",
+        "Security note · PCI DSS",
+        "Harbor Ledger completed its PCI DSS certification audit ahead of launching card issuing for partners.",
+        "announcement",
+        2,
+        "compliance"
       ]
     ]
   },

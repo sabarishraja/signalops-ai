@@ -413,3 +413,36 @@ def test_generated_profile_can_be_edited_and_deleted(page, website):
     page.get_by_role("dialog").get_by_role("button", name="Delete profile").click()
     expect(page.get_by_test_id("seller-profile").filter(has_text="Acme Audit")).to_have_count(0)
     assert store.seller_profile(profile.id) is None
+
+
+def test_watch_a_campaign_and_review_changes(page, website):
+    base_url, _ = website
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
+        campaign = api.post("/api/campaigns", json={"name": "Watched demo", "mode": "demo", "account_limit": 6}).json()
+        for _ in range(2):  # The first run sets the baseline; the second finds the follow-up sources.
+            run = api.post(f"/api/campaigns/{campaign['id']}/run").json()
+            for _ in range(100):
+                if api.get(f"/api/runs/{run['id']}").json()["status"] not in ("queued", "running"):
+                    break
+                time.sleep(0.1)
+
+    page.goto("/app#campaigns")
+    card = page.locator("article.campaign-card").filter(has_text="Watched demo")
+    card.get_by_role("button", name="Watch").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("How often").select_option("24")
+    dialog.get_by_role("button", name="Start watching").click()
+    expect(card).to_contain_text("Daily watch")
+
+    page.get_by_role("link", name=re.compile("Monitoring")).click()
+    expect(page.get_by_role("heading", name="Monitoring", exact=True)).to_be_visible()
+    expect(page.get_by_role("table", name="Watched campaigns")).to_contain_text("Watched demo")
+    harbor = page.get_by_test_id("alert").filter(has_text="Harbor Ledger").filter(has_text="Compliance program")
+    expect(harbor.first).to_contain_text("New signal")
+    harbor.first.get_by_role("button", name="Security note · PCI DSS").click()
+    expect(page.get_by_role("dialog")).to_contain_text("PCI DSS certification audit")
+    page.get_by_role("dialog").get_by_role("button", name="Close dialog").click()
+
+    page.get_by_role("button", name="Mark all read").click()
+    expect(page.locator(".nav-count")).to_have_count(0)
+    expect(page.get_by_test_id("alert").filter(has_text="Unread")).to_have_count(0)

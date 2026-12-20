@@ -1,0 +1,95 @@
+"""Scheduled monitoring: rerun watched campaigns and report what changed since the last check.
+
+`diff` is pure and runs inside the Buying Signal Detection stage. `tick` finds due watches and queues their runs; the
+server's background loop calls it every minute and executes what it queued.
+"""
+
+import logging
+import os
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from .models import Account, Alert, AlertKind, Watch, now
+from .store import identifier
+
+if TYPE_CHECKING:  # The workflow imports this module for diff().
+    from .workflow import Workflow
+
+LOG = logging.getLogger("signalops.monitor")
+
+
+def tick_seconds() -> int:
+    try:
+        return max(5, int(os.getenv("SIGNALOPS_MONITOR_TICK", "60")))
+    except ValueError:
+        return 60
+
+
+def diff(account: Account, run_id: str = "", at: str | None = None) -> list[Alert]:
+    """Alerts for signals or sources this account did not have before, and the updated memory on the account.
+
+    The first check only records a baseline: everything would be "new", which says nothing.
+    """
+    stamp = at or now()
+    alerts: list[Alert] = []
+    history = account.signal_history
+    if account.baseline_at:
+        for signal in account.signals:
+            seen = history.get(signal.id)
+            fresh = signal.evidence_ids if seen is None else [item for item in signal.evidence_ids if item not in seen]
+            if not fresh:
+                continue
+            kind: AlertKind = "new_signal" if seen is None else "new_source"
+            alerts.append(Alert(
+                id=identifier(run_id, account.id, signal.id, kind), campaign_id=account.campaign_id, run_id=run_id,
+                account_id=account.id, account_name=account.name, account_domain=account.domain,
+                signal_id=signal.id, category=signal.category, kind=kind, evidence_ids=fresh,
+                explanation=signal.explanation, created_at=stamp,
+            ))
+    for signal in account.signals:
+        history[signal.id] = list(dict.fromkeys([*history.get(signal.id, []), *signal.evidence_ids]))
+    account.baseline_at = account.baseline_at or stamp
+    return alerts
+
+
+def next_check(watch: Watch, moment: datetime) -> str:
+    return (moment + timedelta(hours=watch.interval_hours)).isoformat(timespec="milliseconds")
+
+
+def new_watch(campaign_id: str, interval_hours: int, moment: datetime | None = None) -> Watch:
+    moment = moment or datetime.now(UTC)
+    stamp = moment.isoformat(timespec="milliseconds")
+    return Watch(campaign_id=campaign_id, interval_hours=interval_hours, created_at=stamp,  # type: ignore[arg-type]
+                 next_at=(moment + timedelta(hours=interval_hours)).isoformat(timespec="milliseconds"))
+
+
+def tick(workflow: "Workflow", moment: datetime | None = None) -> list[str]:
+    """Queue a run for every due watch. Returns the queued run ids; the caller executes them."""
+    from .workflow import SiteBusy, WorkflowConflict
+
+    moment = moment or datetime.now(UTC)
+    stamp = moment.isoformat(timespec="milliseconds")
+    started: list[str] = []
+    for watch in workflow.store.watches():
+        if watch.next_at > stamp:
+            continue
+        try:
+            run = workflow.enqueue(watch.campaign_id)
+        except SiteBusy:
+            continue  # Still due: the next tick tries again.
+        except WorkflowConflict:
+            # The campaign is already running, so this check is covered. Move on to the next interval.
+            watch.next_at = next_check(watch, moment)
+            workflow.store.save_watch(watch)
+            continue
+        except Exception as exc:  # A broken campaign must not stop the other watches.
+            LOG.warning("Watched campaign could not start (%s).", type(exc).__name__)
+            watch.next_at = next_check(watch, moment)
+            workflow.store.save_watch(watch)
+            continue
+        watch.next_at = next_check(watch, moment)
+        watch.last_checked_at = stamp
+        watch.last_run_id = run.id
+        workflow.store.save_watch(watch)
+        started.append(run.id)
+    return started

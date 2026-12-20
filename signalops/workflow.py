@@ -3,12 +3,13 @@
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from . import agents, crew
-from .models import Account, AgentMessage, Campaign, Candidate, Run, RunStatus, SellerProfile, Step, now
+from . import agents, crew, monitor
+from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, SellerProfile, Step, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import Store, identifier
 
@@ -41,6 +42,7 @@ class StageResult:
     account: Account | None = None
     candidates: list[Candidate] | None = None
     trace: list[AgentMessage] = field(default_factory=list)
+    alerts: list[Alert] = field(default_factory=list)
 
 
 class Workflow:
@@ -55,6 +57,8 @@ class Workflow:
         self.model = model
         self.demo = DemoResearch()
         self.live.resolve = self.seller
+        # Called after a run that raised monitoring alerts, for example to post them to a webhook.
+        self.on_alerts: Callable[[Campaign, list[Alert]], None] | None = None
 
     def seller(self, campaign: Campaign) -> SellerProfile:
         if campaign.seller_profile in self.sellers:
@@ -149,6 +153,18 @@ class Workflow:
         except Exception as exc:
             LOG.error("Campaign worker stopped unexpectedly (%s).", type(exc).__name__)
             self.finish(run_id, "failed")
+        self.report_alerts(run_id, campaign)
+
+    def report_alerts(self, run_id: str, campaign: Campaign) -> None:
+        if self.on_alerts is None:
+            return
+        alerts = self.store.alerts(run_id=run_id)
+        if not alerts:
+            return
+        try:
+            self.on_alerts(campaign, alerts)
+        except Exception as exc:  # Delivery is best effort and never changes the run.
+            LOG.warning("Alert delivery failed (%s).", type(exc).__name__)
 
     def run_account(self, run_id: str, campaign: Campaign, account_id: str) -> bool:
         for stage in STAGES:
@@ -185,7 +201,7 @@ class Workflow:
             self.store.write_step(connection, run_id, step)
         started = time.perf_counter()
         try:
-            result = self.compute(campaign, stage, account_id)
+            result = self.compute(campaign, stage, account_id, run_id)
             step.duration_ms = round((time.perf_counter() - started) * 1000)
             step.finished_at = now()
             step.summary = result.summary
@@ -202,6 +218,8 @@ class Workflow:
                     if stage in (RESEARCH, OUTREACH, QUALITY):
                         for draft in result.account.drafts:
                             self.store.write_draft(connection, draft)
+                if result.alerts:
+                    self.store.write_alerts(connection, result.alerts)
                 self.store.write_step(connection, run_id, step)
             return True
         except Exception as exc:
@@ -262,7 +280,7 @@ class Workflow:
             self.store.write_account(connection, account)
         return count
 
-    def compute(self, campaign: Campaign, stage: str, account_id: str | None) -> StageResult:
+    def compute(self, campaign: Campaign, stage: str, account_id: str | None, run_id: str = "") -> StageResult:
         provider = self.provider(campaign)
         if stage == CREATED:
             return StageResult(f"{campaign.name} is ready for {campaign.mode} research.", {"mode": campaign.mode})
@@ -315,13 +333,17 @@ class Workflow:
                     provider_failure = str(exc)
                     account.research_notes.append(provider_failure)
             account.signals = agents.detect_signals(account, votes)
+            alerts = monitor.diff(account, run_id)
             summary = f"{len(account.signals)} evidence-backed signal(s)."
+            if alerts:
+                summary += f" {len(alerts)} change(s) since the last check."
             if provider_failure:
                 summary += " Model unavailable. Deterministic classification used."
             return StageResult(summary, {
                 "signals": len(account.signals),
                 "classifier": "schema-validated model and rules" if votes is not None else "rules",
-            }, account)
+                "changes": len(alerts),
+            }, account, alerts=alerts)
         if stage == PRODUCT:
             account.recommendations = agents.match_products(account, campaign, self.seller(campaign).products)
             return StageResult(

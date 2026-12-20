@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import agents
-from .models import Account, Draft, now
+from .models import Account, Alert, Draft, now
 
 LOG = logging.getLogger("signalops.notify")
 TIMEOUT = 5.0
@@ -91,7 +91,31 @@ def draft_event(account: Account, draft: Draft) -> dict[str, Any]:
     }
 
 
+def alerts_event(campaign_name: str, alerts: list[Alert], accounts: dict[str, Account]) -> dict[str, Any]:
+    """One event per monitoring run that found changes, with each change's new sources."""
+    rows = []
+    for alert in alerts:
+        account = accounts.get(alert.account_id)
+        sources = {item.id: item for item in account.evidence} if account else {}
+        rows.append({
+            "kind": alert.kind, "category": alert.category, "explanation": alert.explanation,
+            "account": {"name": alert.account_name, "domain": alert.account_domain},
+            "sources": [
+                {"title": sources[item].title, "url": sources[item].url, "published_at": sources[item].published_at}
+                for item in alert.evidence_ids if item in sources
+            ],
+        })
+    return {"event": "signals.new", "at": now(), "campaign": campaign_name, "alerts": rows}
+
+
 def slack_text(event: dict[str, Any]) -> str:
+    if event.get("event") == "signals.new":
+        lines = [f"*{len(event['alerts'])} change(s) in {event['campaign']}*"]
+        for row in event["alerts"]:
+            kind = "New signal" if row["kind"] == "new_signal" else "New source"
+            links = ", ".join(f"<{item['url']}|{item['title']}>" for item in row["sources"]) or "no source link"
+            lines.append(f"• {kind}: {row['category']} at {row['account']['name']} ({row['account']['domain']}) · {links}")
+        return "\n".join(lines)
     if event.get("event") != "draft.approved":
         return "SignalOps webhook test: the connection works."
     account, draft = event["account"], event["draft"]

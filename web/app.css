@@ -75,6 +75,8 @@
   .profile-products p + p {margin-top:3px}
   .source-page {background:linear-gradient(transparent 12%, var(--src) 12%, var(--src) 88%, transparent 88%); padding:0 2px; color:var(--ink)}
   .source-page:hover {text-decoration:underline}
+  .nav-count {margin-left:auto; min-width:20px; padding:1px 6px; border-radius:999px; background:var(--ink); color:white; font-size:.7rem; font-weight:750; text-align:center; line-height:1.5}
+  .alert-record.unread {box-shadow:inset 3px 0 0 #e7b53c}
   .edit-product {border:0; border-top:1px solid var(--light); margin:16px 0 0; padding:14px 0 0; min-width:0}
   .edit-product legend {font-weight:720; padding:0 0 4px}
   .edit-product > p {margin-bottom:10px}

@@ -419,7 +419,7 @@ class DemoResearch:
     def discover(self, campaign: Campaign) -> list[Candidate]:
         imported = [imported_candidate(value) for value in (*campaign.companies, *campaign.urls)]
         fixtures = [
-            Candidate(**{key: value for key, value in row.items() if key != "sources"}, origin="Demo fixture")
+            Candidate(**{key: value for key, value in row.items() if key not in ("sources", "followups")}, origin="Demo fixture")
             for row in self.fixtures
         ]
         if imported:
@@ -447,7 +447,10 @@ class DemoResearch:
                 published_at=(DEMO_DATE - timedelta(days=age)).isoformat() if age is not None else None,
                 simulated=True, origin="Simulated source", category_hint=category,
             )
-            for slug, title, excerpt, kind, age, category in fixture["sources"]
+            # Follow-ups appear once the account has been checked before, so a watched demo shows real changes.
+            for slug, title, excerpt, kind, age, category in [
+                *fixture["sources"], *(fixture.get("followups", []) if account.baseline_at else []),
+            ]
         ], []
 
 

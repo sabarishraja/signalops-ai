@@ -258,6 +258,46 @@ class Account(AccountSummary):
     drafts: list[Draft] = Field(default_factory=list)
     action: Action | None = None
     research_notes: list[str] = Field(default_factory=list)
+    # Monitoring memory: every evidence id each signal has cited, and when the first check happened.
+    signal_history: dict[str, list[str]] = Field(default_factory=dict)
+    baseline_at: str | None = None
+
+
+AlertKind = Literal["new_signal", "new_source"]
+
+
+class Alert(Record):
+    """Something a watched account did not have at the previous check."""
+
+    id: str
+    campaign_id: str
+    run_id: str
+    account_id: str
+    account_name: str
+    account_domain: str
+    signal_id: str
+    category: str
+    kind: AlertKind
+    evidence_ids: list[str] = Field(min_length=1)
+    explanation: str
+    created_at: str
+    read: bool = False
+
+
+class WatchInput(Record):
+    interval_hours: Literal[24, 168]
+
+
+class Watch(WatchInput):
+    campaign_id: str
+    created_at: str
+    next_at: str
+    last_checked_at: str | None = None
+    last_run_id: str | None = None
+
+
+class AlertsRead(Record):
+    campaign_id: str | None = None
 
 
 class Step(Record):
