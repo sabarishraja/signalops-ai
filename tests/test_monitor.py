@@ -277,3 +277,20 @@ def test_old_news_found_for_the_first_time_is_not_a_change():
     alerts = monitor.diff(later, at="2026-12-08T00:00:00+00:00")
     assert [(item.signal_id, item.evidence_ids) for item in alerts] == [("funding", ["undated"])]
     assert "ancient" in later.signal_history["leadership"]  # Recorded, so it never alerts later either.
+
+
+def test_accounts_from_before_fingerprints_keep_their_drafts_too(client):
+    campaign = client.post("/api/campaigns", json={"name": "Legacy", "mode": "demo", "account_limit": 6}).json()
+    workflow = client.app.state.workflow
+    workflow.execute(workflow.enqueue(campaign["id"]).id)
+    juniper = next(row for row in client.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()
+                   if row["name"] == "Juniper Cart")
+    with workflow.store.connect(write=True) as connection:  # As written by the previous release.
+        account = workflow.store.read_account(connection, juniper["id"])
+        account.drafts_basis = None
+        workflow.store.write_account(connection, account)
+    draft = client.get(f"/api/accounts/{juniper['id']}").json()["drafts"][0]
+    client.post(f"/api/drafts/{draft['id']}/approve")
+    workflow.execute(workflow.enqueue(campaign["id"]).id)
+    after = {item["id"]: item for item in client.get(f"/api/accounts/{juniper['id']}").json()["drafts"]}
+    assert after[draft["id"]]["status"] == "approved"

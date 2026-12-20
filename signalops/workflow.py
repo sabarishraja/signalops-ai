@@ -47,6 +47,9 @@ class StageResult:
     alerts: list[Alert] = field(default_factory=list)
 
 
+SAME_SOURCES = "same-sources"
+
+
 def evidence_fingerprint(account: Account) -> str:
     return hashlib.sha256(json.dumps(sorted((item.id, item.excerpt) for item in account.evidence)).encode()).hexdigest()
 
@@ -318,6 +321,8 @@ class Workflow:
             before = evidence_fingerprint(account) if account.evidence else None
             account.evidence, account.research_notes = provider.research(account)
             unchanged = before == evidence_fingerprint(account)
+            if unchanged and account.drafts and account.drafts_basis is None:
+                account.drafts_basis = SAME_SOURCES  # Written before fingerprints: unchanged sources are enough.
             account.research_status = "researched"
             account.signals = []
             account.recommendations = []
@@ -378,7 +383,8 @@ class Workflow:
             if campaign.mode == "live" and self.model and account.recommendations:
                 writer, checker = crew.ModelWriter(self.model), crew.ModelChecker(self.model)
             basis = drafts_basis(account)
-            if account.drafts and account.drafts_basis == basis:
+            if account.drafts and account.drafts_basis in (basis, SAME_SOURCES):
+                account.drafts_basis = basis
                 note = AgentMessage(agent="Writer", action="kept drafts", at=now(),
                                     detail="Sources, product hypotheses and roles are unchanged, so reviewed drafts were kept.")
                 return StageResult(
