@@ -346,3 +346,35 @@ def test_repair_existing_failed_campaign_in_activity(page, website):
     expect(page.get_by_test_id("run-status").first).to_have_text("Completed", timeout=12000)
     assert store.campaign(campaign.id).urls == ["https://live-probe.example/announcement"]
     assert store.run(run.id).status == "completed"
+
+
+def test_your_company_without_a_model_explains_and_shows_an_example(page):
+    page.goto("/app#company")
+    expect(page.get_by_role("heading", name="Your company", exact=True)).to_be_visible()
+    expect(page.get_by_text(re.compile("needs a model"))).to_be_visible()
+    example = page.get_by_test_id("seller-profile").first
+    expect(example).to_contain_text("Lumen Traces")
+    expect(example.get_by_role("link", name="example.com/lumen/traces")).to_be_visible()
+
+
+def test_generated_profile_shows_sources_and_starts_a_campaign(page, website):
+    import json
+
+    from signalops.models import SellerProfile
+    from signalops.providers import HERE
+    from signalops.store import Store
+
+    lumen = json.loads((HERE / "sellers" / "lumen.json").read_text(encoding="utf-8"))
+    profile = SellerProfile.model_validate(dict(
+        lumen, id="site-acme-example-com-beef", name="Acme Relay", origin="Generated from 3 public pages of acme.example.com",
+    ))
+    Store(website[1]).save_seller_profile(profile, None)
+
+    page.goto("/app#company")
+    card = page.get_by_test_id("seller-profile").filter(has_text="Acme Relay")
+    expect(card).to_contain_text("Generated from 3 public pages of acme.example.com")
+    expect(card).to_contain_text("Microservices migration")
+    card.get_by_role("button", name="Find accounts for this profile").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.locator("#campaign-seller")).to_have_value("site-acme-example-com-beef")
+    expect(dialog.locator("#campaign-mode")).to_have_value("live")

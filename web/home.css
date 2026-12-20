@@ -36,6 +36,8 @@ h2 + .lede { margin-top: 0; }
 .aside { margin-top: 22px; color: var(--mute); max-width: 44em; font-size: 16px; }
 
 /* Hero */
+.try { margin-top: 18px; font-size: 15.5px; color: var(--mute); }
+.try a { color: var(--ink); text-underline-offset: 3px; }
 .hero { padding-top: clamp(48px, 7vw, 88px); }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 64px); align-items: center; }
 .draft { background: var(--wash); border-radius: 8px; padding: clamp(20px, 3vw, 30px); }

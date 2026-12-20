@@ -1,7 +1,7 @@
 import { alert, badge, button, empty, html, icon, label, options, pageHead, panel, safeLink, when } from './ui.js';
 
 export const pages = [
-  ['overview', 'Overview', 'overview'], ['campaigns', 'Campaigns', 'campaigns'],
+  ['overview', 'Overview', 'overview'], ['company', 'Your company', 'company'], ['campaigns', 'Campaigns', 'campaigns'],
   ['accounts', 'Accounts', 'accounts'], ['signals', 'Buying Signals', 'signals'],
   ['outreach', 'Outreach Studio', 'outreach'], ['activity', 'Agent Activity', 'activity'],
   ['settings', 'Settings', 'settings']

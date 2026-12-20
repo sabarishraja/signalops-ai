@@ -911,7 +911,7 @@ class OpenAIClassifier:
                     ])},
                 ],
             },
-            "Model provider", timeout=60,
+            "Model provider", timeout=40,  # Keeps the whole request near a minute: pages are fetched first.
         )
         try:
             draft = json.loads(data["choices"][0]["message"]["content"])

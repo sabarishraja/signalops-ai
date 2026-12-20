@@ -1,4 +1,5 @@
 const paths = {
+  company: '<path d="M4 20V6l7-3v17M11 20V9l9 3v8M2 20h20M7 8v.01M7 12v.01M7 16v.01M15 14v.01M15 17v.01"/>',
   logo: '<path d="M6 6.5h12M6 17.5h8" stroke-width="2.6"/><path d="M4.5 12h15" stroke="#FFE873" stroke-width="3.6"/>',
   overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   campaigns: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',

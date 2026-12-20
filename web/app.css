@@ -67,6 +67,14 @@
   .line-text small {font-family:var(--sans)}
   .source-note {font-variant-numeric:tabular-nums}
   .source-number {display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 4px; border-radius:9px; background:var(--src); color:var(--ink); font-size:.72rem; font-weight:700}
+  .profile-products {list-style:none; margin:0; padding:0; display:grid; gap:0}
+  .profile-products li {padding:12px 0; border-top:1px solid var(--light)}
+  .profile-products li:last-child {border-bottom:1px solid var(--light)}
+  .profile-products h3 {margin-bottom:3px}
+  .profile-products p {max-width:72ch}
+  .profile-products p + p {margin-top:3px}
+  .source-page {background:linear-gradient(transparent 12%, var(--src) 12%, var(--src) 88%, transparent 88%); padding:0 2px; color:var(--ink)}
+  .source-page:hover {text-decoration:underline}
   .agent-trace {margin:0; padding-left:18px; display:grid; gap:4px}
   .agent-trace strong {margin-right:4px}
   @media (max-width:640px) {.draft-line {grid-template-columns:1fr}}

@@ -1,4 +1,4 @@
 // The dashboard used to live at "/". Send old deep links such as /#campaigns to /app with the same hash.
-if (/^#(overview|campaigns|accounts|account|signals|outreach|activity|settings)\b/.test(location.hash)) {
+if (/^#(overview|company|campaigns|accounts|account|signals|outreach|activity|settings)\b/.test(location.hash)) {
   location.replace('/app' + location.hash);
 }

@@ -109,6 +109,26 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 `signalops/notify.py` posts each newly approved draft to an operator-configured HTTPS webhook. Slack URLs get a formatted message, and other URLs get JSON. A shared secret adds an HMAC signature. Delivery runs after the response, retries once and records its last status. It is turned off in public mode.
 
+## Generated seller profiles
+
+`signalops/profiles.py` turns a public website into a `SellerProfile`:
+
+1. It fetches the home page through the same safe fetcher, with public-IP pinning, robots rules and size limits.
+2. It fetches up to three same-site product, platform, solution, feature or pricing pages linked from the home page.
+3. It makes one model call (`OpenAIClassifier.draft_profile`).
+
+The result is validated in code:
+
+- 1–4 products
+- each product cites a fetched page that contains its name, and `Product.url` is that page
+- categories filtered to the rule set
+- 1–3 complete personas per product
+- text clipped
+- `discovery_queries` from fixed templates
+- `discovery_topics` and `competitor_hint` reduced to plain words, because they later reach a search query and a prompt
+
+Profiles live in the `seller_profiles` table with their owner's visitor hash. `Workflow.seller` resolves a campaign's profile from the built-in files first, then from that table. The hourly cleanup deletes profiles older than a day that no campaign uses.
+
 ## Public demo mode
 
 `SIGNALOPS_PUBLIC=1` turns the app into a shared demo (`signalops/public.py`). Live runs, retries and imports into live campaigns can spend search and model credits. They are checked against per-visitor and site-wide daily counts in a `usage` table, and charged only after the action succeeds. Visitors are identified by a salted SHA-256 hash of their IP: behind a trusted proxy, that is the rightmost `X-Forwarded-For` entry. Each campaign stores its creator's hash, and only that visitor may run or change it. The sample is shared. An hourly background task deletes visitor campaigns older than 24 hours and old usage rows, and re-seeds the sample if it is missing. Demo reset is disabled in this mode.

@@ -55,6 +55,11 @@ def _text(value: Any, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit].strip()
 
 
+def _phrase(value: Any, limit: int) -> str:
+    """A model-written phrase that later goes into a prompt or a search query: plain words only."""
+    return " ".join(re.sub(r"[^\w\s,&-]", " ", str(value or "")).split())[:limit].strip(" ,-")
+
+
 def _slug(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")[:40] or "item"
 
@@ -124,7 +129,7 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
             "No products could be matched to the website's own pages. Try the address of the main product site."
         )
     name = _text(draft.get("name"), LIMITS["name"]) or domain
-    topics = _text(draft.get("discovery_topics"), 80) or "AI, APIs and platform engineering"
+    topics = _phrase(draft.get("discovery_topics"), 80) or "AI, APIs and platform engineering"
     return SellerProfile(
         id=f"site-{_slug(domain)}-{secrets.token_hex(2)}",
         name=name,
@@ -133,7 +138,7 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         exclude_domains=[domain],
         discovery_topics=topics,
         discovery_queries=QUERY_TEMPLATES,
-        competitor_hint=_text(draft.get("competitor_hint"), 120) or f"vendors that compete with {name}",
+        competitor_hint=_phrase(draft.get("competitor_hint"), 100) or f"vendors that compete with {_phrase(name, 60)}",
         products=products,
         origin=f"Generated from {len(pages)} public pages of {domain}",
     )

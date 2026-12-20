@@ -65,6 +65,22 @@ Two profiles ship in `signalops/sellers/`:
 
 To add your own, put profiles in a folder and set `SIGNALOPS_SELLER_DIR` to it. They are validated at startup.
 
+### Build a profile from your website
+
+**Your company** in the app builds a profile from a company's public website. This needs `OPENAI_API_KEY`. SignalOps reads the home page and up to three product pages, and the model drafts the profile:
+
+- products, with descriptions, problems, value, discovery questions and disqualifiers
+- buyer roles
+- the signal types to look for
+
+The draft is kept only where the pages support it:
+
+- **Grounding:** each product must be named on the page it cites. That page is shown as its source.
+- **Signal types:** only the ten known types are allowed.
+- **Searches:** queries come from fixed templates. Phrases the model writes are reduced to plain words before they reach a prompt or a search.
+
+One profile costs one model call. In public mode it counts as one live run, profiles are private to the visitor who built them, and they are deleted after a day. The ten signal types are about technical infrastructure, so profiles work best for B2B technology sellers.
+
 ## Run locally
 
 You need Python 3.11 or newer. The offline demo needs no API keys.
@@ -155,6 +171,7 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Sources:** live research sees only accessible public pages. It can miss pages rendered with JavaScript or blocked to crawlers, and public claims may be outdated.
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
+- **Generated profiles:** a profile reflects only what the website says, and it is limited to the ten technical signal types. Review it before running a campaign.
 - **Not built yet:** native CRM sync (approved drafts reach a CRM through the webhook today), sending, user accounts and scheduled monitoring are on the roadmap.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

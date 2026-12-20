@@ -1,5 +1,6 @@
 import { alert, badge, button, empty, html, icon, label, options, panel } from './ui.js';
 import { accountPage, evidenceRecord, studioPage } from './account.js';
+import { companyPage } from './company.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -132,9 +133,11 @@ function productFocusOptions(sellerId) {
   return options([['','Any product'],...sellerProducts(sellerId).map(product => [product.id ?? product.name, product.name])],'');
 }
 
-function campaignForm() {
+function campaignForm(preset = {}) {
   const sellers = state.settings.sellers ?? [];
-  const defaultSeller = sellers.some(item => item.id === 'kong') ? 'kong' : sellers[0]?.id ?? '';
+  const defaultSeller = sellers.some(item => item.id === preset.seller) ? preset.seller
+    : sellers.some(item => item.id === 'kong') ? 'kong' : sellers[0]?.id ?? '';
+  const mode = preset.mode ?? 'demo';
   showDialog('New campaign','Choose a target audience and the research sources to use.', '<div class="form-grid">' +
     field('Campaign name','<input name="name" placeholder="AI platform teams" required minlength="2" maxlength="100" autofocus>',{full:true}) +
     field('Industry','<input name="industry" placeholder="Any industry" maxlength="80">') +
@@ -143,9 +146,9 @@ function campaignForm() {
     (sellers.length ? field('Seller profile','<select name="seller_profile" id="campaign-seller">' + options(sellers.map(item => [item.id, item.name]),defaultSeller) + '</select>',{hint:'Whose products the research should look for reasons to discuss.'}) : '') +
     field('Product focus','<select name="product_focus" id="campaign-focus">' + productFocusOptions(defaultSeller) + '</select>') +
     field('Account limit','<input name="account_limit" type="number" min="1" max="' + html(state.settings.limits?.max_accounts ?? state.settings.limits?.accounts_per_campaign ?? 20) + '" value="6" required>') +
-    field('Research mode','<select name="mode" id="campaign-mode">' + options([['demo','Offline demo'],['live','Live research']],'demo') + '</select>') +
+    field('Research mode','<select name="mode" id="campaign-mode">' + options([['demo','Offline demo'],['live','Live research']],mode) + '</select>') +
     field('Companies or domains','<textarea name="companies" rows="2" maxlength="4000" placeholder="Optional · one per line or comma separated"></textarea>',{full:true,hint:'Demo mode matches fictional fixture names or domains. Live research works best with domains.'}) +
-    '<div class="full" id="live-sources" hidden><p class="fine muted">' +
+    '<div class="full" id="live-sources"' + (mode === 'live' ? '' : ' hidden') + '><p class="fine muted">' +
     (state.settings.search_configured ? 'Search is configured. Leave both fields empty to discover companies from the filters above, or type company names (for example Zendesk) and their official sites are resolved automatically.'
       : 'Add a company domain or public research URL to run live research without a search provider.') +
     '</p>' + publicSourceFields() + '</div>' +
@@ -240,6 +243,7 @@ function render(current = route(), { preserve = false } = {}) {
   const view = () => {
     switch (current.page) {
       case 'account': return state.account ? accountPage(state,state.account) : empty('Account not found','Select an account from the account list.','accounts',anchor('All accounts',path('accounts'),'back'));
+      case 'company': return companyPage(state);
       case 'campaigns': return campaignsPage(state);
       case 'accounts': return accountsPage(state);
       case 'signals': return signalsPage(state);
@@ -307,6 +311,7 @@ async function runAction(action, value, trigger) {
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
     case 'new-campaign': campaignForm(); return;
+    case 'campaign-for': campaignForm({seller:value,mode:'live'}); return;
     case 'live-research': liveResearchForm(); return;
     case 'add-research-sources': addResearchSourcesForm(...value.split('~')); return;
     case 'suggest-public-urls': {
@@ -486,6 +491,22 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify(runId ? 'Sources saved. Workflow retry started.' : 'Research sources saved.');
     },event.submitter,document.getElementById('source-error'));
+  } else if (form.id === 'company-form') {
+    event.preventDefault();
+    const website = new FormData(form).get('website');
+    const submit = event.submitter;
+    const original = submit?.innerHTML;
+    if (submit) submit.textContent = 'Reading your pages…';
+    void mutation(async () => {
+      try {
+        const profile = await post('/api/sellers/generate',{website});
+        await fetchBase();
+        render();
+        notify('Profile built for ' + profile.name + '. ' + profile.origin + '.');
+      } finally {
+        if (submit?.isConnected) submit.innerHTML = original;
+      }
+    },submit,document.getElementById('company-error'));
   } else if (form.id === 'campaign-form') {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
