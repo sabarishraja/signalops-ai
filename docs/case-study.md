@@ -20,12 +20,20 @@ SignalOps researches target accounts from public sources and finds buying signal
 | Prioritization | A six-part score with its reasons shown |
 | Human review | Edit, approve, export, or post to Slack or n8n through a signed webhook |
 
+A seller can also start from their own website. **Your company** reads the home page and up to three product pages, and one model call drafts a seller profile. Each product is shown with the page it was found on, so the same rule applies to the profile.
+
 ## Design decisions
 
 - **Bounded orchestration, not an autonomous agent.** The workflow is a persistent state machine with retries, recovery and cancellation. The two-agent loop runs inside one stage, with a hard budget of four model calls per account, and every agent turn is stored and shown. I rejected a free-running supervisor model, because unpredictable cost and order would undercut the traceability the product sells.
 - **The model can only take support away.** The model fact-checker can mark a line unsupported but can never mark one supported. The rules decide first.
 - **Seller profiles are data.** The first version was built for one vendor. Moving products, personas, exclusions and search templates into JSON profiles made it work for any B2B seller without code changes. A fictional second profile proves it.
-- **A public demo that can't run up a bill.** Live runs are limited per visitor and site-wide each day. Visitors are identified by a salted hash, never a stored IP. Ownership checks, a concurrency cap and a daily cleanup complete it.
+- **A public demo that can't run up a bill.** Live runs are limited per visitor and site-wide each day.
+  - A run is reserved atomically before it starts and refunded if it fails, so parallel requests can't slip past the limit.
+  - Visitors are identified by a salted hash, never a stored IP.
+  - Ownership checks, a concurrency cap and a daily cleanup complete it.
+  - The test suite blanks provider keys, so tests can never spend real credits.
+- **Generated profiles are checked in code, not trusted.** A generated product must be named on the page it cites, or it is dropped. Only the ten known signal types are kept. Search queries come from fixed templates, and model-written phrases that reach later prompts or searches are reduced to plain words. Website text is treated as data, never as instructions.
+- **A front door for people who give it 30 seconds.** The public site opens on one example email whose lines are highlighted by where they came from: yellow for a source, lilac for a seller claim, a red underline for no source. Hovering over a line, or focusing it from the keyboard, shows its source. The dashboard uses the same marks, so the idea is learned once.
 
 ## Measuring it
 
@@ -48,6 +56,8 @@ The holdout is the honest number, and it's lower. Rules catch explicit statement
 - Run the eval with the model vote enabled, to put a number on what it adds.
 - Grow the holdout with real, consented examples from pilot users.
 - Native HubSpot sync and scheduled monitoring, so signals arrive without anyone running a campaign.
+- Signal types beyond infrastructure (funding, leadership changes, compliance deadlines), so generated profiles fit sellers outside technical tooling.
+- Editing a generated profile in the app before running it.
 
 ## Stack
 
