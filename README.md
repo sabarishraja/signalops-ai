@@ -79,6 +79,8 @@ The draft is kept only where the pages support it:
 - **Signal types:** only the fifteen known types are allowed.
 - **Searches:** queries come from fixed templates, one for each signal type the products fit, most common first. Phrases the model writes are reduced to plain words before they reach a prompt or a search.
 
+A generated profile is a draft. **Edit profile** corrects names, problems, questions, buyer roles and the signals each product fits; searches are rebuilt from the chosen signals, and each product keeps the page it was found on, so products can be removed but not invented. Editing is free. A profile can be deleted once no campaign uses it.
+
 One profile costs one model call. In public mode it counts as one live run, profiles are private to the visitor who built them, and they are deleted after a day. Timing signals (funding, leadership, compliance, expansion, acquisitions) let profiles work for sellers outside infrastructure, such as compliance, security, HR or finance software.
 
 ## Run locally

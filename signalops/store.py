@@ -81,6 +81,25 @@ class Store:
                 (profile.id, owner, now(), profile.model_dump_json()),
             )
 
+    def update_seller_profile(self, profile: SellerProfile) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("UPDATE seller_profiles SET payload=? WHERE id=?", (profile.model_dump_json(), profile.id))
+
+    def delete_seller_profile(self, profile_id: str) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("DELETE FROM seller_profiles WHERE id=?", (profile_id,))
+
+    def profile_usage(self, profile_id: str) -> tuple[int, int]:
+        """(campaigns that use the profile, of which have a queued or running run)."""
+        with self.connect() as connection:
+            row = connection.execute(
+                """SELECT COUNT(*), COALESCE(SUM(EXISTS(SELECT 1 FROM runs WHERE runs.campaign_id=campaigns.id
+                          AND runs.status IN ('queued', 'running'))), 0)
+                   FROM campaigns WHERE json_extract(payload, '$.seller_profile')=?""",
+                (profile_id,),
+            ).fetchone()
+        return row[0], row[1]
+
     def seller_profile(self, profile_id: str) -> tuple[SellerProfile, str | None] | None:
         with self.connect() as connection:
             row = connection.execute("SELECT owner, payload FROM seller_profiles WHERE id=?", (profile_id,)).fetchone()

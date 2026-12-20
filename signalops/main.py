@@ -23,7 +23,7 @@ from typing_extensions import TypedDict
 from . import agents, crew, notify, profiles, public
 from .models import (
     Account, AccountSummary, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run, SellerProfile,
-    SellerRequest, Settings, now,
+    SellerEdit, SellerRequest, Settings, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
@@ -241,6 +241,7 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
         },
         products=workflow.sellers["kong"].products,
         sellers=visible_sellers(request, workflow),
+        signal_types=signal_types(),
     )
 
 
@@ -265,6 +266,42 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
         workflow.store.save_seller_profile(profile, visitor)
     return profile
+
+
+def own_generated_profile(request: Request, workflow: Workflow, profile_id: str) -> SellerProfile:
+    """A generated profile this caller may change. Built-in and other visitors' profiles look absent."""
+    found = workflow.store.seller_profile(profile_id)
+    config = config_of(request)
+    if found is None or (config.enabled and found[1] != visitor_hash(request, config)):
+        raise HTTPException(404, "No editable profile has that id. Built-in profiles cannot be changed.")
+    return found[0]
+
+
+@app.put("/api/sellers/{profile_id}")
+def edit_seller(profile_id: str, payload: SellerEdit, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
+    profile = own_generated_profile(request, workflow, profile_id)
+    if workflow.store.profile_usage(profile_id)[1]:
+        raise HTTPException(409, "A campaign that uses this profile is running. Edit it when the run finishes.")
+    try:
+        updated = profiles.apply_edit(profile, payload)
+    except profiles.EditRejected as exc:
+        raise HTTPException(422, str(exc)) from exc
+    workflow.store.update_seller_profile(updated)
+    return updated
+
+
+@app.delete("/api/sellers/{profile_id}", status_code=204)
+def delete_seller(profile_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
+    own_generated_profile(request, workflow, profile_id)
+    used = workflow.store.profile_usage(profile_id)[0]
+    if used:
+        raise HTTPException(409, f"{used} campaign(s) use this profile. It can be deleted when they are gone.")
+    workflow.store.delete_seller_profile(profile_id)
+    return Response(status_code=204)
+
+
+def signal_types() -> list[dict[str, str]]:
+    return [{"key": key, "label": rule.label, "kind": rule.kind} for key, rule in agents.RULES.items()]
 
 
 @app.get("/api/campaigns")

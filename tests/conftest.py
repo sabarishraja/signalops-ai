@@ -20,3 +20,25 @@ def client(tmp_path, monkeypatch):
 
     with TestClient(app) as http:
         yield http
+
+
+@pytest.fixture
+def make_client(tmp_path, monkeypatch):
+    def make(public_mode=False):
+        monkeypatch.setenv("SIGNALOPS_DB", str(tmp_path / "profiles.sqlite3"))
+        # Empty, not unset: an unset key would be refilled from the developer's .env file.
+        monkeypatch.setenv("OPENAI_API_KEY", "")
+        monkeypatch.setenv("OPENAI_MODEL", "")
+        monkeypatch.setenv("TAVILY_API_KEY", "")
+        if public_mode:
+            monkeypatch.setenv("SIGNALOPS_PUBLIC", "1")
+            monkeypatch.setenv("SIGNALOPS_HASH_SALT", "salt")
+            monkeypatch.setenv("SIGNALOPS_TRUST_PROXY", "1")
+        from signalops import profiles
+        from tests.test_profiles import fake_fetch
+
+        monkeypatch.setattr(profiles, "fetch_page_and_links", fake_fetch)
+        from signalops.main import app
+
+        return TestClient(app), app
+    return make

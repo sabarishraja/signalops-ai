@@ -75,6 +75,18 @@
   .profile-products p + p {margin-top:3px}
   .source-page {background:linear-gradient(transparent 12%, var(--src) 12%, var(--src) 88%, transparent 88%); padding:0 2px; color:var(--ink)}
   .source-page:hover {text-decoration:underline}
+  .edit-product {border:0; border-top:1px solid var(--light); margin:16px 0 0; padding:14px 0 0; min-width:0}
+  .edit-product legend {font-weight:720; padding:0 0 4px}
+  .edit-product > p {margin-bottom:10px}
+  .check {display:inline-flex; align-items:center; gap:6px; font-size:.84rem; cursor:pointer}
+  .check input {width:auto; margin:0}
+  .check.keep {align-self:end; padding-bottom:8px}
+  .check-group {margin-top:12px}
+  .check-group > p + .checks + p {margin-top:8px}
+  .checks {display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:4px}
+  .edit-persona {margin-top:10px}
+  .edit-persona summary {cursor:pointer; font-size:.84rem; font-weight:680}
+  .edit-persona .form-grid {margin-top:8px}
   .agent-trace {margin:0; padding-left:18px; display:grid; gap:4px}
   .agent-trace strong {margin-right:4px}
   @media (max-width:640px) {.draft-line {grid-template-columns:1fr}}

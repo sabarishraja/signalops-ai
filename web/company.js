@@ -1,11 +1,18 @@
 import { badge, button, html, pageHead, panel, safeLink } from './ui.js';
 
-const signalNames = {
+// Fallback names for older servers; /api/settings sends the current list as signal_types.
+const fallbackNames = {
   ai_launch: 'AI product launch', ai_hiring: 'AI engineering hiring', platform_hiring: 'Platform engineering hiring',
   ai_scale: 'Generative AI scaling', api_expansion: 'API platform expansion', developer_platform: 'Developer platform launch',
   microservices: 'Microservices migration', kubernetes: 'Kubernetes adoption', multi_cloud: 'Multi-cloud expansion',
   modernization: 'Infrastructure modernization'
 };
+let signalTypes = Object.entries(fallbackNames).map(([key, label]) => ({key, label, kind:'technical'}));
+const signalName = key => signalTypes.find(item => item.key === key)?.label ?? key;
+
+export function setSignalTypes(types) {
+  if (Array.isArray(types) && types.length) signalTypes = types;
+}
 
 function pageLink(url) {
   const href = safeLink(url);
@@ -26,8 +33,11 @@ export function profileCard(profile, { example = false } = {}) {
       '<p class="fine"><span class="muted">Buyer roles:</span> ' + html(product.personas.map(item => item.role).join(', ') || 'Not set') + '</p></li>'
     ).join('') + '</ol>' +
     '<div><p class="fine muted">Signals it will look for</p><div class="cluster">' +
-    signals.map(key => badge('neutral', signalNames[key] ?? key)).join('') + '</div></div>' +
-    (example ? '' : '<div>' + button('Find accounts for this profile',{action:'campaign-for',value:profile.id,style:'primary',icon:'search'}) + '</div>') +
+    signals.map(key => badge(signalTypes.find(item => item.key === key)?.kind === 'timing' ? 'review' : 'neutral', signalName(key))).join('') + '</div></div>' +
+    (profile.edited_at ? '<p class="fine muted">Edited by hand after it was generated.</p>' : '') +
+    (example ? '' : '<div class="cluster">' + button('Find accounts for this profile',{action:'campaign-for',value:profile.id,style:'primary',icon:'search'}) +
+      (profile.origin ? button('Edit profile',{action:'edit-profile',value:profile.id,icon:'edit'}) +
+        button('Delete',{action:'delete-profile',value:profile.id,style:'ghost'}) : '') + '</div>') +
     '</div>';
   return '<div data-testid="seller-profile">' + panel(profile.name + (example && !/example/i.test(profile.name) ? ' (example)' : ''),body,{glyph:'company'}) + '</div>';
 }
@@ -51,4 +61,58 @@ export function companyPage(state) {
     '<p class="form-error" id="company-error" role="alert"></p>' +
     '<div>' + button('Build profile',{type:'submit',style:'primary',icon:'company'}) + '</div></form>',{glyph:'company'});
   return head + '<div class="stack">' + form + generated.map(profile => profileCard(profile)).join('') + '</div>';
+}
+
+const PERSONA_FIELDS = [['role','Role',80],['responsibilities','Responsibilities',240],['priorities','Priorities',200],['concerns','Concerns',200],['angle','Conversation angle',240]];
+const PRODUCT_FIELDS = [['description','Description',400],['problem','Problem it addresses',300],['value','Value',300],['question','Discovery question',240],['disqualifier','Disqualifier',240]];
+
+function input(name, value, max, title, { area = false } = {}) {
+  // A separate label: a control nested in its label would add its own text to the field's accessible name.
+  const id = 'profile-' + name.replace(/[^a-z0-9]+/gi,'-');
+  const control = area
+    ? '<textarea id="' + id + '" name="' + name + '" rows="2" required maxlength="' + max + '">' + html(value) + '</textarea>'
+    : '<input id="' + id + '" name="' + name + '" value="' + html(value) + '" required maxlength="' + max + '">';
+  return '<div class="field' + (area ? ' full' : '') + '"><label for="' + id + '">' + html(title) + '</label>' + control + '</div>';
+}
+
+/** The dialog body for correcting a generated profile. Each product keeps the page it was found on. */
+export function profileEditForm(profile) {
+  const technical = signalTypes.filter(item => item.kind !== 'timing');
+  const timing = signalTypes.filter(item => item.kind === 'timing');
+  const checks = (product, index, types) => types.map(item =>
+    '<label class="check"><input type="checkbox" name="p' + index + '.categories" value="' + html(item.key) + '"' +
+    (product.categories.includes(item.key) ? ' checked' : '') + '> ' + html(item.label) + '</label>').join('');
+  return '<div class="form-grid">' +
+    input('name',profile.name,80,'Company name') + input('discovery_topics',profile.discovery_topics,80,'Discovery topics') +
+    input('description',profile.description,400,'Company description',{area:true}) +
+    input('competitor_hint',profile.competitor_hint,100,'Competing vendors') + '</div>' +
+    profile.products.map((product, index) =>
+      '<fieldset class="edit-product" data-product="' + index + '"><legend>' + html(product.name) + '</legend>' +
+      '<input type="hidden" name="p' + index + '.id" value="' + html(product.id) + '">' +
+      '<p class="fine muted">Found on ' + pageLink(product.url) + '. The source page stays with the product.</p>' +
+      '<div class="form-grid">' + input('p' + index + '.name',product.name,80,'Product name') +
+      '<label class="check keep"><input type="checkbox" name="p' + index + '.keep" checked> Keep this product</label>' +
+      PRODUCT_FIELDS.map(([key,title,max]) => input('p' + index + '.' + key,product[key],max,title,{area:true})).join('') + '</div>' +
+      '<div class="check-group"><p class="fine muted">Signals it fits</p><div class="checks">' + checks(product,index,technical) + '</div>' +
+      (timing.length ? '<p class="fine muted">Timing signals</p><div class="checks">' + checks(product,index,timing) + '</div>' : '') + '</div>' +
+      product.personas.map((persona, slot) => '<details class="edit-persona"' + (slot ? '' : ' open') + '><summary>Buyer role: ' + html(persona.role) + '</summary><div class="form-grid">' +
+        PERSONA_FIELDS.map(([key,title,max]) => input('p' + index + '.r' + slot + '.' + key,persona[key],max,title,{area:key !== 'role'})).join('') +
+        '</div></details>').join('') +
+      '</fieldset>').join('') +
+    '<p class="form-error" id="profile-edit-error" role="alert"></p>';
+}
+
+/** Read the edit form back into the API's SellerEdit shape. */
+export function readProfileEdit(form, profile) {
+  const fields = new FormData(form);
+  const text = name => String(fields.get(name) ?? '');
+  return {
+    name:text('name'), description:text('description'), discovery_topics:text('discovery_topics'), competitor_hint:text('competitor_hint'),
+    products: profile.products.map((product, index) => ({product, index})).filter(({index}) => fields.get('p' + index + '.keep')).map(({product, index}) => ({
+      id:text('p' + index + '.id'), name:text('p' + index + '.name'),
+      ...Object.fromEntries(PRODUCT_FIELDS.map(([key]) => [key, text('p' + index + '.' + key)])),
+      categories: fields.getAll('p' + index + '.categories').map(String),
+      personas: product.personas.map((_, slot) => Object.fromEntries(PERSONA_FIELDS.map(([key]) => [key, text('p' + index + '.r' + slot + '.' + key)])))
+    }))
+  };
 }

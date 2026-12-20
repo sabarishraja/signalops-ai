@@ -1,6 +1,6 @@
 import { alert, badge, button, empty, html, icon, label, options, panel } from './ui.js';
 import { accountPage, evidenceRecord, studioPage } from './account.js';
-import { companyPage } from './company.js';
+import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -205,6 +205,7 @@ async function fetchBase() {
   state.campaigns = campaigns;
   state.runs = runs;
   state.settings = settings;
+  setSignalTypes(settings.signal_types);
   state.metrics = metrics;
 }
 
@@ -312,6 +313,36 @@ async function runAction(action, value, trigger) {
     case 'refresh': await reload(); return;
     case 'new-campaign': campaignForm(); return;
     case 'campaign-for': campaignForm({seller:value,mode:'live'}); return;
+    case 'edit-profile': {
+      const profile = (state.settings.sellers ?? []).find(item => item.id === value);
+      if (!profile) return;
+      showDialog('Edit profile','Correct what the website draft got wrong. Searches are rebuilt from the signals you choose.',
+        profileEditForm(profile) + '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
+        button('Save profile',{type:'submit',style:'primary',icon:'check'}) + '</div>','profile-edit-form');
+      dialog.querySelector('form').dataset.profileId = value;
+      return;
+    }
+    case 'delete-profile': {
+      const profile = (state.settings.sellers ?? []).find(item => item.id === value);
+      if (!profile) return;
+      showDialog('Delete ' + profile.name + '?','The profile is removed. Campaigns that use it must be gone first.',
+        '<p class="form-error" id="profile-delete-error" role="alert"></p><div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
+        button('Delete profile',{action:'confirm-delete-profile',value,style:'primary'}) + '</div>');
+      return;
+    }
+    case 'confirm-delete-profile':
+      // Already inside mutation(): report a refusal in the dialog rather than as a toast behind it.
+      try {
+        await api('/api/sellers/' + encodeURIComponent(value),{method:'DELETE'});
+      } catch(error) {
+        document.getElementById('profile-delete-error').textContent = error.message;
+        return;
+      }
+      dialog.close();
+      await fetchBase();
+      render();
+      notify('Profile deleted.');
+      return;
     case 'live-research': liveResearchForm(); return;
     case 'add-research-sources': addResearchSourcesForm(...value.split('~')); return;
     case 'suggest-public-urls': {
@@ -398,7 +429,7 @@ async function runAction(action, value, trigger) {
   }
 }
 
-const readonlyActions = new Set(['new-campaign','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
+const readonlyActions = new Set(['new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
   if (control?.disabled) return;
@@ -507,6 +538,23 @@ document.addEventListener('submit',event => {
         if (submit?.isConnected) submit.innerHTML = original;
       }
     },submit,document.getElementById('company-error'));
+  } else if (form.id === 'profile-edit-form') {
+    event.preventDefault();
+    const id = form.dataset.profileId;
+    const profile = (state.settings.sellers ?? []).find(item => item.id === id);
+    if (!profile) return;
+    const body = readProfileEdit(form, profile);
+    const error = document.getElementById('profile-edit-error');
+    if (!body.products.length) { error.textContent = 'Keep at least one product.'; return; }
+    const missing = body.products.find(item => !item.categories.length);
+    if (missing) { error.textContent = 'Choose at least one signal for ' + missing.name + '.'; return; }
+    void mutation(async () => {
+      const saved = await api('/api/sellers/' + encodeURIComponent(id),{method:'PUT',body});
+      dialog.close();
+      await fetchBase();
+      render();
+      notify('Profile saved for ' + saved.name + '.');
+    },event.submitter,error);
   } else if (form.id === 'campaign-form') {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));

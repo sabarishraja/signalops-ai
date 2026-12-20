@@ -378,3 +378,38 @@ def test_generated_profile_shows_sources_and_starts_a_campaign(page, website):
     dialog = page.get_by_role("dialog")
     expect(dialog.locator("#campaign-seller")).to_have_value("site-acme-example-com-beef")
     expect(dialog.locator("#campaign-mode")).to_have_value("live")
+
+
+def test_generated_profile_can_be_edited_and_deleted(page, website):
+    import json
+
+    from signalops.models import SellerProfile
+    from signalops.providers import HERE
+    from signalops.store import Store
+
+    lumen = json.loads((HERE / "sellers" / "lumen.json").read_text(encoding="utf-8"))
+    profile = SellerProfile.model_validate(dict(
+        lumen, id="site-acme-example-com-cafe", name="Acme Audit", origin="Generated from 2 public pages of acme.example.com",
+    ))
+    store = Store(website[1])
+    store.save_seller_profile(profile, None)
+
+    page.goto("/app#company")
+    card = page.get_by_test_id("seller-profile").filter(has_text="Acme Audit")
+    card.get_by_role("button", name="Edit profile").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Company description").fill("Acme Audit helps teams pass security audits.")
+    first = dialog.locator("fieldset.edit-product").first
+    first.get_by_label("Compliance program").check()
+    dialog.get_by_role("button", name="Save profile").click()
+    expect(dialog).to_be_hidden()
+    expect(card).to_contain_text("Acme Audit helps teams pass security audits.")
+    expect(card).to_contain_text("Compliance program")
+    expect(card).to_contain_text("Edited by hand")
+    saved = store.seller_profile(profile.id)[0]
+    assert "compliance" in saved.products[0].categories and saved.edited_at
+
+    card.get_by_role("button", name="Delete").click()
+    page.get_by_role("dialog").get_by_role("button", name="Delete profile").click()
+    expect(page.get_by_test_id("seller-profile").filter(has_text="Acme Audit")).to_have_count(0)
+    assert store.seller_profile(profile.id) is None

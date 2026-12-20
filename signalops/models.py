@@ -118,6 +118,29 @@ class SellerProfile(Record):
     competitor_hint: str
     products: list[Product] = Field(min_length=1)
     origin: str | None = None  # Set on profiles generated from a website.
+    edited_at: str | None = None  # Set when a person changed the generated draft.
+
+
+class ProductEdit(Record):
+    """A person's corrections to one generated product. The source page cannot change."""
+
+    id: str = Field(min_length=1, max_length=60)
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=400)
+    problem: str = Field(min_length=1, max_length=300)
+    value: str = Field(min_length=1, max_length=300)
+    question: str = Field(min_length=1, max_length=240)
+    disqualifier: str = Field(min_length=1, max_length=240)
+    categories: list[str] = Field(min_length=1, max_length=15)
+    personas: list[PersonaTemplate] = Field(min_length=1, max_length=3)
+
+
+class SellerEdit(Record):
+    name: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=400)
+    discovery_topics: str = Field(min_length=1, max_length=80)
+    competitor_hint: str = Field(min_length=1, max_length=100)
+    products: list[ProductEdit] = Field(min_length=1, max_length=4)
 
 
 class Recommendation(Record):
@@ -280,4 +303,5 @@ class Settings(Record):
     limits: dict[str, int]
     products: list[Product]
     sellers: list[SellerProfile]
+    signal_types: list[dict[str, str]] = Field(default_factory=list)
     webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())

@@ -1,7 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi.testclient import TestClient
 
 from signalops import profiles, public
 from signalops.models import Evidence, now
@@ -100,25 +99,6 @@ def test_long_model_text_is_clipped():
     profile = profiles.generate_profile("acme.example.com", FakeModel(draft=draft), fetch=fake_fetch)
     assert len(profile.products[0].description) <= 400
     assert len(profile.discovery_topics) <= 80
-
-
-@pytest.fixture
-def make_client(tmp_path, monkeypatch):
-    def make(public_mode=False):
-        monkeypatch.setenv("SIGNALOPS_DB", str(tmp_path / "profiles.sqlite3"))
-        # Empty, not unset: an unset key would be refilled from the developer's .env file.
-        monkeypatch.setenv("OPENAI_API_KEY", "")
-        monkeypatch.setenv("OPENAI_MODEL", "")
-        monkeypatch.setenv("TAVILY_API_KEY", "")
-        if public_mode:
-            monkeypatch.setenv("SIGNALOPS_PUBLIC", "1")
-            monkeypatch.setenv("SIGNALOPS_HASH_SALT", "salt")
-            monkeypatch.setenv("SIGNALOPS_TRUST_PROXY", "1")
-        monkeypatch.setattr(profiles, "fetch_page_and_links", fake_fetch)
-        from signalops.main import app
-
-        return TestClient(app), app
-    return make
 
 
 def test_generate_needs_a_model(make_client):

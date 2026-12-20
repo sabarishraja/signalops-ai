@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from .agents import RULES
-from .models import Evidence, PersonaTemplate, Product, SellerProfile
+from .models import Evidence, PersonaTemplate, Product, SellerEdit, SellerProfile, now
 from .providers import ProviderError, fetch_page_and_links, normalize_domain, parse_public_url, same_site
 
 MAX_PAGES = 4
@@ -173,3 +173,46 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         products=products,
         origin=f"Generated from {len(pages)} public pages of {domain}",
     )
+
+
+class EditRejected(ValueError):
+    """A person's edit names something the profile cannot hold."""
+
+
+def apply_edit(profile: SellerProfile, edit: SellerEdit) -> SellerProfile:
+    """A person's corrections, held to the same limits as generated text. Products keep their source pages."""
+    existing = {item.id: item for item in profile.products}
+    unknown = [item.id for item in edit.products if item.id not in existing]
+    if unknown:
+        raise EditRejected("Products can be changed or removed, not added: " + ", ".join(unknown[:3]) + ".")
+    if len({item.id for item in edit.products}) != len(edit.products):
+        raise EditRejected("Each product can appear only once.")
+    products = []
+    for item in edit.products:
+        bad = [key for key in item.categories if key not in RULES]
+        if bad:
+            raise EditRejected("Unknown signal type: " + ", ".join(bad[:3]) + ".")
+        personas = [
+            PersonaTemplate(**{key: _text(getattr(persona, key), LIMITS[key]) for key in
+                               ("role", "responsibilities", "priorities", "concerns", "angle")})
+            for persona in item.personas
+        ]
+        fields = {key: _text(getattr(item, key), LIMITS[key]) for key in
+                  ("name", "description", "problem", "value", "question", "disqualifier")}
+        if not all(fields.values()) or not all(all(vars(persona).values()) for persona in personas):
+            raise EditRejected("Every product and buyer role field needs some text.")
+        products.append(existing[item.id].model_copy(update={
+            **fields, "categories": list(dict.fromkeys(item.categories)), "personas": personas,
+        }))
+    topics = _phrase(edit.discovery_topics, 80)
+    if not topics:
+        raise EditRejected("Discovery topics need plain words.")
+    return profile.model_copy(update={
+        "name": _text(edit.name, LIMITS["name"]),
+        "description": _text(edit.description, 400),
+        "discovery_topics": topics,
+        "competitor_hint": _phrase(edit.competitor_hint, 100) or profile.competitor_hint,
+        "products": products,
+        "discovery_queries": discovery_queries(products),
+        "edited_at": now(),
+    })
