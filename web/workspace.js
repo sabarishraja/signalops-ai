@@ -38,8 +38,11 @@ function accountTable(accounts, condensed = false) {
       '</tr>').join('') + '</tbody></table></div>';
 }
 
-function heroGraphic() {
-  return '<svg aria-hidden="true" viewBox="0 0 260 171" preserveAspectRatio="xMidYMid slice"><path d="M0 113h38l20-34h34l24 43 31-70h42l15-22h57" fill="none" stroke="#a4a39b" stroke-width="1.5"/><path d="M0 141h52l15-20h29l25 20h34l31-47h74" fill="none" stroke="#c2c1bb" stroke-width="1.5" stroke-dasharray="5 6"/><circle cx="38" cy="113" r="4" fill="#9b9a91"/><circle cx="92" cy="79" r="4" fill="#9b9a91"/><circle cx="116" cy="122" r="4" fill="#9b9a91"/><circle cx="146" cy="52" r="6" fill="#58574e"/><circle cx="189" cy="52" r="6" fill="#69685d"/><circle cx="205" cy="30" r="6" fill="#58574e"/><rect x="154" y="87" width="60" height="48" rx="10" fill="#fff" stroke="#d0d0cb"/><path d="M167 113h7l5-10 6 16 5-10h10" fill="none" stroke="#494841" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function heroSample() {
+  // A static example line set, in the same marks the drafts use: the product's idea in one glance.
+  return '<div class="hero-sample" aria-hidden="true"><p><mark class="mark-src">Aster Relay opened three platform roles this month.</mark> ' +
+    '<mark class="mark-sel">Kong AI Gateway governs model traffic.</mark> <mark class="mark-no">Congrats on the Series C!</mark></p>' +
+    '<p class="fine muted">Yellow: from a source. Lilac: seller claim. Red: no source.</p></div>';
 }
 
 function dailyActions(state) {
@@ -90,11 +93,12 @@ export function overview(state) {
     ['Awaiting review',metrics?.drafts_awaiting_review ?? metrics?.awaiting_review ?? state.details.flatMap(account => account.drafts).filter(draft => draft.status !== 'approved').length,'shield']
   ];
   return pageHead('Overview', 'Your account development workspace', button('New campaign',{action:'new-campaign',icon:'plus'})) +
-    '<section class="hero"><div class="hero-copy"><h2>From buying signals to meaningful sales conversations.</h2><p>Research target accounts, review the evidence and prepare your next conversation.</p>' +
+    '<section class="hero"><div class="hero-copy"><h2>Find accounts with a reason to talk, and drafts you can defend line by line.</h2><p>Run a campaign to research accounts and draft outreach. Every line is checked against its sources before you approve it.</p>' +
     '<div class="cluster">' +
     button(active ? 'Campaign running' : 'Run live research',{action:'live-research',style:'primary',icon:'play',disabled:active}) +
-    (demo ? button('Run offline demo',{action:'run-campaign',value:demo.id,icon:'play',disabled:active}) : '') + '</div>' +
-    '</div><div class="hero-side">' + heroGraphic() + '</div></section>' +
+    (demo ? button('Run offline demo',{action:'run-campaign',value:demo.id,icon:'play',disabled:active}) : '') +
+    anchor('Start from your website',path('company'),'company','ghost') + '</div>' +
+    '</div><div class="hero-side">' + heroSample() + '</div></section>' +
     '<section aria-label="Workspace metrics" class="metric-grid">' + totals.map(([title, count, glyph]) => '<div class="metric"><span class="metric-icon">' + icon(glyph,15) + '</span><strong>' + html(count) + '</strong><span class="metric-label">' + html(title) + '</span></div>').join('') + '</section>' +
     '<div class="columns">' +
     '<div class="stack">' + panel('Priority accounts', accountTable([...accounts].sort((a,b) => (b.score ?? -1) - (a.score ?? -1)).slice(0,6),true), {text:'Ranked by evidence and product fit', action:anchor('View accounts',path('accounts'),'arrow','ghost')}) +
