@@ -451,3 +451,18 @@ def test_watch_a_campaign_and_review_changes(page, website):
     page.get_by_role("button", name="Mark all read").click()
     expect(page.locator(".nav-count")).to_have_count(0)
     expect(page.get_by_test_id("alert").filter(has_text="Unread")).to_have_count(0)
+
+
+def test_campaign_imports_companies_from_a_crm_csv(page):
+    page.goto("/app#campaigns")
+    page.get_by_role("button", name="New campaign").first.click()
+    dialog = page.get_by_role("dialog")
+    rows = ['Record ID,Company name,"Company Domain Name"', '1,"Aster Relay, Inc.",https://www.aster-relay.example/about',
+            '2,Harbor Ledger,harbor-ledger.example', '3,Harbor again,harbor-ledger.example']
+    rows += [f"{n},Filler {n},filler{n}.example" for n in range(4, 20)]
+    dialog.get_by_label("Import companies from a CSV").set_input_files(
+        files=[{"name": "hubspot.csv", "mimeType": "text/csv", "buffer": "\n".join(rows).encode()}])
+    expect(dialog.get_by_role("status")).to_contain_text("Imported 12 of 18 companies from the “Company Domain Name” column")
+    lines = dialog.get_by_label("Companies or domains").input_value().splitlines()
+    assert lines[:2] == ["aster-relay.example", "harbor-ledger.example"] and len(lines) == 12
+    expect(dialog.get_by_label("Account limit")).to_have_value("12")

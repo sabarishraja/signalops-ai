@@ -2,6 +2,7 @@ import { alert, badge, button, empty, html, icon, label, options, panel } from '
 import { accountPage, evidenceRecord, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
+import { companiesFromCsv } from './csv.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -151,7 +152,9 @@ function campaignForm(preset = {}) {
     field('Product focus','<select name="product_focus" id="campaign-focus">' + productFocusOptions(defaultSeller) + '</select>') +
     field('Account limit','<input name="account_limit" type="number" min="1" max="' + html(state.settings.limits?.max_accounts ?? state.settings.limits?.accounts_per_campaign ?? 20) + '" value="6" required>') +
     field('Research mode','<select name="mode" id="campaign-mode">' + options([['demo','Offline demo'],['live','Live research']],mode) + '</select>') +
-    field('Companies or domains','<textarea name="companies" rows="2" maxlength="4000" placeholder="Optional · one per line or comma separated"></textarea>',{full:true,hint:'Demo mode matches fictional fixture names or domains. Live research works best with domains.'}) +
+    field('Companies or domains','<textarea name="companies" id="campaign-companies" rows="2" maxlength="4000" placeholder="Optional · one per line or comma separated"></textarea>',{full:true,hint:'Demo mode matches fictional fixture names or domains. Live research works best with domains.'}) +
+    field('Import companies from a CSV','<input type="file" id="campaign-csv" accept=".csv,text/csv,text/plain">',{full:true,hint:'A CRM or spreadsheet export. The domain or website column is used, or the company name. The file stays in your browser.'}) +
+    '<p class="fine muted full" id="campaign-csv-status" role="status"></p>' +
     '<div class="full" id="live-sources"' + (mode === 'live' ? '' : ' hidden') + '><p class="fine muted">' +
     (state.settings.search_configured ? 'Search is configured. Leave both fields empty to discover companies from the filters above, or type company names (for example Zendesk) and their official sites are resolved automatically.'
       : 'Add a company domain or public research URL to run live research without a search provider.') +
@@ -527,6 +530,7 @@ document.addEventListener('change',event => {
   switch (target.id) {
     case 'campaign-mode': document.getElementById('live-sources').hidden = target.value !== 'live'; break;
     case 'campaign-seller': document.getElementById('campaign-focus').innerHTML = productFocusOptions(target.value); break;
+    case 'campaign-csv': void importCompanies(target); break;
     case 'priority-filter': state.filters.priority = target.value; updateAccountResults(); break;
     case 'campaign-filter': state.filters.campaign = target.value; updateAccountResults(); break;
     case 'sort-filter': state.filters.sort = target.value; updateAccountResults(); break;
@@ -636,6 +640,22 @@ document.addEventListener('submit',event => {
     },event.submitter,document.getElementById('draft-error'));
   }
 });
+
+async function importCompanies(input) {
+  const file = input.files?.[0];
+  const status = document.getElementById('campaign-csv-status');
+  if (!file) return;
+  if (file.size > 2_000_000) { status.textContent = 'That file is over 2 MB. Export only the company columns.'; return; }
+  // A campaign researches at most its account limit, so import no more than the largest limit allowed.
+  const limit = document.querySelector('#campaign-form [name="account_limit"]');
+  const most = Number(limit?.max) || 12;
+  const { values, total, column } = companiesFromCsv(await file.text(), most);
+  if (!values.length) { status.textContent = 'No companies found in that file.'; return; }
+  document.getElementById('campaign-companies').value = values.join('\n');
+  if (limit) limit.value = String(Math.max(Number(limit.value) || 1, values.length));
+  status.textContent = 'Imported ' + values.length + (total > values.length ? ' of ' + total : '') + ' companies' +
+    (column ? ' from the “' + column + '” column' : '') + (total > values.length ? '. A campaign takes up to ' + most + '.' : '.');
+}
 
 function setRouteOptions() {
   const current = route();
