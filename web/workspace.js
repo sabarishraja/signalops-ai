@@ -231,7 +231,12 @@ export function settingsPage(state) {
         ? badge('ready','Configured') + (settings.webhook.last_status ? ' <span class="fine muted">Last delivery ' + html(settings.webhook.last_status) + '</span>' : '')
         : badge('pending','Not configured')) +
       '</dd></dl><p class="muted fine">Approved drafts are posted with their sources and line coverage to Slack, n8n, Zapier, Clay or any HTTPS endpoint. Set SIGNALOPS_WEBHOOK_URL (and optionally SIGNALOPS_WEBHOOK_SECRET to sign payloads), then restart.</p>' +
-      (settings.webhook?.configured ? '<div>' + button('Send test',{action:'test-webhook',icon:'refresh'}) + '</div>' : '') + '</div>',{glyph:'link'}) +
+      (settings.webhook?.configured ? '<div>' + button('Send test',{action:'test-webhook',icon:'refresh'}) + '</div>' : '') +
+      '<dl class="facts-grid section-space"><dt>HubSpot</dt><dd>' +
+      (settings.crm?.configured
+        ? badge('ready','Connected') + (settings.crm.last_status ? ' <span class="fine muted">Last sync ' + html(settings.crm.last_status) + (settings.crm.last_error ? ': ' + html(settings.crm.last_error) : '') + '</span>' : '')
+        : badge('pending','Not connected')) +
+      '</dd></dl><p class="muted fine">Approved drafts from live research become notes on the matching HubSpot company, found by domain or created. Set HUBSPOT_TOKEN to a private-app token with company read and write access, then restart.</p></div>',{glyph:'link'}) +
     panel('Research limits','<div class="panel-body">' + (limits.length ? '<dl class="facts-grid">' + limits.map(([key,value]) => '<dt>' + html(label(key)) + '</dt><dd>' + html(shortSummary(value) || String(value)) + '</dd>').join('') + '</dl>' : '<p class="muted fine">See the project README for account and provider request limits.</p>') + '</div>',{glyph:'shield'}) +
     (state.public?.enabled
       ? panel('Demo data','<div class="panel-body"><p class="muted fine">This public demo resets itself daily. Campaigns you create are removed after 24 hours.</p></div>',{glyph:'refresh'})

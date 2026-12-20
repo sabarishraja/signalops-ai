@@ -20,9 +20,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import agents, crew, monitor, notify, profiles, public
+from . import agents, crew, crm, monitor, notify, profiles, public
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run,
+    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput, ResetResult,
+    Run,
     SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
@@ -93,6 +94,8 @@ async def lifespan(app: FastAPI):
     app.state.workflow = workflow
     # Visitors must not be able to post into the operator's Slack, so public mode has no webhook.
     app.state.webhook = None if config.enabled else notify.Webhook.from_env()
+    # Nor into the operator's CRM.
+    app.state.crm = None if config.enabled else crm.HubSpot.from_env()
     hook = app.state.webhook
     if hook:
         workflow.on_alerts = lambda campaign, alerts: deliver_alerts(hook, workflow, campaign, alerts)
@@ -258,6 +261,7 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
     hook: notify.Webhook | None = request.app.state.webhook
     return Settings(
         webhook=hook.status() if hook else {"configured": False, "last_status": None, "last_at": None},
+        crm=request.app.state.crm.status() if request.app.state.crm else {"configured": False, "last_status": None, "last_at": None},
         mode="demo", search_configured=bool(workflow.live.tavily_key),
         model_configured=bool(workflow.model), model=workflow.model.model if workflow.model else None,
         limits={
@@ -573,7 +577,50 @@ def approve_draft(
         account = workflow.store.account(draft.account_id)
         if account:
             background_tasks.add_task(hook.send, notify.draft_event(account, draft))
+    hubspot: crm.HubSpot | None = request.app.state.crm
+    if hubspot and prior and prior.status != "approved" and draft.status == "approved":
+        account = workflow.store.account(draft.account_id)
+        if account and account.mode == "live":
+            background_tasks.add_task(background_crm, hubspot, workflow, account, draft)
     return draft
+
+
+def send_to_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> CrmSync:
+    """Send one approved draft version once. A repeat returns the earlier record."""
+    existing = workflow.store.crm_sync(draft.id, draft.version)
+    if existing:
+        return existing
+    sync = hubspot.sync(account, draft)
+    workflow.store.save_crm_sync(sync)
+    return sync
+
+
+def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> None:
+    try:
+        send_to_crm(hubspot, workflow, account, draft)
+    except crm.CrmError:
+        pass  # Recorded on the client and shown in Settings; the person can resend from the draft.
+
+
+@app.post("/api/drafts/{draft_id}/crm")
+def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> CrmSync:
+    hubspot: crm.HubSpot | None = request.app.state.crm
+    if hubspot is None:
+        raise HTTPException(404, "HubSpot is not connected. Set HUBSPOT_TOKEN and restart.")
+    with workflow.store.connect() as connection:
+        draft = workflow.store.read_draft(connection, draft_id)
+    account = workflow.store.account(draft.account_id) if draft else None
+    if draft is None or account is None:
+        raise HTTPException(404, "Draft was not found.")
+    try:
+        return send_to_crm(hubspot, workflow, account, draft)
+    except crm.CrmError as exc:
+        raise HTTPException(409 if account.mode != "live" or draft.status != "approved" else 502, str(exc)) from exc
+
+
+@app.get("/api/crm/syncs")
+def crm_syncs(account_id: str, workflow: Workflow = Depends(current)) -> list[CrmSync]:
+    return workflow.store.crm_syncs(account_id)
 
 
 @app.post("/api/integrations/webhook/test")

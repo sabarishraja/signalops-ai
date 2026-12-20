@@ -222,8 +222,11 @@ async function refreshPage() {
     if (current.page === 'account' || current.page === 'outreach') {
       const id = current.id || [...state.accounts].sort((a,b) => (b.score ?? -1) - (a.score ?? -1)).find(account => account.outreach_status && account.outreach_status !== 'pending')?.id || state.accounts[0]?.id;
       const detail = id ? await api('/api/accounts/' + encodeURIComponent(id)) : null;
+      const syncs = detail && state.settings.crm?.configured
+        ? await api('/api/crm/syncs?account_id=' + encodeURIComponent(detail.id)).catch(() => []) : [];
       if (token !== navigationVersion) return;
       state.account = detail;
+      state.crmSyncs = syncs;
     } else if (current.page === 'monitoring') {
       const ids = [...new Set(state.alerts.map(alert => alert.account_id))].slice(0,20);
       const details = await Promise.all(ids.map(id => api('/api/accounts/' + encodeURIComponent(id)).catch(() => null)));
@@ -453,6 +456,11 @@ async function runAction(action, value, trigger) {
       dialog.close();
       await refreshPage();
       notify('Draft regenerated.');
+      return;
+    case 'sync-crm':
+      await post(draftUrl(value) + '/crm');
+      await refreshPage();
+      notify('Added to HubSpot.');
       return;
     case 'approve-draft':
       if (state.edits.has(value)) throw new Error('Save your edits before approving.');

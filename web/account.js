@@ -209,5 +209,18 @@ export function studioPage(state, account) {
       anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download') +
       anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
       (draft?.status === 'approved' ? anchor('Export this draft','/api/export?approved_only=true&format=csv&draft_id=' + encodeURIComponent(draft.id),'download') : '') +
-      '</div></div>',{glyph:'user'}) + '</div></div>';
+      '</div>' + crmLine(state,account,draft) + '</div>',{glyph:'user'}) + '</div></div>';
+}
+
+function crmLine(state, account, draft) {
+  if (!state.settings.crm?.configured || !draft) return '';
+  let text;
+  if (account.mode !== 'live') text = 'Demo accounts are fictional and are not sent to HubSpot.';
+  else if (draft.status !== 'approved') text = 'When approved, this draft is added to HubSpot as a note on the company, with its sources.';
+  else if ((state.crmSyncs ?? []).some(sync => sync.draft_id === draft.id && sync.version === draft.version)) {
+    return '<p class="fine" data-testid="crm-status">' + badge('ready','In HubSpot') + ' <span class="muted">Added as a note on the company.</span></p>';
+  } else {
+    return '<div class="cluster" data-testid="crm-status"><span class="fine muted">Not in HubSpot yet.</span>' + button('Send to HubSpot',{action:'sync-crm',value:draft.id,icon:'arrow'}) + '</div>';
+  }
+  return '<p class="fine muted" data-testid="crm-status">' + html(text) + '</p>';
 }

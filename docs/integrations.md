@@ -98,6 +98,22 @@ Two tested verifiers ship in [`examples/webhook`](../examples/webhook):
 
 `tests/test_examples.py` signs a real event with the app's own sender and checks that both verifiers accept it. They must reject a changed body, a wrong secret or a forged header.
 
+## HubSpot
+
+SignalOps can write to HubSpot directly, with no webhook in between.
+
+1. In HubSpot, go to **Settings → Integrations → Private apps** and create an app with the `crm.objects.companies.read` and `crm.objects.companies.write` scopes.
+2. Set `HUBSPOT_TOKEN` to its access token and restart SignalOps.
+3. **Settings → Integrations** shows HubSpot as connected and records the last sync.
+
+What happens on approval, for accounts from live research:
+
+- **Company:** found by its domain (`POST /crm/v3/objects/companies/search`), or created with its name and domain.
+- **Note:** one note on that company (association type 190, note to company). It holds the approved draft, the fit score and priority, the strongest signal, line coverage, and the cited sources as links.
+- **Once per version:** re-approving the same version adds nothing. Editing and re-approving adds a new note for the new version.
+
+Demo accounts are fictional, so they're never sent. A failed sync never blocks an approval: the error shows in Settings, and **Send to HubSpot** in the Outreach Studio tries again.
+
 ## n8n
 
 1. Add a **Webhook** node.

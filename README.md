@@ -127,6 +127,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_SELLER_DIR` | Folder of extra seller profiles |
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
+| `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
 
 ### Send approved drafts to your stack
@@ -139,6 +140,10 @@ When `SIGNALOPS_WEBHOOK_URL` is set, every newly approved draft is posted as a `
 - its line coverage
 
 Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n, Zapier, Clay or your own service, gets JSON. Delivery happens after the approval response and retries once, and a failure never blocks an approval. **Settings → Integrations** shows the last delivery and can send a test event. Webhooks are turned off in public demo mode. [docs/integrations.md](docs/integrations.md) covers the payload, signature checks, and setup recipes for n8n, Clay, Zapier and Slack, with tested verifiers in `examples/webhook`.
+
+### Send approved drafts to HubSpot
+
+When `HUBSPOT_TOKEN` is set, every newly approved draft from **live research** is added to HubSpot. The company is found by domain, or created if it doesn't exist. The draft becomes a note on it, with the fit score, the strongest signal, line coverage and links to the cited sources. Each approved version is sent once, and **Send to HubSpot** in the Outreach Studio retries a failed sync. Demo accounts are fictional and are never sent. The token needs company read and write scopes. HubSpot is turned off in public demo mode. See [docs/integrations.md](docs/integrations.md#hubspot).
 
 ### Public demo mode
 

@@ -296,6 +296,18 @@ class Watch(WatchInput):
     last_run_id: str | None = None
 
 
+class CrmSync(Record):
+    """One approved draft version sent to the CRM."""
+
+    draft_id: str
+    version: int
+    account_id: str
+    company_id: str
+    company_created: bool
+    note_id: str
+    synced_at: str
+
+
 class AlertsRead(Record):
     campaign_id: str | None = None
 
@@ -345,3 +357,4 @@ class Settings(Record):
     sellers: list[SellerProfile]
     signal_types: list[dict[str, str]] = Field(default_factory=list)
     webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
+    crm: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())

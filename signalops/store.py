@@ -6,7 +6,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from .models import Account, AccountSummary, Alert, Campaign, CampaignInput, Draft, Run, SellerProfile, Step, Watch, now
+from .models import (
+    Account, AccountSummary, Alert, Campaign, CampaignInput, CrmSync, Draft, Run, SellerProfile, Step, Watch, now,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -39,6 +41,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS alerts_by_campaign ON alerts(campaign_id, created_at);
+CREATE TABLE IF NOT EXISTS crm_syncs (
+    draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+    account_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(draft_id, version)
+);
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     scheduled INTEGER NOT NULL, payload TEXT NOT NULL
@@ -81,6 +87,29 @@ class Store:
                     run.status = "failed"
                     run.finished_at = now()
                     self.write_run(connection, run)
+
+    # ---- CRM -------------------------------------------------------------------------------
+
+    def save_crm_sync(self, sync: CrmSync) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO crm_syncs VALUES (?, ?, ?, ?)",
+                (sync.draft_id, sync.version, sync.account_id, sync.model_dump_json()),
+            )
+
+    def crm_sync(self, draft_id: str, version: int) -> CrmSync | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM crm_syncs WHERE draft_id=? AND version=?", (draft_id, version)
+            ).fetchone()
+        return CrmSync.model_validate_json(row[0]) if row else None
+
+    def crm_syncs(self, account_id: str) -> list[CrmSync]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT payload FROM crm_syncs WHERE account_id=? ORDER BY rowid DESC", (account_id,)
+            ).fetchall()
+        return [CrmSync.model_validate_json(row[0]) for row in rows]
 
     # ---- Monitoring -----------------------------------------------------------------------
 
