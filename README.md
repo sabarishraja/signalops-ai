@@ -90,7 +90,7 @@ Buying signals are about timing, so the useful question a week later is "what ch
 - **New signal:** a signal type the account did not have before.
 - **New source:** a known signal now backed by a page it did not cite before.
 
-The first check of an account sets its baseline and raises nothing.  Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
+The first check of an account sets its baseline and raises nothing. Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
 
 ![Monitoring page listing a new compliance signal at Harbor Ledger and a new source for Aster Relay's AI launch](docs/screenshots/monitoring.png)
 
