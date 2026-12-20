@@ -92,6 +92,24 @@ Buying signals are about timing, so the useful question a week later is "what ch
 
 The first check of an account sets its baseline and raises nothing. Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
 
+## Ask an assistant: MCP server
+
+`python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages.
+
+| Tool | Returns |
+| --- | --- |
+| `list_campaigns` | Campaigns, their seller profile and watch schedule |
+| `top_accounts` | Accounts ranked by fit, with product and strongest signal |
+| `account_brief` | Signals with sources, product hypothesis, roles, score breakdown and next step |
+| `recent_changes` | New signals and new sources from monitoring |
+| `draft` | A draft with the source of each line |
+
+No tool approves, edits or sends anything. Approval stays with a person in the app. To add it to Claude Code, run this from the project folder:
+
+```powershell
+claude mcp add signalops -- python -m signalops.mcp_server
+```
+
 ## Run locally
 
 You need Python 3.11 or newer. The offline demo needs no API keys.
