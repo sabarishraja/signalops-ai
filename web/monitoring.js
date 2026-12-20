@@ -27,7 +27,7 @@ function evidenceButtons(alert, state) {
   }).join('') + '</div>';
 }
 
-function alertRecord(alert, state) {
+export function alertRecord(alert, state) {
   const kind = alert.kind === 'new_signal' ? badge('high', 'New signal') : badge('info', 'New source');
   return '<article class="record alert-record' + (alert.read ? '' : ' unread') + '" data-testid="alert">' +
     '<div class="record-head"><h3>' + html(alert.category) + ' · <a href="#account/' + encodeURIComponent(alert.account_id) + '">' + html(alert.account_name) + '</a></h3>' +

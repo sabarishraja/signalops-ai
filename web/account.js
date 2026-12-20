@@ -1,5 +1,6 @@
 import { alert, badge, button, empty, html, icon, label, list, options, pageHead, panel, safeLink, when } from './ui.js';
 import { accountHeader, activeRun, anchor, channelLabel, path, scoreMark } from './workspace.js';
+import { alertRecord } from './monitoring.js';
 
 const accountTabs = [['summary','Summary'],['evidence','Evidence'],['signals','Buying signals'],['products','Products & personas'],['outreach','Outreach & review']];
 const studioTabs = ['email','linkedin','cold_call','follow_up','objections','handoff'].map(channel => [channel,channelLabel(channel)]);
@@ -126,6 +127,15 @@ function outreachSummary(account) {
     empty('No outreach drafts','Outreach drafts will appear once there is enough account evidence.','outreach')) + '</div>',{glyph:'outreach'});
 }
 
+function changesPanel(state, account) {
+  const changes = (state.alerts ?? []).filter(alert => alert.account_id === account.id).slice(0,5);
+  if (!changes.length) return '';
+  // The account itself is loaded, so its evidence titles resolve without the Monitoring page's detail fetch.
+  const view = { ...state, details: [account] };
+  return panel('What changed','<div class="panel-body card-list">' + changes.map(alert => alertRecord(alert,view)).join('') + '</div>',
+    {glyph:'bell',text:'Found by rerunning this account’s campaign',action:anchor('All changes',path('monitoring'),'arrow','ghost')});
+}
+
 export function accountPage(state, account) {
   const tab = state.accountTab;
   const actions = anchor('Edit outreach',path('outreach',account.id),'outreach','primary');
@@ -135,7 +145,7 @@ export function accountPage(state, account) {
     case 'signals': content = signalPanel(account); break;
     case 'products': content = '<div class="columns">' + productsPanel(account) + personasPanel(account) + '</div>'; break;
     case 'outreach': content = outreachSummary(account); break;
-    default: content = '<div class="detail-grid"><div class="stack">' + signalPanel(account,3) + productsPanel(account) + '</div><div class="stack">' + scorePanel(account) + actionPanel(account) + profilePanel(account) + '</div></div>';
+    default: content = '<div class="detail-grid"><div class="stack">' + changesPanel(state,account) + signalPanel(account,3) + productsPanel(account) + '</div><div class="stack">' + scorePanel(account) + actionPanel(account) + profilePanel(account) + '</div></div>';
   }
   const hasOverview = Boolean(account.description);
   return accountHeader(account,actions) +

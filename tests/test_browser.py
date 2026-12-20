@@ -443,6 +443,11 @@ def test_watch_a_campaign_and_review_changes(page, website):
     expect(page.get_by_role("dialog")).to_contain_text("PCI DSS certification audit")
     page.get_by_role("dialog").get_by_role("button", name="Close dialog").click()
 
+    harbor.first.get_by_role("link", name="Harbor Ledger").click()
+    changes = page.locator("section, .panel").filter(has=page.get_by_role("heading", name="What changed"))
+    expect(changes.first).to_contain_text("Compliance program")
+    page.go_back()
+
     page.get_by_role("button", name="Mark all read").click()
     expect(page.locator(".nav-count")).to_have_count(0)
     expect(page.get_by_test_id("alert").filter(has_text="Unread")).to_have_count(0)
