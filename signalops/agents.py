@@ -19,6 +19,7 @@ class SignalRule:
     points: int
     topic: str
     implication: str
+    kind: str = "technical"  # "timing": a business event that says why now, not what to sell.
 
 
 RULES = {
@@ -42,7 +43,19 @@ RULES = {
                               "multi-cloud infrastructure work", "Consistent policies may become harder to enforce across environments."),
     "modernization": SignalRule("Infrastructure modernization", r"\b(?:moderniz\w+|replac\w+)\b.{0,60}\blegacy\b", 7,
                                  "infrastructure modernization", "Moving away from legacy components may expose existing policy or ownership gaps."),
+    # Timing signals: business events that open a buying window for most sellers, technical or not.
+    "funding": SignalRule("Funding round", r"\b(?:rais\w+|clos\w+|secur\w+|announc\w+|complet\w+)\b.{0,60}\b(?:Series [A-H]|seed (?:round|funding)|funding round|growth (?:investment|equity|round)|venture (?:funding|round))\b|\bSeries [A-H]\b.{0,40}\b(?:led by|round|funding)\b", 8,
+                          "recent funding round", "New funding often brings hiring plans and new tooling decisions within a few quarters.", "timing"),
+    "leadership": SignalRule("New leadership hire", r"\b(?:appoint\w*|hired|hires|nam(?:ed|es)|welcom\w+|join(?:s|ed)|promot\w+)\b.{0,50}\b(?:Chief (?:\w+ ){1,3}Officer|C[TIEFORM]O|CISO|VP of \w+|Vice President|Head of \w+)\b", 7,
+                             "new leadership hire", "A new leader often reviews vendors and sets new priorities in the first months.", "timing"),
+    "compliance": SignalRule("Compliance program", r"\b(?:achiev\w+|complet\w+|earn\w+|obtain\w+|receiv\w+|pass\w+|pursu\w+|prepar\w+|working toward\w*)\b.{0,50}\b(?:SOC ?2|ISO ?27001|ISO ?42001|HIPAA|HITRUST|FedRAMP|PCI(?: ?DSS)?|GDPR|CMMC)\b|\b(?:SOC ?2|ISO ?27001|HIPAA|HITRUST|FedRAMP|PCI ?DSS|CMMC)\b.{0,30}\b(?:certified|compliant|authori[sz]ed|attestation)\b", 7,
+                             "compliance certification work", "A compliance program usually adds controls, audits and evidence-collection work.", "timing"),
+    "expansion": SignalRule("Market expansion", r"\b(?:open\w*|launch\w*|expand\w*|enter\w*|establish\w*)\b.{0,40}\b(?:new (?:office|market|region|headquarters)s?|offices? in|operations in|(?:into|in) (?:Europe|Asia|APAC|EMEA|LATAM|Latin America|North America|Canada|Japan|India|Australia|the (?:US|UK|Middle East)))\b", 6,
+                            "expansion into new markets", "New regions and offices tend to bring new teams, vendors and local requirements.", "timing"),
+    "acquisition": SignalRule("Acquisition", r"\b(?:acquir(?:ed|es|ing)\b(?! (?:new )?(?:customers|users|clients|talent))|acquisition of|agreed to (?:buy|acquire|merge)|merg(?:ed|es|ing) with)", 7,
+                              "recent acquisition", "Integrating an acquired company often forces a review of overlapping systems and vendors.", "timing"),
 }
+TIMING = frozenset(key for key, rule in RULES.items() if rule.kind == "timing")
 # Hedged, paused or forecast plans are not initiatives the company has started.
 AMBIGUOUS = re.compile(
     r"\b(?:on hold|could|proposed|explor\w+|not|consider\w+|might|cancell?ed|paus\w+|froze|frozen|freez\w+|halt\w*|"
@@ -102,7 +115,8 @@ def detect_signals(account: Account, classifications: list[Classification] | Non
         result.append(Signal(
             id=identifier(account.id, key), category=rule.label, evidence_ids=[source.id for source in sources],
             explanation=explanation,
-            relevance="Direct technical initiative" if rule.points >= 8 else "Supporting context",
+            relevance="Timing trigger" if rule.kind == "timing" else (
+                "Direct technical initiative" if rule.points >= 8 else "Supporting context"),
             recency=f"{days} days ago" if days is not None else "Unknown",
             confidence="High" if high else ("Low" if key in model_only - agreed and len(sources) == 1 else "Medium"),
             implication=rule.implication,
@@ -189,7 +203,7 @@ def score_account(account: Account, campaign: Campaign) -> list[ScorePart]:
         ScorePart(label="ICP alignment", points=profile, max=25,
                   reason="Known and in scope: " + ", ".join(matched) if matched else "No known profile fields match."),
         ScorePart(label="Buying-signal strength", points=min(25, sum(rule_for(signal).points for signal in valid)),
-                  max=25, reason=f"{len(valid)} distinct evidence-backed technical categories."),
+                  max=25, reason=f"{len(valid)} distinct evidence-backed signal categories."),
         ScorePart(label="Product relevance", points=min(20, 8 + 4 * len(best.signal_ids)) if best else 0,
                   max=20, reason=f"{best.product} has {len(best.signal_ids)} supporting signal(s)." if best else "No supported product match."),
         ScorePart(label="Signal recency", points=recency, max=15,
@@ -212,7 +226,8 @@ NAME = re.compile(r"\b(?:[A-Z][a-z]{2,}(?:[ -][A-Z][a-z]{2,})+|[A-Z]{2,})\b")
 GREETING_NAME = re.compile(r"(?m)\b(?:Hi|Dear|Hello)\s+([A-Z][a-z]+)\b")
 
 
-def _copy(account: Account) -> tuple[dict[Channel, str], list[str]]:
+def _copy(account: Account) -> tuple[dict[Channel, str], list[str], dict[str, list[str]]]:
+    """Copy for every channel, the sources they share, and any channel that cites more."""
     signal = None
     recommendation = next(iter(account.recommendations), None)
     if recommendation:
@@ -227,8 +242,11 @@ def _copy(account: Account) -> tuple[dict[Channel, str], list[str]]:
             "follow_up": f"Subject: Platform priorities at {name}\n\nIs there a better time or team to ask about platform ownership?",
             "objections": f"If {name} has no active project, acknowledge the timing and ask whether closing the loop would help.",
             "handoff": f"{name} needs more source evidence before any product or persona recommendation can be qualified.",
-        }, [])
+        }, [], {})
     topic = rule_for(signal).topic
+    # A business event the product match did not use still tells the account executive why now.
+    timing = next((item for item in _valid_signals(account)
+                   if item.id != signal.id and rule_for(item).kind == "timing"), None)
     product = recommendation.product
     question = recommendation.questions[0]
     return ({
@@ -237,7 +255,10 @@ def _copy(account: Account) -> tuple[dict[Channel, str], list[str]]:
             f"{recommendation.problem} {product} may help if that is an active priority.\n\n"
             f"{question} Open to a short conversation?"
         ),
-        "linkedin": f"Hi, I saw {name}’s work on {topic}. I’m curious how your team is approaching it. Open to connecting?",
+        "linkedin": (
+            f"Hi, I saw the news about {name}’s {topic}." if rule_for(signal).kind == "timing"
+            else f"Hi, I saw {name}’s work on {topic}."
+        ) + " I’m curious how your team is approaching it. Open to connecting?",
         "cold_call": (
             f"Hi, I’m reaching out about {name}’s {topic}. Do you have half a minute? "
             f"{recommendation.problem} {question}\n\n"
@@ -256,10 +277,12 @@ def _copy(account: Account) -> tuple[dict[Channel, str], list[str]]:
         ),
         "handoff": (
             f"{name} · {persona.role}\n\nPublic context: {signal.explanation} "
-            f"Hypothesis: {recommendation.problem} Explore {product}. {question}\n\n"
+            + (f"Why now: the sources also describe a {rule_for(timing).topic}. " if timing else "")
+            + f"Hypothesis: {recommendation.problem} Explore {product}. {question}\n\n"
             f"Disqualifier: {recommendation.disqualifiers[0]} Confirm owner, timing, and current tooling."
         ),
-    }, signal.evidence_ids)
+    }, signal.evidence_ids, {"handoff": [*signal.evidence_ids, *(
+        [item for item in timing.evidence_ids if item not in signal.evidence_ids] if timing else [])]})
 
 
 WORD = re.compile(r"[a-z][a-z0-9'’-]{3,}")
@@ -390,8 +413,8 @@ def verify_draft(draft: Draft, account: Account) -> QualityReview:
 
 
 def template_copy(account: Account) -> dict[Channel, tuple[str, list[str]]]:
-    copy, refs = _copy(account)
-    return {channel: (copy[channel], list(refs)) for channel in CHANNELS}
+    copy, refs, extra = _copy(account)
+    return {channel: (copy[channel], list(extra.get(channel, refs))) for channel in CHANNELS}
 
 
 def generate_drafts(account: Account) -> list[Draft]:
@@ -432,7 +455,7 @@ def prioritize(account: Account, campaign: Campaign) -> Action:
         gaps.insert(0, "Replace simulated sources with authorized public evidence before outreach.")
     if not signal:
         return Action(
-            next_step="Research first", reason="No stored evidence establishes a qualifying technical initiative.",
+            next_step="Research first", reason="No stored evidence establishes a qualifying initiative or business event.",
             persona=None, product=None, gaps=["Collect a relevant company source.", *gaps],
         )
     return Action(

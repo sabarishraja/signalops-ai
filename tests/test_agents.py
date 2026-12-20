@@ -102,3 +102,64 @@ def test_model_only_signal_is_low_confidence():
     account = live_account("Our developer platform now serves partners.")
     votes = [Classification(evidence_id="e1", category="developer_platform", quote="Our developer platform now serves partners")]
     assert [signal.confidence for signal in detect_signals(account, votes)] == ["Low"]
+
+
+def timing_account(*excerpts):
+    from signalops.models import Evidence
+    account = live_account(excerpts[0])
+    account.name, account.domain = "Northwind", "northwind.example"
+    account.evidence = [
+        Evidence(id=f"e{index}", title=f"Source {index}", url=f"https://northwind.example/{index}", excerpt=text,
+                 retrieved_at="2026-12-01T00:00:00+00:00", source_type="Public webpage", published_at="2026-11-20",
+                 origin="Public webpage")
+        for index, text in enumerate(excerpts)
+    ]
+    return account
+
+
+def test_timing_signal_is_labeled_and_counts_toward_score_without_a_product():
+    account = timing_account("Northwind closed a $12 million Series A led by two seed funds.")
+    campaign = Campaign(id="c", created_at="2026-12-07", name="Test")
+    account.signals = detect_signals(account)
+    assert [(signal.category, signal.relevance) for signal in account.signals] == [("Funding round", "Timing trigger")]
+    # Kong's products list no timing categories, so funding alone suggests no product.
+    assert match_products(account, campaign, PRODUCTS) == []
+    strength = next(part for part in score_account(account, campaign) if part.label == "Buying-signal strength")
+    assert strength.points == 8
+
+
+def test_handoff_names_the_timing_signal_and_cites_its_source():
+    account = timing_account(
+        "Northwind is migrating its order system to independently deployed microservices.",
+        "Northwind appointed a new Chief Technology Officer this month.",
+    )
+    campaign = Campaign(id="c", created_at="2026-12-07", name="Test")
+    account.signals = detect_signals(account)
+    account.recommendations = match_products(account, campaign, PRODUCTS)
+    account.personas = recommend_personas(account, PRODUCTS)
+    drafts = {draft.channel: draft for draft in generate_drafts(account)}
+    assert "Why now: the sources also describe a new leadership hire." in drafts["handoff"].body
+    assert drafts["handoff"].evidence_ids == ["e0", "e1"]
+    assert drafts["email"].evidence_ids == ["e0"]
+    review = verify_draft(drafts["handoff"], account)
+    assert review.status == "pass", review.issues
+    assert any(line.kind == "evidence" and line.evidence_id == "e1" for line in review.lines)
+
+
+def test_timing_led_linkedin_note_reads_as_news():
+    from signalops.models import PersonaTemplate, Product
+    product = Product(
+        id="audit", name="Audit Desk", url="https://seller.example/audit", description="Audit evidence software.",
+        categories=["compliance"], problem="Audit evidence often lives in spreadsheets.", value="One audit workspace.",
+        question="How is audit evidence collected today?", disqualifier="No audit planned.",
+        personas=[PersonaTemplate(role="Head of Compliance", responsibilities="Owns audits.", priorities="Pass audits.",
+                                  concerns="Manual work.", angle="Less audit prep.")],
+    )
+    account = timing_account("Northwind achieved SOC 2 Type II compliance after a long audit.")
+    campaign = Campaign(id="c", created_at="2026-12-07", name="Test")
+    account.signals = detect_signals(account)
+    account.recommendations = match_products(account, campaign, [product])
+    account.personas = recommend_personas(account, [product])
+    linkedin = next(draft for draft in generate_drafts(account) if draft.channel == "linkedin")
+    assert linkedin.body.startswith("Hi, I saw the news about Northwind’s compliance certification work.")
+    assert verify_draft(linkedin, account).status == "pass"

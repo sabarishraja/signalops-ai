@@ -171,7 +171,7 @@ export function signalsPage(state) {
         (signal.implication ? '<p class="muted fine section-space"><strong>Potential implication</strong> ' + html(signal.implication) + '</p>' : '') +
         '<div class="evidence-links">' + (signal.evidence_ids ?? []).map(id => '<button type="button" class="evidence-link" data-action="show-evidence" data-value="' + html(account.id + '~' + id) + '">' + icon('source',13) +
           html(account.evidence.find(item => String(item.id) === String(id))?.title || 'View evidence') + '</button>').join('') + '</div></div>',
-        {text:account.name,action:'<div class="cluster">' + (account.mode === 'demo' ? badge('demo','Simulated') : badge('live','Live research')) + anchor('Open account',path('account',account.id),'arrow','ghost') + '</div>',glyph:'signals'})).join('') + '</div>'
+        {text:account.name,action:'<div class="cluster">' + (signal.relevance === 'Timing trigger' ? badge('review','Timing') : '') + (account.mode === 'demo' ? badge('demo','Simulated') : badge('live','Live research')) + anchor('Open account',path('account',account.id),'arrow','ghost') + '</div>',glyph:'signals'})).join('') + '</div>'
       : '<div class="panel">' + empty('No buying signals yet','Run account research to identify evidence-backed signals.','signals') + '</div>');
 }
 

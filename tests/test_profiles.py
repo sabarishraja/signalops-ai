@@ -198,3 +198,21 @@ def test_model_phrases_used_in_prompts_and_searches_are_plain_words():
     for text in (profile.competitor_hint, profile.discovery_topics):
         assert not set(text) & set('{}[]"\';.:'), text
     assert "{" not in "".join(profile.discovery_queries).replace("{who}", "").replace("{where}", "").replace("{topics}", "")
+
+
+def test_queries_follow_the_products_signal_types():
+    from signalops.agents import RULES
+    from signalops.models import PersonaTemplate, Product
+    from signalops.profiles import CATEGORY_QUERIES, QUERY_TEMPLATES, discovery_queries
+
+    assert set(CATEGORY_QUERIES) == set(RULES)
+    persona = PersonaTemplate(role="CFO", responsibilities="r", priorities="p", concerns="c", angle="a")
+
+    def item(*categories):
+        return Product(id="p", name="P", url="https://s.example/p", description="d", categories=list(categories),
+                       problem="p", value="v", question="q", disqualifier="d", personas=[persona])
+
+    queries = discovery_queries([item("compliance", "funding"), item("compliance")])
+    assert queries[:2] == [CATEGORY_QUERIES["compliance"], CATEGORY_QUERIES["funding"]]
+    assert queries[2:] == QUERY_TEMPLATES[:3]
+    assert all("{who}" in query and "{topics}" in query for query in queries)

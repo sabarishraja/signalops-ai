@@ -16,7 +16,7 @@ It's built for founders who still do the selling, and for small GTM agencies who
 
 1. **Pick a seller and an audience.** A campaign names the seller profile (whose products you're selling) and filters such as industry, geography, company size, or a list of companies and URLs.
 2. **Discover and research.** The agents find candidate companies, then fetch public pages and recent news for each one. Every source is stored with its URL, excerpt and retrieval time.
-3. **Detect signals.** Rules find ten kinds of buying signals, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. An optional model can add signals, but only with an exact quote that it can tie to a stored source.
+3. **Detect signals.** Rules find fifteen kinds of buying signals. Ten are technical, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. Five are timing signals, business events that say why now: a funding round, a new leader, a compliance program, a market expansion or an acquisition. An optional model can add signals, but only with an exact quote that it can tie to a stored source.
 4. **Match and prioritize.** Signals map to the seller's products, with a problem hypothesis, a discovery question, a disqualifier and the roles to contact. A six-part score ranks the accounts.
 5. **Draft, fact-check, revise.** An agent crew writes and checks the outreach. A **Writer** drafts six channels: email, LinkedIn, cold call, follow-up, objection handling and handoff. An independent **Fact-checker** then labels every line:
    - **Source:** the line comes from a stored source, and links to it.
@@ -37,15 +37,15 @@ Offline results (rules only, no model):
 
 | Measure | Dev set | Holdout |
 | --- | --- | --- |
-| Signal precision | 100% (45 excerpts) | **73%** (24 excerpts) |
-| Signal recall | 77% | **65%** |
+| Signal precision | 100% (76 excerpts) | **77%** (35 excerpts) |
+| Signal recall | 86% | **74%** |
 | Line attribution accuracy | 94% (33 lines) | n/a |
 | Unsupported lines caught | 100% | n/a |
 
 The dev set was used while fixing the rules. The holdout was written afterwards and is never used for tuning, so it's the fairer number.
 
 - **What the rules miss:** statements that skip the usual verbs ("now runs on Kubernetes"), and paraphrases. That gap is why live campaigns add a model as a second vote, with a verbatim quote required.
-- **What the rules wrongly count:** another company's launch, a reversed project from years ago, and a prompt-injection line.
+- **What the rules wrongly count:** another company's launch, a reversed project from years ago, a prompt-injection line, and a flat denial ("has no plans to enter new markets").
 
 That's why every signal links to its source and a person approves every draft. To measure the model vote with your own key, run `python -m signalops.evals --model`. Reports are saved in `evals/results/`.
 
@@ -76,10 +76,10 @@ To add your own, put profiles in a folder and set `SIGNALOPS_SELLER_DIR` to it. 
 The draft is kept only where the pages support it:
 
 - **Grounding:** each product must be named on the page it cites. That page is shown as its source.
-- **Signal types:** only the ten known types are allowed.
-- **Searches:** queries come from fixed templates. Phrases the model writes are reduced to plain words before they reach a prompt or a search.
+- **Signal types:** only the fifteen known types are allowed.
+- **Searches:** queries come from fixed templates, one for each signal type the products fit, most common first. Phrases the model writes are reduced to plain words before they reach a prompt or a search.
 
-One profile costs one model call. In public mode it counts as one live run, profiles are private to the visitor who built them, and they are deleted after a day. The ten signal types are about technical infrastructure, so profiles work best for B2B technology sellers.
+One profile costs one model call. In public mode it counts as one live run, profiles are private to the visitor who built them, and they are deleted after a day. Timing signals (funding, leadership, compliance, expansion, acquisitions) let profiles work for sellers outside infrastructure, such as compliance, security, HR or finance software.
 
 ## Run locally
 

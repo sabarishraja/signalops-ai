@@ -40,6 +40,8 @@ flowchart TD
 | Account Discovery | Candidates, normalized domains, discovery rationale and source leads |
 | Company Research | Dated source records, excerpts and research gaps |
 | Buying Signal | A category and supporting evidence IDs, context, confidence and possible implications |
+
+Signals come in two kinds. Technical signals (AI launches, API expansion, migrations) say what a seller might help with. Timing signals (funding, new leaders, compliance programs, expansion, acquisitions) say why now. A timing signal counts toward the score, and drives a product match only when a product lists it. When it does not, the handoff note still names it as the reason to reach out now.
 | Product Matching | A catalog item, signal IDs, a problem hypothesis, business value, questions and disqualifiers |
 | Persona Intelligence | Roles, responsibilities, priorities, concerns and questions |
 | Outreach Generation (agent crew) | Channel drafts written by the Writer, with line attribution from the Fact-checker and an agent trace |
@@ -89,7 +91,7 @@ The rubric awards up to 100 points. Evidence confidence describes support for an
 | Dimension | Maximum | What it measures |
 | --- | ---: | --- |
 | Ideal customer profile | 25 | 10 for industry, 7 for geography and 8 for company size when known and in scope |
-| Signal strength | 25 | Add fixed category weights of 6–10 for distinct account-backed signals, cap at 25 |
+| Signal strength | 25 | Add fixed category weights of 6–10 for distinct account-backed signals, technical or timing, cap at 25 |
 | Product relevance | 20 | 8 plus 4 per supporting signal for the top eligible product, cap at 20 |
 | Signal recency | 15 | 15/10/5 points when the newest supporting publication is within 30/90/180 days, otherwise zero |
 | Evidence quality | 10 | 3 per traceable source, cap at 10. This prototype approximates quality with source coverage |

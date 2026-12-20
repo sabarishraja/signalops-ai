@@ -52,7 +52,7 @@ function evidencePanel(account) {
 function signalPanel(account, limit) {
   const signals = account.signals.slice(0,limit ?? account.signals.length);
   return panel('Buying signals','<div class="panel-body card-list">' +
-    (signals.length ? signals.map(signal => '<article class="record"><div class="record-head"><h3>' + html(label(signal.category)) + '</h3>' + badge('pending','Inference') + '</div>' +
+    (signals.length ? signals.map(signal => '<article class="record"><div class="record-head"><h3>' + html(label(signal.category)) + '</h3><span class="cluster">' + (signal.relevance === 'Timing trigger' ? badge('review','Timing') : '') + badge('pending','Inference') + '</span></div>' +
       '<p>' + html(signal.explanation) + '</p>' + (signal.implication ? '<p><strong>Potential implication</strong> ' + html(signal.implication) + '</p>' : '') +
       '<p class="muted">Relevance ' + html(level(signal.relevance)) + ' · Confidence ' + html(level(signal.confidence)) + ' · Recency ' + text(signal.recency) + '</p>' +
       evidenceLinks(account,signal.evidence_ids) + '</article>').join('') :

@@ -93,6 +93,14 @@
         "engineering blog",
         51,
         "kubernetes"
+      ],
+      [
+        "funding",
+        "Press release · Series B",
+        "Juniper Cart closed a Series B round led by two commerce-focused funds to grow its marketplace business.",
+        "press release",
+        15,
+        "funding"
       ]
     ]
   },
@@ -120,6 +128,14 @@
         "announcement",
         38,
         "developer_platform"
+      ],
+      [
+        "security-leader",
+        "Company news · New CISO",
+        "Cirrus Foundry appointed a Chief Information Security Officer to lead its new security program.",
+        "press release",
+        21,
+        "leadership"
       ]
     ]
   },

@@ -24,6 +24,25 @@ QUERY_TEMPLATES = [
     "{who}{where} hiring platform engineers {topics}",
     "{who}{where} migrating infrastructure to the cloud {topics}",
 ]
+# One search per signal type the seller's products fit, so a compliance or HR seller searches for its own triggers.
+CATEGORY_QUERIES = {
+    "ai_launch": "{who}{where} announce launch of new AI features {topics}",
+    "ai_hiring": "{who}{where} hiring AI engineers {topics}",
+    "platform_hiring": "{who}{where} hiring platform engineers {topics}",
+    "ai_scale": "{who}{where} scaling generative AI in production {topics}",
+    "api_expansion": "{who}{where} expanding API platform for partners {topics}",
+    "developer_platform": "{who}{where} launch developer platform {topics}",
+    "microservices": "{who}{where} migrating to microservices {topics}",
+    "kubernetes": "{who}{where} adopting Kubernetes {topics}",
+    "multi_cloud": "{who}{where} multi-cloud expansion {topics}",
+    "modernization": "{who}{where} modernizing legacy systems {topics}",
+    "funding": "{who}{where} raises Series A or Series B funding {topics}",
+    "leadership": "{who}{where} appoints new chief officer or VP {topics}",
+    "compliance": "{who}{where} achieves SOC 2 ISO 27001 or HIPAA compliance {topics}",
+    "expansion": "{who}{where} opens new office or expands into new market {topics}",
+    "acquisition": "{who}{where} announces acquisition of company {topics}",
+}
+MAX_QUERIES = 5
 LIMITS = {"name": 80, "description": 400, "problem": 300, "value": 300, "question": 240, "disqualifier": 240,
           "role": 80, "responsibilities": 240, "priorities": 200, "concerns": 200, "angle": 240}
 
@@ -105,6 +124,18 @@ def _products(raw: Any, pages: list[Evidence]) -> list[Product]:
     return products
 
 
+def discovery_queries(products: list[Product]) -> list[str]:
+    """Searches for the signal types the products fit, most common first, padded with the general templates."""
+    counts: dict[str, int] = {}
+    for item in products:
+        for key in item.categories:
+            counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts, key=lambda key: -counts[key])  # Stable: ties keep the products' own order.
+    queries = [CATEGORY_QUERIES[key] for key in ranked if key in CATEGORY_QUERIES]
+    queries += [query for query in QUERY_TEMPLATES if query not in queries]
+    return queries[:MAX_QUERIES]
+
+
 def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> SellerProfile:
     fetch = fetch or fetch_page_and_links
     domain = normalize_domain(website)
@@ -137,7 +168,7 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         description=_text(draft.get("description"), 400) or f"Products described on {domain}.",
         exclude_domains=[domain],
         discovery_topics=topics,
-        discovery_queries=QUERY_TEMPLATES,
+        discovery_queries=discovery_queries(products),
         competitor_hint=_phrase(draft.get("competitor_hint"), 100) or f"vendors that compete with {_phrase(name, 60)}",
         products=products,
         origin=f"Generated from {len(pages)} public pages of {domain}",
