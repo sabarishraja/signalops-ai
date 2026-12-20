@@ -32,7 +32,7 @@ A seller can also start from their own website. **Your company** reads the home 
   - Visitors are identified by a salted hash, never a stored IP.
   - Ownership checks, a concurrency cap and a daily cleanup complete it.
   - The test suite blanks provider keys, so tests can never spend real credits.
-- **Generated profiles are checked in code, not trusted.** A generated product must be named on the page it cites, or it is dropped. Only the ten known signal types are kept. Search queries come from fixed templates, and model-written phrases that reach later prompts or searches are reduced to plain words. Website text is treated as data, never as instructions.
+- **Generated profiles are checked in code, not trusted.** A generated product must be named on the page it cites, or it is dropped. Only the fifteen known signal types are kept. Search queries come from fixed templates, and model-written phrases that reach later prompts or searches are reduced to plain words. Website text is treated as data, never as instructions.
 - **A front door for people who give it 30 seconds.** The public site opens on one example email whose lines are highlighted by where they came from: yellow for a source, lilac for a seller claim, a red underline for no source. Hovering over a line, or focusing it from the keyboard, shows its source. The dashboard uses the same marks, so the idea is learned once.
 
 ## Measuring it
@@ -41,8 +41,8 @@ I wrote a labeled eval set of fictional companies, with hard negatives: hedged p
 
 | | Before the fixes | After (dev set) | **Holdout (never tuned on)** |
 | --- | --- | --- | --- |
-| Signal precision | 93% | 100% | **73%** |
-| Signal recall | 71% | 77% | **65%** |
+| Signal precision | 93% | 100% | **77%** |
+| Signal recall | 71% | 86% | **74%** |
 | Line attribution accuracy | 88% | 94% | n/a |
 
 The holdout is the honest number, and it's lower. Rules catch explicit statements well. They miss sentences that skip the usual verbs ("now runs on Kubernetes"), and they're fooled by a third party's launch or an injected instruction. I published that rather than tuning it away, because it explains the architecture:
@@ -51,13 +51,23 @@ The holdout is the honest number, and it's lower. Rules catch explicit statement
 - **The visible source link on every signal** is there because precision is not 100%.
 - **The human approval step** is there because neither of those is perfect.
 
+The numbers above include the five timing signals added later. For those, I wrote the holdout cases before the rules. They caught all ten positives and raised one false alarm, "has no plans to enter new markets", which I left in rather than fix by tuning on the holdout.
+
+## From one-off research to a running system
+
+The first version answered "who should I talk to today?" These additions make it something a seller keeps running:
+
+- **Timing signals.** Funding rounds, new leaders, compliance programs, market expansion and acquisitions sit alongside the ten technical signals. They answer "why now?". They count toward the score and appear in the account executive's handoff note. They drive a product match only when a seller's product lists them, so a compliance-software seller can build on them and an API vendor isn't misled by them. Generated profiles also search for the signal types their products fit, instead of generic infrastructure queries.
+- **Editable profiles.** A generated profile is a draft. A person can correct names, problems, questions, buyer roles and signal types. Products keep the page they were found on, so they can be removed but not invented. Edits pass the same limits as model output.
+- **Monitoring.** A campaign can be watched daily or weekly. Each run compares every account with its last check and lists only what's new: a new signal type, or a new source for a known one. The first check sets a baseline instead of flooding the feed. Alerts are idempotent across retried stages, and they reach Slack or n8n as one event per run.
+- **HubSpot.** Approved drafts from live research become notes on the matching HubSpot company, with their sources, once per approved version. Fictional demo accounts are refused before any request, because syncing them would pollute a real CRM.
+
 ## What I'd do next
 
 - Run the eval with the model vote enabled, to put a number on what it adds.
 - Grow the holdout with real, consented examples from pilot users.
-- Native HubSpot sync and scheduled monitoring, so signals arrive without anyone running a campaign.
-- Signal types beyond infrastructure (funding, leadership changes, compliance deadlines), so generated profiles fit sellers outside technical tooling.
-- Editing a generated profile in the app before running it.
+- Workspaces with accounts and Postgres, so a small team can share campaigns, watches and approvals.
+- An MCP server, so an assistant can ask "what changed at my accounts this week?" and get answers with sources.
 
 ## Stack
 

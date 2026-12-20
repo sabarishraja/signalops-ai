@@ -17,9 +17,21 @@ def test_front_page_and_app_routes(client):
 
 
 def test_front_page_numbers_match_the_evals(client):
+    """The published table is recomputed from the eval sets, so it cannot drift from them."""
+    from pathlib import Path
+
+    from signalops import evals
+
+    holdout = evals.evaluate_signals(evals.load_signal_cases(Path(evals.CASES) / "holdout.json"))
+    dev = evals.evaluate_signals(evals.load_signal_cases())
+    lines = evals.evaluate_lines(evals.load_line_cases())
     text = client.get("/").text
-    for number in ("100%", "77%", "94%", "73%", "65%"):
-        assert number in text
+    row = re.compile(r"<td>(\d+)%</td>")
+    shown = [int(value) for value in row.findall(text)]
+    expected = [round(100 * value) for value in (
+        dev.overall.precision, holdout.overall.precision, dev.overall.recall, holdout.overall.recall, lines.accuracy,
+    )]
+    assert shown == expected, (shown, expected)
 
 
 def test_front_page_assets_are_served(client):
