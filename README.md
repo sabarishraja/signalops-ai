@@ -178,7 +178,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 
 ## Deploying to Fly.io
 
-`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request.
+`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request. The monitoring scheduler runs inside the server, so it pauses with the machine. Watches that came due while it was stopped run once when it wakes, not once per missed interval. For checks on time, set `min_machines_running = 1`, which keeps one machine running and costs more.
 
 ```bash
 fly launch --no-deploy --copy-config
