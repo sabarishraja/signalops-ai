@@ -204,3 +204,62 @@ def test_allowed_hosts_from_dotenv_apply_to_the_app(tmp_path):
 def test_health_check_answers_any_host_but_other_routes_do_not(client):
     assert client.get("/api/health", headers={"Host": "172.19.44.201:8080"}).status_code == 200
     assert client.get("/api/settings", headers={"Host": "172.19.44.201:8080"}).status_code == 400
+
+
+def test_reservations_are_atomic_under_concurrency(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from signalops.store import Store
+
+    store = Store(tmp_path / "race.sqlite3")
+    store.initialize()
+    config = public.PublicConfig(enabled=True, visitor_daily=3, site_daily=100, trust_proxy=False, salt="s", max_concurrent=3)
+
+    def attempt(_):
+        try:
+            with store.connect(write=True) as connection:
+                public.reserve(connection, config, "visitor")
+            return True
+        except public.LimitExceeded:
+            return False
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(attempt, range(10)))
+    assert results.count(True) == 3
+    with store.connect() as connection:
+        assert public.remaining(connection, config, "visitor") == 0
+
+
+def test_refund_never_goes_below_zero(tmp_path):
+    from signalops.store import Store
+
+    store = Store(tmp_path / "refund.sqlite3")
+    store.initialize()
+    config = public.PublicConfig(enabled=True, visitor_daily=3, site_daily=3, trust_proxy=False, salt="s", max_concurrent=1)
+    with store.connect(write=True) as connection:
+        public.reserve(connection, config, "v")
+        public.refund(connection, "v")
+        public.refund(connection, "v")
+        assert public.remaining(connection, config, "v") == 3
+
+
+def test_failed_import_is_refunded(public_client):
+    campaign = public_client.post("/api/campaigns", json=LIVE, headers=as_visitor("4.4.4.4")).json()
+    response = public_client.post(f"/api/campaigns/{campaign['id']}/import", json={"companies": ["x"] * 21},
+                                  headers=as_visitor("4.4.4.4"))
+    assert response.status_code == 422
+    assert left(public_client, "4.4.4.4") == 2
+
+
+def test_campaign_creation_is_capped_per_visitor(tmp_path, monkeypatch):
+    env(monkeypatch, tmp_path, SIGNALOPS_VISITOR_DAILY_CAMPAIGNS="2")
+    from signalops.main import app
+
+    with TestClient(app) as http:
+        for _ in range(2):
+            assert http.post("/api/campaigns", json={"name": "Offline"}, headers=as_visitor("5.5.5.5")).status_code == 201
+        blocked = http.post("/api/campaigns", json={"name": "Offline"}, headers=as_visitor("5.5.5.5"))
+        assert blocked.status_code == 429
+        assert "campaigns" in blocked.json()["detail"]
+        assert left(http, "5.5.5.5") == 2  # Campaign creation does not use live runs.
+        assert http.post("/api/campaigns", json={"name": "Offline"}, headers=as_visitor("6.6.6.6")).status_code == 201

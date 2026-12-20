@@ -44,6 +44,7 @@ class PublicConfig:
     trust_proxy: bool
     salt: str
     max_concurrent: int
+    campaign_daily: int = 20
 
     @classmethod
     def from_env(cls) -> "PublicConfig":
@@ -59,6 +60,7 @@ class PublicConfig:
             trust_proxy=_flag("SIGNALOPS_TRUST_PROXY"),
             salt=salt or secrets.token_hex(16),
             max_concurrent=_number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3 if enabled else 1),
+            campaign_daily=_number("SIGNALOPS_VISITOR_DAILY_CAMPAIGNS", 20),
         )
 
 
@@ -102,6 +104,34 @@ def check(connection: sqlite3.Connection, config: PublicConfig, visitor: str) ->
         )
     if _used(connection, SITE) >= config.site_daily:
         raise LimitExceeded("The public demo has reached today's live-run limit. Try the offline demo, or come back tomorrow.")
+
+
+def reserve(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> None:
+    """Check and charge in one write transaction, so parallel requests cannot both pass the check."""
+    check(connection, config, visitor)
+    charge(connection, visitor)
+
+
+def refund(connection: sqlite3.Connection, visitor: str) -> None:
+    """Return a reserved live run after the action failed."""
+    for key in (visitor, SITE):
+        connection.execute(
+            "UPDATE usage SET count=MAX(count-1, 0) WHERE day=? AND visitor=?", (today(), key),
+        )
+
+
+def reserve_campaign(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> None:
+    """Campaign creation is free but capped, so one visitor cannot fill the database."""
+    key = "campaigns:" + visitor
+    if _used(connection, key) >= config.campaign_daily:
+        raise LimitExceeded(
+            f"You have created today's {config.campaign_daily} campaigns. Reuse one, or come back tomorrow."
+        )
+    connection.execute(
+        "INSERT INTO usage (day, visitor, count) VALUES (?, ?, 1) "
+        "ON CONFLICT(day, visitor) DO UPDATE SET count=count+1",
+        (today(), key),
+    )
 
 
 def charge(connection: sqlite3.Connection, visitor: str) -> None:

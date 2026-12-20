@@ -5,7 +5,8 @@ import csv
 import logging
 import io
 import os
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import asynccontextmanager, contextmanager
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -180,21 +181,25 @@ def require_owner(request: Request, campaign: Campaign) -> None:
         raise HTTPException(403, "Only the visitor who created this campaign can change it.")
 
 
-def check_paid_action(request: Request, workflow: Workflow, campaign: Campaign) -> str | None:
-    """Live actions can spend search and model credits, so public mode limits them. Returns who to charge."""
+@contextmanager
+def paid_action(request: Request, workflow: Workflow, live: bool = True) -> Iterator[None]:
+    """Live actions spend search and model credits, so public mode limits them.
+
+    A run is reserved atomically before the action and refunded if the action fails, so parallel requests cannot
+    exceed the daily limits.
+    """
     config = config_of(request)
-    if not config.enabled or campaign.mode != "live":
-        return None
-    visitor = visitor_hash(request, config)
-    with workflow.store.connect() as connection:
-        public.check(connection, config, visitor)
-    return visitor
-
-
-def charge_paid_action(workflow: Workflow, visitor: str | None) -> None:
+    visitor = visitor_hash(request, config) if config.enabled and live else None
     if visitor:
         with workflow.store.connect(write=True) as connection:
-            public.charge(connection, visitor)
+            public.reserve(connection, config, visitor)
+    try:
+        yield
+    except BaseException:
+        if visitor:
+            with workflow.store.connect(write=True) as connection:
+                public.refund(connection, visitor)
+        raise
 
 
 def require_draft_owner(request: Request, workflow: Workflow, draft_id: str) -> None:
@@ -253,15 +258,12 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
     config = config_of(request)
     visitor = visitor_hash(request, config) if config.enabled else None
-    if visitor:
-        with workflow.store.connect() as connection:
-            public.check(connection, config, visitor)
-    try:
-        profile = profiles.generate_profile(payload.website, workflow.model)
-    except profiles.ModelUnavailable as exc:
-        raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
-    workflow.store.save_seller_profile(profile, visitor)
-    charge_paid_action(workflow, visitor)
+    with paid_action(request, workflow):
+        try:
+            profile = profiles.generate_profile(payload.website, workflow.model)
+        except profiles.ModelUnavailable as exc:
+            raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
+        workflow.store.save_seller_profile(profile, visitor)
     return profile
 
 
@@ -278,7 +280,12 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)
     config = config_of(request)
-    return workflow.store.create_campaign(payload, owner=visitor_hash(request, config) if config.enabled else None)
+    if not config.enabled:
+        return workflow.store.create_campaign(payload)
+    visitor = visitor_hash(request, config)
+    with workflow.store.connect(write=True) as connection:
+        public.reserve_campaign(connection, config, visitor)
+    return workflow.store.create_campaign(payload, owner=visitor)
 
 
 @app.get("/api/campaigns/{campaign_id}")
@@ -296,10 +303,9 @@ def import_accounts(
     validate_inputs(payload.companies, payload.urls)
     target = get_campaign(campaign_id, workflow)
     require_owner(request, target)
-    visitor = check_paid_action(request, workflow, target)
     if not payload.companies and not payload.urls:
         raise HTTPException(422, "Provide at least one company or URL.")
-    with workflow.store.connect(write=True) as connection:
+    with paid_action(request, workflow, target.mode == "live"), workflow.store.connect(write=True) as connection:
         campaign = workflow.store.read_campaign(connection, campaign_id)
         if campaign is None:
             raise HTTPException(404, "Campaign was not found.")
@@ -314,7 +320,6 @@ def import_accounts(
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
         workflow.persist_candidates(connection, campaign, candidates)
         workflow.store.write_campaign(connection, campaign)
-    charge_paid_action(workflow, visitor)
     return workflow.store.accounts(campaign_id)
 
 
@@ -324,12 +329,11 @@ def run_campaign(
 ) -> Run:
     campaign = get_campaign(campaign_id, workflow)
     require_owner(request, campaign)
-    visitor = check_paid_action(request, workflow, campaign)
-    try:
-        run = workflow.enqueue(campaign_id)
-    except KeyError as exc:
-        raise HTTPException(404, "Campaign was not found.") from exc
-    charge_paid_action(workflow, visitor)
+    with paid_action(request, workflow, campaign.mode == "live"):
+        try:
+            run = workflow.enqueue(campaign_id)
+        except KeyError as exc:
+            raise HTTPException(404, "Campaign was not found.") from exc
     background_tasks.add_task(workflow.execute, run.id)
     return run
 
@@ -354,9 +358,8 @@ def retry_run(
     prior = get_run(run_id, workflow)
     campaign = get_campaign(prior.campaign_id, workflow)
     require_owner(request, campaign)
-    visitor = check_paid_action(request, workflow, campaign)
-    run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
-    charge_paid_action(workflow, visitor)
+    with paid_action(request, workflow, campaign.mode == "live"):
+        run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
     background_tasks.add_task(workflow.execute, run.id)
     return run
 

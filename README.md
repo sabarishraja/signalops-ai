@@ -132,7 +132,7 @@ Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n,
 
 Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 
-- **Spending limits:** live runs are limited to 3 per visitor and 30 for the whole site each UTC day (`SIGNALOPS_VISITOR_DAILY_RUNS`, `SIGNALOPS_SITE_DAILY_RUNS`). Offline demo runs are unlimited. Over the limit, the API returns HTTP 429.
+- **Spending limits:** live runs are limited to 3 per visitor and 30 for the whole site each UTC day (`SIGNALOPS_VISITOR_DAILY_RUNS`, `SIGNALOPS_SITE_DAILY_RUNS`). Building a profile from a website counts as a live run. A run is reserved atomically before the action starts and refunded if it fails, so parallel requests cannot exceed the limit. Offline demo runs are unlimited, but each visitor can create at most 20 campaigns a day (`SIGNALOPS_VISITOR_DAILY_CAMPAIGNS`). Over a limit, the API returns HTTP 429.
 - **Concurrency:** each campaign runs one job at a time, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` jobs at once (3 by default).
 - **Visitor identity:** visitors are identified by a salted SHA-256 hash of their IP address, never the address itself. `SIGNALOPS_HASH_SALT` is required. With `SIGNALOPS_TRUST_PROXY=1`, the IP comes from the rightmost `X-Forwarded-For` entry.
 - **Ownership:** only a campaign's creator can run it or change its drafts. The sample campaign is shared.
