@@ -261,6 +261,8 @@ class Account(AccountSummary):
     # Monitoring memory: every evidence id each signal has cited, and when the first check happened.
     signal_history: dict[str, list[str]] = Field(default_factory=dict)
     baseline_at: str | None = None
+    # Fingerprint of what the drafts were written from; a rerun with the same inputs keeps reviewed drafts.
+    drafts_basis: str | None = None
 
 
 AlertKind = Literal["new_signal", "new_source"]
@@ -285,7 +287,7 @@ class Alert(Record):
 
 
 class WatchInput(Record):
-    interval_hours: Literal[24, 168]
+    interval_hours: Literal[1, 24, 168]  # Hourly is for offline demo campaigns only.
 
 
 class Watch(WatchInput):

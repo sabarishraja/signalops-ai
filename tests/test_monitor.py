@@ -143,11 +143,36 @@ def test_public_mode_watches_only_own_demo_campaigns(tmp_path, monkeypatch):
             "name": "Live", "mode": "live", "urls": ["https://example.com/news"], "account_limit": 1,
         }).json()
         assert http.put(f"/api/campaigns/{live['id']}/watch", json={"interval_hours": 24}, headers=mine).status_code == 403
-        demo = http.post("/api/campaigns", headers=mine, json={"name": "Demo", "mode": "demo", "account_limit": 2}).json()
-        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 24}, headers=theirs).status_code == 403
-        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 24}, headers=mine).status_code == 200
+        demo = http.post("/api/campaigns", headers=mine, json={"name": "Demo", "mode": "demo", "account_limit": 6}).json()
+        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 1}, headers=theirs).status_code == 403
+        # Visitor campaigns last a day, so the public demo checks them hourly.
+        daily = http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 24}, headers=mine)
+        assert daily.status_code == 422 and "hourly" in daily.json()["detail"]
+        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 1}, headers=mine).status_code == 200
         assert http.post("/api/alerts/read", json={"campaign_id": demo["id"]}, headers=theirs).status_code == 403
-        assert http.post("/api/alerts/read", json={}, headers=mine).status_code == 422  # Must name a campaign.
+
+        workflow = app.state.workflow
+        for _ in range(2):
+            workflow.execute(workflow.enqueue(demo["id"]).id)
+        assert http.get("/api/alerts", headers=mine).json()
+        # Other visitors see neither the watch nor the alerts.
+        assert http.get("/api/watches", headers=theirs).json() == []
+        assert http.get("/api/alerts", headers=theirs).json() == []
+        assert http.get("/api/alerts", params={"campaign_id": demo["id"]}, headers=theirs).json() == []
+        assert [item["campaign_id"] for item in http.get("/api/watches", headers=mine).json()] == [demo["id"]]
+        # Mark all read works without naming a campaign and touches only the visitor's own alerts.
+        updated = http.post("/api/alerts/read", json={}, headers=mine).json()["updated"]
+        assert updated > 0
+        assert http.get("/api/alerts", params={"unread": True}, headers=mine).json() == []
+
+
+def test_hourly_checks_are_for_offline_demo_campaigns(client):
+    live = client.post("/api/campaigns", json={
+        "name": "Live", "mode": "live", "urls": ["https://example.com/news"], "account_limit": 1,
+    }).json()
+    response = client.put(f"/api/campaigns/{live['id']}/watch", json={"interval_hours": 1})
+    assert response.status_code == 422 and "offline demo" in response.json()["detail"]
+    assert client.put(f"/api/campaigns/{live['id']}/watch", json={"interval_hours": 24}).status_code == 200
 
 
 def test_alert_event_for_the_webhook():
@@ -163,3 +188,92 @@ def test_alert_event_for_the_webhook():
     assert event["alerts"][0]["sources"][0]["url"] == "https://northwind.example/e1"
     text = slack_text(event)
     assert "New signal" in text and "Northwind" in text and "Funding round" in text
+
+
+def test_rerun_keeps_reviewed_drafts_when_nothing_changed(client):
+    campaign = client.post("/api/campaigns", json={"name": "Keep my work", "mode": "demo", "account_limit": 6}).json()
+    workflow = client.app.state.workflow
+    workflow.execute(workflow.enqueue(campaign["id"]).id)
+    rows = {row["name"]: row for row in client.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()}
+
+    juniper = client.get(f"/api/accounts/{rows['Juniper Cart']['id']}").json()  # No follow-up sources: unchanged.
+    approved = juniper["drafts"][0]
+    assert client.post(f"/api/drafts/{approved['id']}/approve").json()["status"] == "approved"
+    edited = juniper["drafts"][1]
+    body = edited["body"] + " Thanks."
+    assert client.patch(f"/api/drafts/{edited['id']}", json={"body": body}).status_code == 200
+
+    harbor = client.get(f"/api/accounts/{rows['Harbor Ledger']['id']}").json()  # Gains a source: changed.
+    harbor_draft = harbor["drafts"][0]
+    client.post(f"/api/drafts/{harbor_draft['id']}/approve")
+
+    workflow.execute(workflow.enqueue(campaign["id"]).id)
+    after = {item["id"]: item for item in client.get(f"/api/accounts/{juniper['id']}").json()["drafts"]}
+    assert after[approved["id"]]["status"] == "approved"
+    assert after[edited["id"]]["body"] == body
+    harbor_after = {item["id"]: item for item in client.get(f"/api/accounts/{harbor['id']}").json()["drafts"]}
+    assert harbor_after[harbor_draft["id"]]["status"] == "pending"  # New evidence: review again.
+
+
+def test_a_vanished_campaign_does_not_strand_other_watches(client):
+    workflow = client.app.state.workflow
+    first = client.post("/api/campaigns", json={"name": "First", "mode": "demo", "account_limit": 2}).json()
+    gone = client.post("/api/campaigns", json={"name": "Gone", "mode": "demo", "account_limit": 2}).json()
+    client.put(f"/api/campaigns/{first['id']}/watch", json={"interval_hours": 24})
+    client.put(f"/api/campaigns/{gone['id']}/watch", json={"interval_hours": 168})
+    stale = workflow.store.watches()  # Read before the campaign disappears, as a tick in progress would have.
+    with workflow.store.connect(write=True) as connection:
+        connection.execute("DELETE FROM campaigns WHERE id=?", (gone["id"],))
+    original = workflow.store.watches
+    workflow.store.watches = lambda: stale
+    try:
+        started = monitor.tick(workflow, datetime.now(UTC) + timedelta(days=9))
+    finally:
+        workflow.store.watches = original
+    assert len(started) == 1  # The healthy watch still ran.
+    assert workflow.store.watch(gone["id"]) is None  # And the vanished one was not re-created.
+
+
+def test_unwatching_during_a_tick_is_respected(client):
+    workflow = client.app.state.workflow
+    campaign = client.post("/api/campaigns", json={"name": "Stop", "mode": "demo", "account_limit": 2}).json()
+    client.put(f"/api/campaigns/{campaign['id']}/watch", json={"interval_hours": 24})
+    stale = workflow.store.watches()
+    client.delete(f"/api/campaigns/{campaign['id']}/watch")
+    original = workflow.store.watches
+    workflow.store.watches = lambda: stale
+    try:
+        monitor.tick(workflow, datetime.now(UTC) + timedelta(days=2))
+    finally:
+        workflow.store.watches = original
+    assert workflow.store.watch(campaign["id"]) is None
+
+
+def test_retrying_a_run_does_not_resend_its_alerts(client):
+    workflow = client.app.state.workflow
+    sent = []
+    workflow.on_alerts = lambda campaign, alerts: sent.append([item.id for item in alerts])
+    campaign = client.post("/api/campaigns", json={"name": "Retry", "mode": "demo", "account_limit": 6}).json()
+    workflow.execute(workflow.enqueue(campaign["id"]).id)
+    second = workflow.enqueue(campaign["id"])
+    workflow.execute(second.id)
+    assert len(sent) == 1 and sent[0]
+    with workflow.store.connect(write=True) as connection:  # Pretend a later stage failed, then retry the run.
+        run = workflow.store.read_run(connection, second.id)
+        run.status = "failed"
+        workflow.store.write_run(connection, run)
+    workflow.execute(workflow.enqueue(campaign["id"], retry_id=second.id).id)
+    assert len(sent) == 1
+
+
+def test_old_news_found_for_the_first_time_is_not_a_change():
+    account = account_with({"funding": ["e1"]})
+    monitor.diff(account, at="2026-12-01T00:00:00+00:00")
+    later = account_with({"funding": ["e1", "old", "undated"], "leadership": ["ancient"]},
+                         signal_history=account.signal_history, baseline_at=account.baseline_at)
+    dates = {"old": "2024-03-01", "ancient": "2023-01-15", "undated": None, "e1": "2026-11-20"}
+    for item in later.evidence:
+        item.published_at = dates[item.id]
+    alerts = monitor.diff(later, at="2026-12-08T00:00:00+00:00")
+    assert [(item.signal_id, item.evidence_ids) for item in alerts] == [("funding", ["undated"])]
+    assert "ancient" in later.signal_history["leadership"]  # Recorded, so it never alerts later either.

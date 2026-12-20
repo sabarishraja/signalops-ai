@@ -5,6 +5,7 @@ import csv
 import logging
 import io
 import os
+import threading
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
 from html import escape
@@ -404,9 +405,21 @@ def run_campaign(
     return run
 
 
+def visible_campaigns(request: Request, workflow: Workflow, own_only: bool = False) -> set[str] | None:
+    """Campaign ids whose watches and alerts this caller may see: None means all (local use). In public mode, a
+    visitor sees their own campaigns and, unless own_only, the shared sample."""
+    config = config_of(request)
+    if not config.enabled:
+        return None
+    visitor = visitor_hash(request, config)
+    return {item.id for item in workflow.store.campaigns()
+            if item.owner == visitor or (item.is_sample and not own_only)}
+
+
 @app.get("/api/watches")
-def watches(workflow: Workflow = Depends(current)) -> list[Watch]:
-    return workflow.store.watches()
+def watches(request: Request, workflow: Workflow = Depends(current)) -> list[Watch]:
+    visible = visible_campaigns(request, workflow)
+    return [item for item in workflow.store.watches() if visible is None or item.campaign_id in visible]
 
 
 @app.put("/api/campaigns/{campaign_id}/watch")
@@ -417,6 +430,10 @@ def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, work
         raise HTTPException(
             403, "The public demo can watch your own offline demo campaigns. Self-host SignalOps to watch live research."
         )
+    if payload.interval_hours == 1 and campaign.mode != "demo":
+        raise HTTPException(422, "Hourly checks are for offline demo campaigns. Watch live research daily or weekly.")
+    if config_of(request).enabled and payload.interval_hours != 1:
+        raise HTTPException(422, "Public demo campaigns last a day, so they are checked hourly.")
     watch = monitor.new_watch(campaign_id, payload.interval_hours)
     existing = workflow.store.watch(campaign_id)
     if existing:
@@ -436,17 +453,24 @@ def unwatch_campaign(campaign_id: str, request: Request, workflow: Workflow = De
 
 
 @app.get("/api/alerts")
-def alerts(campaign_id: str | None = None, unread: bool = False, workflow: Workflow = Depends(current)) -> list[Alert]:
-    return workflow.store.alerts(campaign_id, unread)
+def alerts(request: Request, campaign_id: str | None = None, unread: bool = False,
+           workflow: Workflow = Depends(current)) -> list[Alert]:
+    visible = visible_campaigns(request, workflow)
+    if visible is None:
+        return workflow.store.alerts(campaign_id, unread)
+    if campaign_id and campaign_id not in visible:
+        return []
+    return [item for item in workflow.store.alerts(campaign_id, unread, limit=1000) if item.campaign_id in visible][:200]
 
 
 @app.post("/api/alerts/read")
 def read_alerts(payload: AlertsRead, request: Request, workflow: Workflow = Depends(current)) -> dict[str, int]:
-    if config_of(request).enabled:
-        if not payload.campaign_id:
-            raise HTTPException(422, "Name the campaign whose alerts to mark as read.")
+    if payload.campaign_id:
         require_owner(request, get_campaign(payload.campaign_id, workflow))
-    return {"updated": workflow.store.mark_alerts_read(payload.campaign_id)}
+        return {"updated": workflow.store.mark_alerts_read([payload.campaign_id])}
+    # Everything this caller owns. The shared sample's alerts stay unread for other visitors.
+    owned = visible_campaigns(request, workflow, own_only=True)
+    return {"updated": workflow.store.mark_alerts_read(None if owned is None else sorted(owned))}
 
 
 @app.get("/api/runs")
@@ -585,14 +609,26 @@ def approve_draft(
     return draft
 
 
+CRM_LOCKS: dict[str, threading.Lock] = {}
+CRM_LOCKS_GUARD = threading.Lock()
+
+
 def send_to_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> CrmSync:
-    """Send one approved draft version once. A repeat returns the earlier record."""
-    existing = workflow.store.crm_sync(draft.id, draft.version)
-    if existing:
-        return existing
-    sync = hubspot.sync(account, draft)
-    workflow.store.save_crm_sync(sync)
-    return sync
+    """Send one approved draft version once. A repeat returns the earlier record.
+
+    Sends for one account run one at a time, so a background send and a manual one cannot both add a note, and
+    later drafts reuse the company the first one found or created.
+    """
+    with CRM_LOCKS_GUARD:
+        lock = CRM_LOCKS.setdefault(account.id, threading.Lock())
+    with lock:
+        existing = workflow.store.crm_sync(draft.id, draft.version)
+        if existing:
+            return existing
+        earlier = workflow.store.crm_syncs(account.id)
+        sync = hubspot.sync(account, draft, earlier[0].company_id if earlier else None)
+        workflow.store.save_crm_sync(sync)
+        return sync
 
 
 def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> None:

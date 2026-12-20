@@ -1,6 +1,6 @@
 import { badge, button, empty, html, icon, pageHead, panel, when } from './ui.js';
 
-const intervalName = hours => hours === 24 ? 'Daily' : hours === 168 ? 'Weekly' : 'Every ' + hours + ' hours';
+const intervalName = hours => ({1:'Hourly',24:'Daily',168:'Weekly'})[hours] ?? 'Every ' + hours + ' hours';
 
 export const unreadCount = state => (state.alerts ?? []).filter(alert => !alert.read).length;
 

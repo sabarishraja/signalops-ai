@@ -44,15 +44,16 @@ RULES = {
     "modernization": SignalRule("Infrastructure modernization", r"\b(?:moderniz\w+|replac\w+)\b.{0,60}\blegacy\b", 7,
                                  "infrastructure modernization", "Moving away from legacy components may expose existing policy or ownership gaps."),
     # Timing signals: business events that open a buying window for most sellers, technical or not.
-    "funding": SignalRule("Funding round", r"\b(?:rais\w+|clos\w+|secur\w+|announc\w+|complet\w+)\b.{0,60}\b(?:Series [A-H]|seed (?:round|funding)|funding round|growth (?:investment|equity|round)|venture (?:funding|round))\b|\bSeries [A-H]\b.{0,40}\b(?:led by|round|funding)\b", 8,
+    "funding": SignalRule("Funding round", r"\b(?:rais(?:ed|es|ing)|closed|closes|secured|secures|announced|announces|completed|completes)\b.{0,60}\b(?:Series [A-H]|seed (?:round|funding)|funding round|growth (?:investment|equity|round)|venture (?:funding|round))\b|\bSeries [A-H]\b.{0,40}\b(?:led by|round|funding)\b", 8,
                           "recent funding round", "New funding often brings hiring plans and new tooling decisions within a few quarters.", "timing"),
-    "leadership": SignalRule("New leadership hire", r"\b(?:appoint\w*|hired|hires|nam(?:ed|es)|welcom\w+|join(?:s|ed)|promot\w+)\b.{0,50}\b(?:Chief (?:\w+ ){1,3}Officer|C[TIEFORM]O|CISO|VP of \w+|Vice President|Head of \w+)\b", 7,
+    # The title must follow the verb within a few words: "named a Leader by Gartner, says its VP" is not a hire.
+    "leadership": SignalRule("New leadership hire", r"\b(?:appoint(?:ed|s)|hired|hires|nam(?:ed|es)|welcom(?:ed|es|ing|e)|join(?:s|ed)|promot(?:ed|es))\s+(?:[\w'’-]+\s+){0,3}?(?:as\s+)?(?:Chief (?:\w+ ){1,3}Officer|C[TIEFORM]O|CISO|VP of \w+|Vice President|Head of \w+)\b", 7,
                              "new leadership hire", "A new leader often reviews vendors and sets new priorities in the first months.", "timing"),
-    "compliance": SignalRule("Compliance program", r"\b(?:achiev\w+|complet\w+|earn\w+|obtain\w+|receiv\w+|pass\w+|pursu\w+|prepar\w+|working toward\w*)\b.{0,50}\b(?:SOC ?2|ISO ?27001|ISO ?42001|HIPAA|HITRUST|FedRAMP|PCI(?: ?DSS)?|GDPR|CMMC)\b|\b(?:SOC ?2|ISO ?27001|HIPAA|HITRUST|FedRAMP|PCI ?DSS|CMMC)\b.{0,30}\b(?:certified|compliant|authori[sz]ed|attestation)\b", 7,
+    "compliance": SignalRule("Compliance program", r"\b(?:achieved|achieves|completed|completes|earned|earns|obtained|obtains|received|passed|passes|pursuing|preparing for|working toward\w*)\b.{0,50}\b(?:SOC ?2|ISO ?27001|ISO ?42001|HIPAA|HITRUST|FedRAMP|PCI(?: ?DSS)?|GDPR|CMMC)\b|\b(?:is|are|now|became|become|been)\s+(?:now\s+|fully\s+)*(?:SOC ?2|ISO ?27001|HIPAA|HITRUST|FedRAMP|PCI ?DSS|CMMC)\s+(?:Type (?:I{1,2}|[12])\s+)?(?:certified|compliant|authori[sz]ed)\b", 7,
                              "compliance certification work", "A compliance program usually adds controls, audits and evidence-collection work.", "timing"),
-    "expansion": SignalRule("Market expansion", r"\b(?:open\w*|launch\w*|expand\w*|enter\w*|establish\w*)\b.{0,40}\b(?:new (?:office|market|region|headquarters)s?|offices? in|operations in|(?:into|in) (?:Europe|Asia|APAC|EMEA|LATAM|Latin America|North America|Canada|Japan|India|Australia|the (?:US|UK|Middle East)))\b", 6,
+    "expansion": SignalRule("Market expansion", r"\b(?:open(?:s|ed|ing)|launch(?:es|ed|ing)|expand(?:s|ed|ing)|enter(?:s|ed|ing)|establish(?:es|ed|ing))\b.{0,40}\b(?:new (?:office|market|region|headquarters)s?|offices? in|operations in|(?:into|in) (?:Europe|Asia|APAC|EMEA|LATAM|Latin America|North America|Canada|Japan|India|Australia|the (?:US|UK|Middle East)))\b", 6,
                             "expansion into new markets", "New regions and offices tend to bring new teams, vendors and local requirements.", "timing"),
-    "acquisition": SignalRule("Acquisition", r"\b(?:acquir(?:ed|es|ing)\b(?! (?:new )?(?:customers|users|clients|talent))|acquisition of|agreed to (?:buy|acquire|merge)|merg(?:ed|es|ing) with)", 7,
+    "acquisition": SignalRule("Acquisition", r"\b(?:acquir(?:ed|es|ing)\b(?!\s+(?:\d[\d,.]*\s*[km]?\s+)?(?:new\s+)?(?:customers|users|clients|talent|subscribers|accounts|leads|data)\b)|(?:completed|completes|announced|announces|closed|closes|finali[sz]ed)\s+(?:the|its|their)\s+acquisition of|agreed to (?:buy|acquire|merge)|merged with)", 7,
                               "recent acquisition", "Integrating an acquired company often forces a review of overlapping systems and vendors.", "timing"),
 }
 TIMING = frozenset(key for key, rule in RULES.items() if rule.kind == "timing")
@@ -64,9 +65,15 @@ AMBIGUOUS = re.compile(
 )
 
 
+# Copy addressed to the reader, or about the vendor's customers, describes no event at the company itself.
+ADDRESSED = re.compile(r"\b(?:you|your|yours)\b|\bour (?:customers|clients|users)\b", re.I)
+
+
 def _explicit(category: str, excerpt: str) -> bool:
+    rule = RULES[category]
     return any(
-        re.search(RULES[category].pattern, sentence, re.I) and not AMBIGUOUS.search(sentence)
+        re.search(rule.pattern, sentence, re.I) and not AMBIGUOUS.search(sentence)
+        and not (rule.kind == "timing" and ADDRESSED.search(sentence))
         for sentence in re.split(r"[.!?\n]+", excerpt)
     )
 
@@ -85,7 +92,9 @@ def detect_signals(account: Account, classifications: list[Classification] | Non
     excerpts = {source.id: source.excerpt for source in account.evidence}
     quotes: dict[tuple[str, str], str] = {}
     for item in classifications or []:
-        if item.category in RULES and item.quote in excerpts.get(item.evidence_id, "") and not AMBIGUOUS.search(item.quote):
+        addressed = item.category in TIMING and ADDRESSED.search(item.quote)
+        if (item.category in RULES and item.quote in excerpts.get(item.evidence_id, "") and not AMBIGUOUS.search(item.quote)
+                and not addressed):
             quotes.setdefault((item.evidence_id, item.category), item.quote)
     grouped: dict[str, list[Evidence]] = {}
     agreed: set[str] = set()

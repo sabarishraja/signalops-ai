@@ -16,6 +16,7 @@ if TYPE_CHECKING:  # The workflow imports this module for diff().
     from .workflow import Workflow
 
 LOG = logging.getLogger("signalops.monitor")
+STALE_DAYS = 60  # A page published longer ago than this is old news, even if search only found it now.
 
 
 def tick_seconds() -> int:
@@ -34,9 +35,17 @@ def diff(account: Account, run_id: str = "", at: str | None = None) -> list[Aler
     alerts: list[Alert] = []
     history = account.signal_history
     if account.baseline_at:
+        published = {item.id: item.published_at for item in account.evidence}
+        # Demo sources are dated against a fixed demo day, so only live research applies the staleness rule.
+        cutoff = None if account.mode == "demo" else (
+            datetime.fromisoformat(stamp) - timedelta(days=STALE_DAYS)).date().isoformat()
         for signal in account.signals:
             seen = history.get(signal.id)
-            fresh = signal.evidence_ids if seen is None else [item for item in signal.evidence_ids if item not in seen]
+            fresh = [
+                item for item in signal.evidence_ids
+                if (seen is None or item not in seen)
+                and not (cutoff and published.get(item) and (published[item] or "")[:10] < cutoff)
+            ]
             if not fresh:
                 continue
             kind: AlertKind = "new_signal" if seen is None else "new_source"
@@ -70,26 +79,33 @@ def tick(workflow: "Workflow", moment: datetime | None = None) -> list[str]:
     moment = moment or datetime.now(UTC)
     stamp = moment.isoformat(timespec="milliseconds")
     started: list[str] = []
-    for watch in workflow.store.watches():
-        if watch.next_at > stamp:
-            continue
+    for listed in workflow.store.watches():
         try:
-            run = workflow.enqueue(watch.campaign_id)
-        except SiteBusy:
-            continue  # Still due: the next tick tries again.
-        except WorkflowConflict:
-            # The campaign is already running, so this check is covered. Move on to the next interval.
-            watch.next_at = next_check(watch, moment)
-            workflow.store.save_watch(watch)
+            run_id = _check(workflow, listed.campaign_id, moment, stamp, SiteBusy, WorkflowConflict)
+        except Exception as exc:  # One broken watch must not strand the runs this tick already queued.
+            LOG.warning("Watched campaign check failed (%s).", type(exc).__name__)
             continue
-        except Exception as exc:  # A broken campaign must not stop the other watches.
-            LOG.warning("Watched campaign could not start (%s).", type(exc).__name__)
-            watch.next_at = next_check(watch, moment)
-            workflow.store.save_watch(watch)
-            continue
-        watch.next_at = next_check(watch, moment)
-        watch.last_checked_at = stamp
-        watch.last_run_id = run.id
-        workflow.store.save_watch(watch)
-        started.append(run.id)
+        if run_id:
+            started.append(run_id)
     return started
+
+
+def _check(workflow: "Workflow", campaign_id: str, moment: datetime, stamp: str,
+           busy: type[Exception], conflict: type[Exception]) -> str | None:
+    watch = workflow.store.watch(campaign_id)  # Fresh: the person may have stopped watching meanwhile.
+    if watch is None or watch.next_at > stamp:
+        return None
+    try:
+        run = workflow.enqueue(campaign_id)
+    except busy:
+        return None  # Still due: the next tick tries again.
+    except (conflict, KeyError):
+        # Already running (this check is covered) or the campaign is gone: move to the next interval.
+        watch.next_at = next_check(watch, moment)
+        workflow.store.update_watch(watch)
+        return None
+    watch.next_at = next_check(watch, moment)
+    watch.last_checked_at = stamp
+    watch.last_run_id = run.id
+    workflow.store.update_watch(watch)
+    return run.id

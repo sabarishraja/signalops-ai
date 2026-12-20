@@ -37,7 +37,7 @@ Offline results (rules only, no model):
 
 | Measure | Dev set | Holdout |
 | --- | --- | --- |
-| Signal precision | 100% (76 excerpts) | **77%** (35 excerpts) |
+| Signal precision | 100% (86 excerpts) | **81%** (35 excerpts) |
 | Signal recall | 86% | **74%** |
 | Line attribution accuracy | 94% (33 lines) | n/a |
 | Unsupported lines caught | 100% | n/a |
@@ -45,7 +45,7 @@ Offline results (rules only, no model):
 The dev set was used while fixing the rules. The holdout was written afterwards and is never used for tuning, so it's the fairer number.
 
 - **What the rules miss:** statements that skip the usual verbs ("now runs on Kubernetes"), and paraphrases. That gap is why live campaigns add a model as a second vote, with a verbatim quote required.
-- **What the rules wrongly count:** another company's launch, a reversed project from years ago, a prompt-injection line, and a flat denial ("has no plans to enter new markets").
+- **What the rules wrongly count:** another company's launch, a reversed project from years ago, and a prompt-injection line. Timing rules also skip copy addressed to the reader ("secure your seed funding") and claims about a vendor's own customers.
 
 That's why every signal links to its source and a person approves every draft. To measure the model vote with your own key, run `python -m signalops.evals --model`. Reports are saved in `evals/results/`.
 

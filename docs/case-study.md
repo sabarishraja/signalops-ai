@@ -41,7 +41,7 @@ I wrote a labeled eval set of fictional companies, with hard negatives: hedged p
 
 | | Before the fixes | After (dev set) | **Holdout (never tuned on)** |
 | --- | --- | --- | --- |
-| Signal precision | 93% | 100% | **77%** |
+| Signal precision | 93% | 100% | **81%** |
 | Signal recall | 71% | 86% | **74%** |
 | Line attribution accuracy | 88% | 94% | n/a |
 
@@ -51,7 +51,7 @@ The holdout is the honest number, and it's lower. Rules catch explicit statement
 - **The visible source link on every signal** is there because precision is not 100%.
 - **The human approval step** is there because neither of those is perfect.
 
-The numbers above include the five timing signals added later. For those, I wrote the holdout cases before the rules. They caught all ten positives and raised one false alarm, "has no plans to enter new markets", which I left in rather than fix by tuning on the holdout.
+The numbers above include the five timing signals added later. For those, I wrote the holdout cases before the rules. They caught all ten positives and raised one false alarm, "has no plans to enter new markets". I left it rather than tune on the holdout. A later code review found the timing rules also matched marketing copy, such as "Enterprise customers in Europe" or "acquired 500 new customers". I added those sentences to the dev set as negatives and tightened the verbs. That general fix also cleared the holdout false alarm, so holdout precision rose from 77% to 81% without tuning on it.
 
 ## From one-off research to a running system
 

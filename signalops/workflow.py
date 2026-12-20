@@ -1,5 +1,7 @@
 """Persistent, finite campaign orchestration and stage replay."""
 
+import hashlib
+import json
 import logging
 import sqlite3
 import time
@@ -43,6 +45,19 @@ class StageResult:
     candidates: list[Candidate] | None = None
     trace: list[AgentMessage] = field(default_factory=list)
     alerts: list[Alert] = field(default_factory=list)
+
+
+def evidence_fingerprint(account: Account) -> str:
+    return hashlib.sha256(json.dumps(sorted((item.id, item.excerpt) for item in account.evidence)).encode()).hexdigest()
+
+
+def drafts_basis(account: Account) -> str:
+    """Everything the drafts are written from: sources, product hypotheses and roles."""
+    return hashlib.sha256(json.dumps([
+        evidence_fingerprint(account),
+        [(item.product_id, sorted(item.signal_ids)) for item in account.recommendations],
+        [item.role for item in account.personas],
+    ]).encode()).hexdigest()
 
 
 class Workflow:
@@ -156,10 +171,9 @@ class Workflow:
         self.report_alerts(run_id, campaign)
 
     def report_alerts(self, run_id: str, campaign: Campaign) -> None:
-        if self.on_alerts is None:
-            return
-        alerts = self.store.alerts(run_id=run_id)
-        if not alerts:
+        # Handed over even with no receiver, so a webhook added later never receives old alerts.
+        alerts = self.store.take_undelivered(run_id)  # A retried run sends only what it found itself.
+        if not alerts or self.on_alerts is None:
             return
         try:
             self.on_alerts(campaign, alerts)
@@ -301,7 +315,9 @@ class Workflow:
         if account is None:
             raise ProviderError("The selected account no longer exists.")
         if stage == RESEARCH:
+            before = evidence_fingerprint(account) if account.evidence else None
             account.evidence, account.research_notes = provider.research(account)
+            unchanged = before == evidence_fingerprint(account)
             account.research_status = "researched"
             account.signals = []
             account.recommendations = []
@@ -312,7 +328,8 @@ class Workflow:
             account.product = None
             account.strongest_signal = None
             account.action = None
-            for draft in account.drafts:
+            # Unchanged sources keep reviewed drafts; Outreach Generation then confirms nothing else moved.
+            for draft in [] if unchanged else account.drafts:
                 draft.status = "pending"
                 draft.approved_at = None
                 draft.updated_at = now()
@@ -360,7 +377,16 @@ class Workflow:
             # account without a recommendation gets the template's "research first" note at no cost.
             if campaign.mode == "live" and self.model and account.recommendations:
                 writer, checker = crew.ModelWriter(self.model), crew.ModelChecker(self.model)
+            basis = drafts_basis(account)
+            if account.drafts and account.drafts_basis == basis:
+                note = AgentMessage(agent="Writer", action="kept drafts", at=now(),
+                                    detail="Sources, product hypotheses and roles are unchanged, so reviewed drafts were kept.")
+                return StageResult(
+                    f"Inputs unchanged; kept {len(account.drafts)} reviewed draft(s).",
+                    {"drafts": len(account.drafts), "kept": len(account.drafts)}, account, trace=[note],
+                )
             account.drafts, trace = crew.run_crew(account, writer, checker)
+            account.drafts_basis = basis
             traced, claims = self.coverage(account)
             rounds = max(draft.review.rounds for draft in account.drafts)
             return StageResult(

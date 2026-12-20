@@ -173,3 +173,44 @@ def test_crm_is_off_without_a_token_and_in_public_mode(client, tmp_path, monkeyp
 
     with TestClient(app) as public:
         assert public.get("/api/settings").json()["crm"]["configured"] is False
+
+
+def test_second_draft_reuses_the_company_despite_search_lag(crm_client):
+    """HubSpot search lags new records; the fake never finds companies, so only the saved id prevents a duplicate."""
+    client, app, fake = crm_client
+    with client:
+        campaign_id = campaign_run(client)
+        top = accounts(client, campaign_id)[0]
+        make_live(app, top["id"])
+        drafts = checked(client.get(f"/api/accounts/{top['id']}"))["drafts"]
+        for draft in drafts[:2]:
+            checked(client.post(f"/api/drafts/{draft['id']}/approve"))
+        creates = [call for call in fake.calls if call[1] == "/crm/v3/objects/companies"]
+        notes = [call for call in fake.calls if call[1] == "/crm/v3/objects/notes"]
+        assert len(creates) == 1 and len(notes) == 2
+        assert {note[2]["associations"][0]["to"]["id"] for note in notes} == {"c-new"}
+
+
+def test_concurrent_sends_of_one_draft_add_one_note(crm_client):
+    import threading
+
+    from signalops.main import send_to_crm
+
+    client, app, fake = crm_client
+    with client:
+        campaign_id = campaign_run(client)
+        top = accounts(client, campaign_id)[0]
+        make_live(app, top["id"])
+        draft_id = checked(client.get(f"/api/accounts/{top['id']}"))["drafts"][0]["id"]
+        workflow = app.state.workflow
+        with workflow.store.connect(write=True) as connection:  # Approved without triggering the background send.
+            draft = workflow.store.read_draft(connection, draft_id)
+            draft.status, draft.approved_at = "approved", "2026-12-20T10:00:00+00:00"
+            workflow.store.write_draft(connection, draft)
+        account = workflow.store.account(top["id"])
+        threads = [threading.Thread(target=send_to_crm, args=(app.state.crm, workflow, account, draft)) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert len([call for call in fake.calls if call[1] == "/crm/v3/objects/notes"]) == 1

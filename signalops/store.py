@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS watches (
 );
 CREATE TABLE IF NOT EXISTS alerts (
     id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL
+    created_at TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS alerts_by_campaign ON alerts(campaign_id, created_at);
 CREATE TABLE IF NOT EXISTS crm_syncs (
@@ -75,6 +75,9 @@ class Store:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("DROP INDEX IF EXISTS active_run")  # Old site-wide rule: one run at a time.
             connection.executescript(SCHEMA)
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(alerts)")}
+            if "delivered" not in columns:  # Databases created before delivery was tracked.
+                connection.execute("ALTER TABLE alerts ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
         for run in self.runs():
             if run.status in ("queued", "running"):
                 with self.connect(write=True) as connection:
@@ -124,6 +127,14 @@ class Store:
             (watch.campaign_id, watch.model_dump_json()),
         )
 
+    def update_watch(self, watch: Watch) -> bool:
+        """Change an existing watch only: a tick must never re-create one that was just removed."""
+        with self.connect(write=True) as connection:
+            cursor = connection.execute(
+                "UPDATE watches SET payload=? WHERE campaign_id=?", (watch.model_dump_json(), watch.campaign_id)
+            )
+            return cursor.rowcount > 0
+
     def watch(self, campaign_id: str) -> Watch | None:
         with self.connect() as connection:
             row = connection.execute("SELECT payload FROM watches WHERE campaign_id=?", (campaign_id,)).fetchone()
@@ -146,6 +157,16 @@ class Store:
             [(item.id, item.campaign_id, item.created_at, item.model_dump_json(exclude={"read"})) for item in alerts],
         )
 
+    def take_undelivered(self, run_id: str) -> list[Alert]:
+        """A run's alerts not yet handed to delivery, marked as handed over in the same transaction."""
+        with self.connect(write=True) as connection:
+            rows = connection.execute(
+                "SELECT id, payload FROM alerts WHERE delivered=0 AND json_extract(payload, '$.run_id')=? "
+                "ORDER BY created_at, rowid", (run_id,),
+            ).fetchall()
+            connection.executemany("UPDATE alerts SET delivered=1 WHERE id=?", [(row[0],) for row in rows])
+        return [Alert.model_validate_json(row[1]) for row in rows]
+
     def alerts(self, campaign_id: str | None = None, unread: bool = False, run_id: str | None = None,
                limit: int = 200) -> list[Alert]:
         clauses, values = [], []
@@ -165,13 +186,15 @@ class Store:
             ).fetchall()
         return [Alert.model_validate_json(row[0]).model_copy(update={"read": bool(row[1])}) for row in rows]
 
-    def mark_alerts_read(self, campaign_id: str | None = None) -> int:
+    def mark_alerts_read(self, campaign_ids: Sequence[str] | None = None) -> int:
+        """Mark alerts read: those of the given campaigns, or every alert when no list is given."""
         with self.connect(write=True) as connection:
-            if campaign_id:
-                cursor = connection.execute("UPDATE alerts SET read=1 WHERE read=0 AND campaign_id=?", (campaign_id,))
-            else:
-                cursor = connection.execute("UPDATE alerts SET read=1 WHERE read=0")
-            return cursor.rowcount
+            if campaign_ids is None:
+                return connection.execute("UPDATE alerts SET read=1 WHERE read=0").rowcount
+            return sum(
+                connection.execute("UPDATE alerts SET read=1 WHERE read=0 AND campaign_id=?", (item,)).rowcount
+                for item in campaign_ids
+            )
 
     def save_seller_profile(self, profile: SellerProfile, owner: str | None) -> None:
         with self.connect(write=True) as connection:

@@ -105,7 +105,9 @@ class HubSpot:
             raise CrmError("HubSpot did not return the new company's id.")
         return str(created["id"]), True
 
-    def sync(self, account: Account, draft: Draft) -> CrmSync:
+    def sync(self, account: Account, draft: Draft, company_id: str | None = None) -> CrmSync:
+        """Send one approved draft. company_id, from an earlier sync of this account, skips the lookup: HubSpot's
+        search lags new records, so a second lookup soon after a create would make a duplicate company."""
         if account.mode != "live":
             raise CrmError("Demo accounts are fictional and are never sent to a CRM.")
         if draft.status != "approved":
@@ -116,7 +118,9 @@ class HubSpot:
         try:
             with httpx.Client(base_url=self.base_url, headers=headers, timeout=TIMEOUT, transport=self.transport,
                               trust_env=False) as client:
-                company_id, created = self.company(client, account)
+                created = False
+                if not company_id:
+                    company_id, created = self.company(client, account)
                 note = self._request(client, "POST", "/crm/v3/objects/notes", {
                     "properties": {"hs_timestamp": draft.approved_at or now(), "hs_note_body": note_body(account, draft)},
                     "associations": [{

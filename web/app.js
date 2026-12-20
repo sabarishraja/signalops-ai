@@ -384,8 +384,9 @@ async function runAction(action, value, trigger) {
       const campaign = state.campaigns.find(item => item.id === value);
       if (!campaign) return;
       showDialog('Watch ' + campaign.name,'SignalOps reruns the campaign on this schedule and lists new signals and sources on the Monitoring page.',
-        field('How often','<select name="interval_hours">' + options([['24','Daily'],['168','Weekly']],'168') + '</select>',
-          {full:true,hint:campaign.mode === 'live' ? 'Each check is a full live run and spends search and model credits.' : 'Offline demo checks are free.'}) +
+        field('How often','<select name="interval_hours">' + watchIntervals(campaign) + '</select>',
+          {full:true,hint:state.public?.enabled ? 'Public demo campaigns last a day, so they are checked hourly. Offline demo checks are free.'
+            : campaign.mode === 'live' ? 'Each check is a full live run and spends search and model credits.' : 'Offline demo checks are free.'}) +
         '<p class="form-error" id="watch-error" role="alert"></p><div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
         button('Start watching',{type:'submit',style:'primary',icon:'bell'}) + '</div>','watch-form');
       dialog.querySelector('form').dataset.campaignId = value;
@@ -594,7 +595,7 @@ document.addEventListener('submit',event => {
       dialog.close();
       await fetchBase();
       render();
-      notify(interval === 24 ? 'Watching daily.' : 'Watching weekly.');
+      notify(({1:'Watching hourly.',24:'Watching daily.',168:'Watching weekly.'})[interval] ?? 'Watching.');
     },event.submitter,document.getElementById('watch-error'));
   } else if (form.id === 'profile-edit-form') {
     event.preventDefault();
@@ -640,6 +641,13 @@ document.addEventListener('submit',event => {
     },event.submitter,document.getElementById('draft-error'));
   }
 });
+
+function watchIntervals(campaign) {
+  if (state.public?.enabled) return options([['1','Hourly']],'1');
+  const choices = [['24','Daily'],['168','Weekly']];
+  if (campaign.mode === 'demo') choices.unshift(['1','Hourly (offline demo)']);
+  return options(choices,'168');
+}
 
 async function importCompanies(input) {
   const file = input.files?.[0];

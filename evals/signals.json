@@ -89,6 +89,17 @@
     {"id": "mixed-funding-hiring", "excerpt": "After raising its Series B, Brackenridge is hiring platform engineers to rebuild its partner APIs.", "expected": ["funding", "platform_hiring"]},
     {"id": "neg-customer-funding", "excerpt": "One of Tidewell's customers, a clinic group, recently raised private equity funding.", "expected": [], "note": "A customer's funding, not the company's."},
 
-    {"id": "leadership-5", "excerpt": "Cirrus Foundry appointed a Chief Information Security Officer to lead its new security program.", "expected": ["leadership"]}
+    {"id": "leadership-5", "excerpt": "Cirrus Foundry appointed a Chief Information Security Officer to lead its new security program.", "expected": ["leadership"]},
+
+    {"id": "neg-copy-enterprise", "excerpt": "Our platform supports Enterprise customers in Europe and North America.", "expected": [], "note": "Product copy, not an expansion."},
+    {"id": "neg-copy-openai", "excerpt": "OpenAI models are available in Japan through our console.", "expected": [], "note": "Product availability copy."},
+    {"id": "neg-copy-customer-acquisition", "excerpt": "Lower the cost of customer acquisition of new accounts with better targeting.", "expected": [], "note": "Marketing term, not a deal."},
+    {"id": "neg-copy-data-acquisition", "excerpt": "Data acquisition of sensor readings happens every second.", "expected": []},
+    {"id": "neg-copy-acquired-customers", "excerpt": "Tidewell acquired 500 new customers last quarter.", "expected": [], "note": "Customer growth, not an acquisition."},
+    {"id": "neg-copy-merging", "excerpt": "Engineers resolve conflicts when merging with the main branch.", "expected": []},
+    {"id": "neg-copy-gdpr", "excerpt": "Reset passwords regularly to stay GDPR compliant.", "expected": [], "note": "Advice, not a program."},
+    {"id": "neg-copy-soc2", "excerpt": "Our customers achieve SOC 2 faster with our audit templates.", "expected": [], "note": "A vendor's claim about its customers."},
+    {"id": "neg-copy-seed", "excerpt": "Secure your seed funding with our investor CRM.", "expected": [], "note": "Addressed to the reader."},
+    {"id": "neg-copy-gartner", "excerpt": "Marlowe Systems was named a Leader by Gartner, says its VP of Marketing.", "expected": [], "note": "An analyst ranking, not a hire."}
   ]
 }
