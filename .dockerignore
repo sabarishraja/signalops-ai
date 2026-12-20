@@ -19,3 +19,4 @@ CLAUDE.local.md
 artifacts
 playwright-report
 *.log
+examples

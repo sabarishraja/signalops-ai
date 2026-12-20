@@ -126,7 +126,7 @@ When `SIGNALOPS_WEBHOOK_URL` is set, every newly approved draft is posted as a `
 - its sources, with links and publication dates
 - its line coverage
 
-Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n, Zapier, Clay or your own service, gets JSON. Delivery happens after the approval response and retries once, and a failure never blocks an approval. **Settings → Integrations** shows the last delivery and can send a test event. Webhooks are turned off in public demo mode.
+Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n, Zapier, Clay or your own service, gets JSON. Delivery happens after the approval response and retries once, and a failure never blocks an approval. **Settings → Integrations** shows the last delivery and can send a test event. Webhooks are turned off in public demo mode. [docs/integrations.md](docs/integrations.md) covers the payload, signature checks, and setup recipes for n8n, Clay, Zapier and Slack, with tested verifiers in `examples/webhook`.
 
 ### Public demo mode
 
