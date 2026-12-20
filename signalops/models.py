@@ -103,6 +103,10 @@ class Product(Record):
     personas: list[PersonaTemplate] = Field(default_factory=list)
 
 
+class SellerRequest(Record):
+    website: str = Field(min_length=3, max_length=200)
+
+
 class SellerProfile(Record):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,59}$")
     name: str
@@ -113,6 +117,7 @@ class SellerProfile(Record):
     discovery_queries: list[str] = Field(min_length=1)
     competitor_hint: str
     products: list[Product] = Field(min_length=1)
+    origin: str | None = None  # Set on profiles generated from a website.
 
 
 class Recommendation(Record):

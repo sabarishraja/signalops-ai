@@ -6,7 +6,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from .models import Account, AccountSummary, Campaign, CampaignInput, Draft, Run, Step, now
+from .models import Account, AccountSummary, Campaign, CampaignInput, Draft, Run, SellerProfile, Step, now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE UNIQUE INDEX IF NOT EXISTS active_run_per_campaign ON runs(campaign_id) WHERE status IN ('running', 'queued');
 CREATE TABLE IF NOT EXISTS usage (
     day TEXT NOT NULL, visitor TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day, visitor)
+);
+CREATE TABLE IF NOT EXISTS seller_profiles (
+    id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -70,6 +73,25 @@ class Store:
                     run.status = "failed"
                     run.finished_at = now()
                     self.write_run(connection, run)
+
+    def save_seller_profile(self, profile: SellerProfile, owner: str | None) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute(
+                "INSERT INTO seller_profiles(id, owner, created_at, payload) VALUES (?, ?, ?, ?)",
+                (profile.id, owner, now(), profile.model_dump_json()),
+            )
+
+    def seller_profile(self, profile_id: str) -> tuple[SellerProfile, str | None] | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT owner, payload FROM seller_profiles WHERE id=?", (profile_id,)).fetchone()
+        return (SellerProfile.model_validate_json(row["payload"]), row["owner"]) if row else None
+
+    def seller_profiles(self, owner: str | None = None, everyone: bool = True) -> list[SellerProfile]:
+        """Generated profiles, newest first: all of them, or only those one visitor created."""
+        query = "SELECT payload FROM seller_profiles" + ("" if everyone else " WHERE owner IS ?")
+        with self.connect() as connection:
+            rows = connection.execute(query + " ORDER BY created_at DESC", () if everyone else (owner,)).fetchall()
+        return [SellerProfile.model_validate_json(row["payload"]) for row in rows]
 
     def campaigns(self) -> list[Campaign]:
         with self.connect() as connection:

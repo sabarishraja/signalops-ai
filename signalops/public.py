@@ -125,6 +125,11 @@ def cleanup(workflow: "Workflow", reseed: Callable[[], Any], now: datetime | Non
             (cutoff,),
         ).rowcount
         connection.execute("DELETE FROM usage WHERE day < ?", (oldest_day,))
+        connection.execute(
+            "DELETE FROM seller_profiles WHERE created_at < ? "
+            "AND id NOT IN (SELECT json_extract(payload, '$.seller_profile') FROM campaigns)",
+            (cutoff,),
+        )
         has_sample = connection.execute(
             "SELECT 1 FROM campaigns WHERE json_extract(payload, '$.is_sample')=1"
         ).fetchone()

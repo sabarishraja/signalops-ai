@@ -19,9 +19,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import agents, crew, notify, public
+from . import agents, crew, notify, profiles, public
 from .models import (
-    Account, AccountSummary, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run, Settings, now,
+    Account, AccountSummary, Campaign, CampaignInput, Draft, DraftEdit, ImportInput, ResetResult, Run, SellerProfile,
+    SellerRequest, Settings, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
@@ -234,8 +235,34 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
             "request_timeout_seconds": HTTP_TIMEOUT, "max_response_bytes": MAX_BYTES, "max_provider_attempts": 2,
         },
         products=workflow.sellers["kong"].products,
-        sellers=list(workflow.sellers.values()),
+        sellers=visible_sellers(request, workflow),
     )
+
+
+def visible_sellers(request: Request, workflow: Workflow) -> list[SellerProfile]:
+    """Built-in profiles plus generated ones: all of them locally, only the visitor's own in public mode."""
+    config = config_of(request)
+    generated = (workflow.store.seller_profiles(visitor_hash(request, config), everyone=False) if config.enabled
+                 else workflow.store.seller_profiles())
+    return [*workflow.sellers.values(), *generated]
+
+
+@app.post("/api/sellers/generate", status_code=201)
+def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
+    if workflow.model is None:
+        raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
+    config = config_of(request)
+    visitor = visitor_hash(request, config) if config.enabled else None
+    if visitor:
+        with workflow.store.connect() as connection:
+            public.check(connection, config, visitor)
+    try:
+        profile = profiles.generate_profile(payload.website, workflow.model)
+    except profiles.ModelUnavailable as exc:
+        raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
+    workflow.store.save_seller_profile(profile, visitor)
+    charge_paid_action(workflow, visitor)
+    return profile
 
 
 @app.get("/api/campaigns")
@@ -246,7 +273,7 @@ def campaigns(workflow: Workflow = Depends(current)) -> list[Campaign]:
 @app.post("/api/campaigns", status_code=201)
 def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow = Depends(current)) -> Campaign:
     validate_inputs(payload.companies, payload.urls)
-    if payload.seller_profile not in workflow.sellers:
+    if payload.seller_profile not in {item.id for item in visible_sellers(request, workflow)}:
         raise HTTPException(422, "Unknown seller profile.")
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)

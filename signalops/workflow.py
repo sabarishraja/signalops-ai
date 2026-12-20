@@ -54,9 +54,13 @@ class Workflow:
         self.live = live
         self.model = model
         self.demo = DemoResearch()
+        self.live.resolve = self.seller
 
     def seller(self, campaign: Campaign) -> SellerProfile:
-        return self.sellers.get(campaign.seller_profile) or self.sellers["kong"]
+        if campaign.seller_profile in self.sellers:
+            return self.sellers[campaign.seller_profile]
+        generated = self.store.seller_profile(campaign.seller_profile)
+        return generated[0] if generated else self.sellers["kong"]
 
     def provider(self, campaign: Campaign) -> ResearchProvider:
         if campaign.mode == "demo":

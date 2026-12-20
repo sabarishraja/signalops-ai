@@ -27,6 +27,8 @@ class Recorder:
 def hooked(tmp_path, monkeypatch):
     def make(url="https://hooks.example.com/in", secret="s3cret", fail=0):
         monkeypatch.setenv("SIGNALOPS_DB", str(tmp_path / "hook.sqlite3"))
+        for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY"):
+            monkeypatch.setenv(key, "")
         monkeypatch.setenv("SIGNALOPS_WEBHOOK_URL", url)
         monkeypatch.setenv("SIGNALOPS_WEBHOOK_SECRET", secret)
         recorder = Recorder(fail)
