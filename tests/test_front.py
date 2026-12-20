@@ -11,7 +11,8 @@ def test_front_page_and_app_routes(client):
     assert app.status_code == 200 and 'id="main"' in app.text
     for page in (home.text, app.text):
         external = set(re.findall(r'(?:src|href)="(https?://[^"]+)"', page))
-        assert external <= {"https://signalops.sabarishraja.com/", "https://github.com/sabarishraja/signalops-ai",
+        assert external <= {"https://signalops.sabarishraja.com/", "https://www.linkedin.com/in/sabarishraja03",
+                            "https://github.com/sabarishraja/signalops-ai",
                             "https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md"}, external
 
 
