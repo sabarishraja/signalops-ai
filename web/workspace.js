@@ -1,4 +1,5 @@
 import { alert, badge, button, empty, html, icon, label, options, pageHead, panel, safeLink, when } from './ui.js';
+import { workspacePanel } from './workspaces.js';
 import { watchControls } from './monitoring.js';
 
 export const pages = [
@@ -220,7 +221,7 @@ export function settingsPage(state) {
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Review research configuration, limits and product knowledge.') +
-    '<div class="columns"><div class="stack">' +
+    '<div class="columns"><div class="stack">' + workspacePanel(state) +
     panel('Research & model','<div class="panel-body"><dl class="facts-grid"><dt>Default mode</dt><dd>' + badge(settings.mode || 'demo',settings.mode === 'live' ? 'Live research' : 'Offline demo') +
       '</dd><dt>Live research</dt><dd>Choose Live research on a campaign and provide authorized public URLs or domains.</dd><dt>Search provider</dt><dd>' +
       (settings.search_configured ? badge('ready','Configured') : badge('pending','Optional · not configured')) + '</dd><dt>Model provider</dt><dd>' +

@@ -39,6 +39,18 @@ class Campaign(CampaignInput):
     created_at: str
     is_sample: bool = False
     owner: str | None = None  # Hashed visitor id in public mode; never a raw address.
+    workspace_id: str = "default"
+
+
+class WorkspaceInput(Record):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class Workspace(WorkspaceInput):
+    id: str
+    created_at: str
+    campaigns: int = 0
+    deletable: bool = True
 
 
 class ImportInput(Record):

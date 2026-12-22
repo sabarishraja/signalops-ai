@@ -245,7 +245,10 @@ def test_line_by_line_sources_and_agent_trace(page):
     expect(page.get_by_role("dialog")).to_be_visible()
     page.keyboard.press("Escape")
     page.locator('nav a[href="#activity"]').click()
-    step = page.get_by_test_id("agent-step").filter(has_text="Outreach Generation").first
+    # Activity lists every run, newest first. A re-run with unchanged sources keeps reviewed drafts and has no
+    # Fact-checker turn, so look at a step where the crew wrote, whichever run it belongs to.
+    step = (page.get_by_test_id("agent-step").filter(has_text="Outreach Generation")
+            .filter(has_not_text="reviewed drafts were kept").first)
     step.locator("summary").click()
     trace = step.get_by_test_id("agent-trace")
     expect(trace).to_contain_text("Writer")
@@ -466,3 +469,49 @@ def test_campaign_imports_companies_from_a_crm_csv(page):
     lines = dialog.get_by_label("Companies or domains").input_value().splitlines()
     assert lines[:2] == ["aster-relay.example", "harbor-ledger.example"] and len(lines) == 12
     expect(dialog.get_by_label("Account limit")).to_have_value("12")
+
+
+def test_client_workspaces_keep_campaigns_apart(page):
+    page.goto("/app#campaigns")
+    switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+    expect(switch).to_contain_text("My workspace")
+    expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+
+    switch.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("New workspace").fill("Acme Corp")
+    dialog.get_by_role("button", name="Create workspace").click()
+    expect(switch).to_contain_text("Acme Corp")
+    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    page.locator('nav a[href="#campaigns"]').click()
+    expect(page.locator("article.campaign-card")).to_have_count(0)
+
+    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
+    page.get_by_label(re.compile("campaign name", re.I)).fill("Acme prospects")
+    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
+    expect(page.locator("article.campaign-card").filter(has_text="Acme prospects")).to_have_count(1)
+    screenshot(page, "workspaces.png")
+
+    switch.click()
+    page.get_by_role("dialog").get_by_role("listitem").filter(has_text="My workspace").get_by_role("button", name="Open").click()
+    expect(switch).to_contain_text("My workspace")
+    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    page.locator('nav a[href="#campaigns"]').click()
+    expect(page.locator("article.campaign-card").filter(has_text="Acme prospects")).to_have_count(0)
+    expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+
+    # Rename and delete from Settings, in the client workspace.
+    switch.click()
+    page.get_by_role("dialog").get_by_role("listitem").filter(has_text="Acme Corp").get_by_role("button", name="Open").click()
+    expect(switch).to_contain_text("Acme Corp")
+    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    page.locator('nav a[href="#settings"]').click()
+    rename = page.locator("#workspace-rename-form")
+    rename.get_by_label("Name").fill("Acme Corporation")
+    rename.get_by_role("button", name="Rename").click()
+    expect(switch).to_contain_text("Acme Corporation")
+    page.get_by_role("button", name="Delete workspace").click()
+    page.get_by_role("dialog").get_by_role("button", name="Delete workspace").click()
+    expect(switch).to_contain_text("My workspace")
+    switch.click()
+    expect(page.get_by_role("dialog").get_by_role("listitem")).to_have_count(1)

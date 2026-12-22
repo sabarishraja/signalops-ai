@@ -3,6 +3,7 @@ import { accountPage, evidenceRecord, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
 import { companiesFromCsv } from './csv.js';
+import { currentWorkspace, storeWorkspace, storedWorkspace, workspaceSwitch, workspacesDialog } from './workspaces.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -19,7 +20,7 @@ const liveStarterUrls = [
 ];
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
-  watches: [], alerts: [],
+  watches: [], alerts: [], workspaces: [], workspace: storedWorkspace(),
   filters: defaultFilters(), accountTab: 'summary', studioTab: 'email', edits: new Map(), busy: false
 };
 
@@ -81,7 +82,7 @@ function renderShell(current, account) {
   const active = current === 'account' ? 'accounts' : current;
   const [,,settingsPageLink] = pages.find(([page]) => page === 'settings');
   sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',22) + '</span><span><strong>SignalOps AI</strong><small>Account development</small></span></a>' +
-    '<nav aria-label="Main navigation"><p class="nav-label">Workspace</p><div class="nav-list">' +
+    workspaceSwitch(state) + '<nav aria-label="Main navigation"><p class="nav-label">Research</p><div class="nav-list">' +
     pages.slice(0,-1).map(([page,title,glyph]) => navLink(page,title,glyph,active)).join('') + '</div></nav>' +
     '<div class="sidebar-bottom"><nav aria-label="Workspace settings">' + navLink('settings','Settings',settingsPageLink,active) + '</nav>' +
     '<p class="sidebar-footnote">Independent portfolio project</p></div>';
@@ -96,7 +97,7 @@ function renderShell(current, account) {
   const mode = scopedAccount?.mode ?? activityMode ?? workspaceMode;
   const modeText = { live:'Live research', mixed:'Mixed research modes' }[mode] ?? 'Offline demo';
   header.innerHTML = '<div class="breadcrumb"><button type="button" class="button secondary icon-only mobile-menu" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
-    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',18) + '</button><span class="workspace-label">Workspace</span><span class="workspace-chevron">' +
+    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',18) + '</button><span class="workspace-label">' + html(currentWorkspace(state).name) + '</span><span class="workspace-chevron">' +
     icon('expand',13) + '</span><strong>' + html(name) + '</strong>' + (current === 'account' && account ? icon('expand',13) + '<strong>' + html(account.name) + '</strong>' : '') +
     '</div><div class="topbar-actions"><span class="mode-mark">' + modeText + '</span><span class="top-export">' +
     button('Export',{action:'export',icon:'download'}) + '</span></div>';
@@ -190,7 +191,7 @@ function liveResearchForm() {
 }
 
 function exportDialog() {
-  showDialog('Export workspace','Download a local copy for review or handoff.', '<div class="cluster">' +
+  showDialog('Export ' + currentWorkspace(state).name,'Download this workspace\'s drafts for review or handoff.', '<div class="cluster">' +
     anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
     anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
     anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
@@ -202,7 +203,16 @@ function actionDialog(title, message, confirm, action, value) {
     button('Cancel',{action:'close-dialog'}) + button(confirm,{action,value,style:'danger'}) + '</div>');
 }
 
+async function fetchWorkspaces() {
+  state.workspaces = await api('/api/workspaces');
+  const known = state.workspaces.some(item => item.id === state.workspace);
+  if (!known) state.workspace = state.workspaces[0]?.id ?? 'default';
+  // Public mode ignores the choice; locally, a workspace deleted elsewhere falls back to the default.
+  if (!state.public?.enabled && storedWorkspace() !== state.workspace) storeWorkspace(state.workspace);
+}
+
 async function fetchBase() {
+  await fetchWorkspaces();
   const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
     api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => [])
@@ -371,6 +381,28 @@ async function runAction(action, value, trigger) {
     }
     case 'close-dialog': dialog.close(); return;
     case 'export': exportDialog(); return;
+    case 'workspaces':
+      await fetchWorkspaces();
+      showDialog('Workspaces','Each workspace keeps its own campaigns, profiles, watches and approvals.',workspacesDialog(state));
+      return;
+    case 'switch-workspace': await switchWorkspace(value); return;
+    case 'delete-workspace': {
+      const workspace = state.workspaces.find(item => item.id === value);
+      if (!workspace) return;
+      showDialog('Delete ' + workspace.name + '?','This deletes its ' + workspace.campaigns + ' campaign(s) with their accounts, drafts, approvals, watches and generated seller profiles. It cannot be undone.',
+        '<p class="form-error" id="workspace-delete-error" role="alert"></p><div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
+        button('Delete workspace',{action:'confirm-delete-workspace',value,style:'danger'}) + '</div>');
+      return;
+    }
+    case 'confirm-delete-workspace':
+      try {
+        await api('/api/workspaces/' + encodeURIComponent(value),{method:'DELETE'});
+      } catch(error) {
+        document.getElementById('workspace-delete-error').textContent = error.message;
+        return;
+      }
+      await switchWorkspace('default','Workspace deleted.');
+      return;
     case 'detail-tab': panelTab('detail',value); return;
     case 'studio-tab': panelTab('studio',value); return;
     case 'show-evidence': {
@@ -476,7 +508,20 @@ async function runAction(action, value, trigger) {
   }
 }
 
-const readonlyActions = new Set(['new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
+async function switchWorkspace(id, message = '') {
+  storeWorkspace(id);
+  state.workspace = id;
+  state.edits.clear();
+  state.filters = defaultFilters();
+  state.account = null;
+  state.details = [];
+  if (dialog.open) dialog.close();
+  await fetchBase();
+  navigate('overview');
+  notify(message || 'Opened ' + currentWorkspace(state).name + '.');
+}
+
+const readonlyActions = new Set(['workspaces','delete-workspace','new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
   if (control?.disabled) return;
@@ -556,6 +601,22 @@ document.addEventListener('submit',event => {
       navigate('activity');
       notify('Live public-source research started.');
     },event.submitter,document.getElementById('live-research-error'));
+  } else if (form.id === 'workspace-form') {
+    event.preventDefault();
+    const name = new FormData(form).get('name');
+    void mutation(async () => {
+      const created = await post('/api/workspaces',{name});
+      await switchWorkspace(created.id,'Created ' + created.name + '.');
+    },event.submitter,document.getElementById('workspace-error'));
+  } else if (form.id === 'workspace-rename-form') {
+    event.preventDefault();
+    const name = new FormData(form).get('name');
+    void mutation(async () => {
+      const renamed = await api('/api/workspaces/' + encodeURIComponent(state.workspace),{method:'PATCH',body:{name}});
+      await fetchBase();
+      render();
+      notify('Renamed to ' + renamed.name + '.');
+    },event.submitter,document.getElementById('workspace-rename-error'));
   } else if (form.id === 'research-sources-form') {
     event.preventDefault();
     const fields = new FormData(form);

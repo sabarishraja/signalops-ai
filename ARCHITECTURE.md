@@ -84,6 +84,17 @@ erDiagram
 
 Core records live in SQLite tables for campaigns, accounts, drafts, runs and steps. Evidence, signals, recommendations, personas, scores and actions are typed JSON inside their parent rows. Quality review lives with the draft. Seller profiles (products and personas) are version-controlled JSON, plus an optional operator-supplied folder. Foreign keys connect the primary records. A unique campaign/domain key enforces deduplication, and a unique account/channel key keeps one current draft per channel. First launch creates tables idempotently. For production, use explicit migration versions and append-only review history.
 
+### Workspaces
+
+A workspace owns campaigns and generated seller profiles. Everything else (accounts, drafts, runs, steps, watches, alerts, CRM syncs) belongs to a campaign and follows it. `campaigns` and `seller_profiles` carry an indexed `workspace_id` column, and `workspaces` holds the local ones. Databases created before workspaces are migrated in place on startup: rows without an owner go to `default`, and a visitor's rows go to that visitor's workspace.
+
+Each request resolves a `Scope` in `main.py`:
+
+- **Locally,** from the `X-SignalOps-Workspace` header, then the `signalops_workspace` cookie, then `default`. An unknown id is 404.
+- **In public mode,** from the visitor's hash (`visitor-` plus 24 hex characters). The header and cookie are ignored, and the sample stays visible to everyone.
+
+Every read filters by the scope's campaign ids, and every lookup of a single record outside the scope answers 404, so other workspaces' records are indistinguishable from missing ones. Deleting a workspace deletes its campaigns, whose foreign-key cascades remove the rest, and is refused while one of its runs is queued or running. Monitoring stays a single server-wide loop. There are no users or memberships yet: those arrive with sign-in.
+
 ## Score and uncertainty
 
 The rubric awards up to 100 points. Evidence confidence describes support for an observed signal. The score is a heuristic for ordering a seller’s research queue. It has no validated interpretation as a purchase or conversion probability.
@@ -101,7 +112,7 @@ High priority starts at 75 and medium at 50. Unknown or unsupported criteria red
 
 ## Providers and reliability
 
-The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 512,000 bytes. The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
+The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 1,500,000 bytes (`MAX_BYTES`). The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
 
 The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
 
@@ -137,11 +148,11 @@ The result is validated in code:
 - `discovery_queries` from fixed templates
 - `discovery_topics` and `competitor_hint` reduced to plain words, because they later reach a search query and a prompt
 
-Profiles live in the `seller_profiles` table with their owner's visitor hash. `Workflow.seller` resolves a campaign's profile from the built-in files first, then from that table. The hourly cleanup deletes profiles older than a day that no campaign uses.
+Profiles live in the `seller_profiles` table with their workspace (and, in public mode, their creator's visitor hash). `Workflow.seller` resolves a campaign's profile from the built-in files first, then from that table. The hourly cleanup deletes profiles older than a day that no campaign uses.
 
 ## Public demo mode
 
-`SIGNALOPS_PUBLIC=1` turns the app into a shared demo (`signalops/public.py`). Live runs, retries and imports into live campaigns can spend search and model credits. They are checked against per-visitor and site-wide daily counts in a `usage` table, and charged only after the action succeeds. Visitors are identified by a salted SHA-256 hash of their IP: behind a trusted proxy, that is the rightmost `X-Forwarded-For` entry. Each campaign stores its creator's hash, and only that visitor may run or change it. The sample is shared. An hourly background task deletes visitor campaigns older than 24 hours and old usage rows, and re-seeds the sample if it is missing. Demo reset is disabled in this mode.
+`SIGNALOPS_PUBLIC=1` turns the app into a shared demo (`signalops/public.py`). Live runs, retries and imports into live campaigns can spend search and model credits. They are checked against per-visitor and site-wide daily counts in a `usage` table, and charged only after the action succeeds. Visitors are identified by a salted SHA-256 hash of their IP: behind a trusted proxy, that is the rightmost `X-Forwarded-For` entry. Each visitor works in an anonymous workspace derived from that hash, so only they can see, run or change their campaigns and what is under them. The sample is shared. An hourly background task deletes visitor campaigns older than 24 hours and old usage rows, and re-seeds the sample if it is missing. Demo reset is disabled in this mode.
 
 ## Security and production roadmap
 

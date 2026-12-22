@@ -99,14 +99,15 @@ def test_site_busy_returns_429(public_client, monkeypatch):
 
 
 def test_only_owner_changes_campaign_but_sample_is_shared(public_client):
-    campaign = public_client.post("/api/campaigns", json={"name": "Mine"}, headers=as_visitor("1.1.1.1")).json()
-    assert public_client.post(f"/api/campaigns/{campaign['id']}/run", headers=as_visitor("2.2.2.2")).status_code == 403
-    assert public_client.post(f"/api/campaigns/{campaign['id']}/run", headers=as_visitor("1.1.1.1")).status_code == 202
-    account = public_client.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()[0]
-    draft = public_client.get(f"/api/accounts/{account['id']}").json()["drafts"][0]
+    mine = as_visitor("1.1.1.1")
+    campaign = public_client.post("/api/campaigns", json={"name": "Mine"}, headers=mine).json()
+    # Another visitor's campaign is outside the caller's workspace, so it looks absent rather than forbidden.
+    assert public_client.post(f"/api/campaigns/{campaign['id']}/run", headers=as_visitor("2.2.2.2")).status_code == 404
+    assert public_client.post(f"/api/campaigns/{campaign['id']}/run", headers=mine).status_code == 202
+    account = public_client.get("/api/accounts", params={"campaign_id": campaign["id"]}, headers=mine).json()[0]
+    draft = public_client.get(f"/api/accounts/{account['id']}", headers=mine).json()["drafts"][0]
     stranger = public_client.patch(f"/api/drafts/{draft['id']}", json={"body": "x"}, headers=as_visitor("2.2.2.2"))
-    assert stranger.status_code == 403
-    assert "created this campaign" in stranger.json()["detail"]
+    assert stranger.status_code == 404
     sample = next(item for item in public_client.get("/api/campaigns").json() if item["is_sample"])
     sample_account = public_client.get("/api/accounts", params={"campaign_id": sample["id"]}).json()[0]
     sample_draft = public_client.get(f"/api/accounts/{sample_account['id']}").json()["drafts"][0]

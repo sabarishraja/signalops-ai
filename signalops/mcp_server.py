@@ -1,6 +1,7 @@
 """A read-only MCP server, so an assistant can ask what SignalOps found, with sources.
 
-Run it next to a SignalOps server:  python -m signalops.mcp_server  (SIGNALOPS_URL, default http://127.0.0.1:8784)
+Run it next to a SignalOps server:  python -m signalops.mcp_server  (SIGNALOPS_URL, default http://127.0.0.1:8784;
+SIGNALOPS_WORKSPACE, a workspace id, default the default workspace)
 
 It speaks MCP over stdio (newline-delimited JSON-RPC 2.0) and calls the SignalOps HTTP API. Every tool reads; none
 approves, edits or sends anything, so approval stays with a person in the app. Answers carry source URLs so the
@@ -289,7 +290,10 @@ def main() -> None:
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    with httpx.Client(base_url=base, timeout=20, trust_env=False) as http:
+    # SIGNALOPS_WORKSPACE picks a client workspace; without it the assistant reads the default workspace.
+    workspace = os.getenv("SIGNALOPS_WORKSPACE", "").strip()
+    headers = {"X-SignalOps-Workspace": workspace} if workspace else {}
+    with httpx.Client(base_url=base, timeout=20, trust_env=False, headers=headers) as http:
         serve(Server(SignalOps(http)))
 
 

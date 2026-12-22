@@ -1,6 +1,6 @@
 # Phase 3: workspaces, accounts and Postgres. Design and decisions
 
-Date: 2026-12-20. Status: **proposal, waiting on the owner's decisions** (marked ⚑). Nothing here is built yet.
+Date: 2026-12-20. Status: **proposal, waiting on the owner's decisions** (marked ⚑). Update 2026-12-21: step 2 is built without users or memberships, and none of the ⚑ decisions were needed. See `2026-12-21-workspaces-design.md`.
 
 ## Why
 
@@ -54,7 +54,7 @@ Signed-in workspaces are exempt from the 24-hour cleanup. Anonymous visitors kee
 ## Order of work
 
 1. Store refactor: move dialect-specific SQL behind named methods. This changes no behavior and is covered by the current tests.
-2. Workspaces and memberships on SQLite, with the local install's implicit workspace.
+2. Workspaces and memberships on SQLite, with the local install's implicit workspace. **Workspaces done 2026-12-21; memberships come with sign-in.**
 3. Sign-in (the chosen option), sessions, and roles: owner, member.
 4. Per-workspace secrets and integrations.
 5. Postgres `Store`, when needed.

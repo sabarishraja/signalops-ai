@@ -94,9 +94,19 @@ The first check of an account sets its baseline and raises nothing. Changes appe
 
 ![Monitoring page listing a new compliance signal at Harbor Ledger and a new source for Aster Relay's AI launch](docs/screenshots/monitoring.png)
 
+## Client workspaces
+
+A workspace keeps its own campaigns, generated seller profiles, watches, alerts and approvals. Agencies can keep one per client, and exports are named after the workspace (`signalops-acme-corp-outreach.csv`), so files for different clients don't mix.
+
+- **Locally,** the sidebar's workspace menu lists workspaces, switches between them and creates new ones. **Settings → Workspace** renames or deletes the current one. Deleting removes everything in it. `My workspace` always exists and holds the sample.
+- **API clients** choose a workspace with the `X-SignalOps-Workspace` header; the dashboard uses a cookie. A record in another workspace answers 404, as if it did not exist.
+- **In the public demo,** each visitor gets one private workspace. Other visitors can't see your campaigns, accounts, drafts or exports. The sample is shared.
+
+There is no sign-in yet: whoever runs a local install can open every workspace. Sign-in is the next step, and it is waiting on a decision (see `docs/superpowers/specs/2026-12-20-phase3-workspaces-design.md`).
+
 ## Ask an assistant: MCP server
 
-`python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages.
+`python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages. Set `SIGNALOPS_WORKSPACE` to a workspace id to read a client workspace instead of the default one.
 
 | Tool | Returns |
 | --- | --- |
@@ -172,7 +182,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 - **Spending limits:** live runs are limited to 3 per visitor and 30 for the whole site each UTC day (`SIGNALOPS_VISITOR_DAILY_RUNS`, `SIGNALOPS_SITE_DAILY_RUNS`). Building a profile from a website counts as a live run. A run is reserved atomically before the action starts and refunded if it fails, so parallel requests cannot exceed the limit. Offline demo runs are unlimited, but each visitor can create at most 20 campaigns a day (`SIGNALOPS_VISITOR_DAILY_CAMPAIGNS`). Over a limit, the API returns HTTP 429.
 - **Concurrency:** each campaign runs one job at a time, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` jobs at once (3 by default).
 - **Visitor identity:** visitors are identified by a salted SHA-256 hash of their IP address, never the address itself. `SIGNALOPS_HASH_SALT` is required. With `SIGNALOPS_TRUST_PROXY=1`, the IP comes from the rightmost `X-Forwarded-For` entry.
-- **Ownership:** only a campaign's creator can run it or change its drafts. The sample campaign is shared.
+- **Privacy:** each visitor works in their own workspace. Only its creator can see, run or change a campaign, its accounts, drafts and exports. The sample campaign is shared.
 - **Cleanup:** visitor campaigns are deleted after 24 hours, and a "Public demo" banner shows the live runs left today.
 - **Allowed hosts:** set them with `SIGNALOPS_ALLOWED_HOSTS`.
 
@@ -209,6 +219,6 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
 - **Generated profiles:** a profile reflects only what the website says, and it is limited to the ten technical signal types. Review it before running a campaign.
-- **Not built yet:** native CRM sync (approved drafts reach a CRM through the webhook today), sending, user accounts and scheduled monitoring are on the roadmap.
+- **Not built yet:** sign-in and shared workspaces for teams, per-workspace integration settings, and sending. Sending is deliberately left to your sequencer.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

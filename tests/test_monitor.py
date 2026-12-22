@@ -144,12 +144,13 @@ def test_public_mode_watches_only_own_demo_campaigns(tmp_path, monkeypatch):
         }).json()
         assert http.put(f"/api/campaigns/{live['id']}/watch", json={"interval_hours": 24}, headers=mine).status_code == 403
         demo = http.post("/api/campaigns", headers=mine, json={"name": "Demo", "mode": "demo", "account_limit": 6}).json()
-        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 1}, headers=theirs).status_code == 403
+        # Another visitor's campaign is outside their workspace, so it looks absent.
+        assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 1}, headers=theirs).status_code == 404
         # Visitor campaigns last a day, so the public demo checks them hourly.
         daily = http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 24}, headers=mine)
         assert daily.status_code == 422 and "hourly" in daily.json()["detail"]
         assert http.put(f"/api/campaigns/{demo['id']}/watch", json={"interval_hours": 1}, headers=mine).status_code == 200
-        assert http.post("/api/alerts/read", json={"campaign_id": demo["id"]}, headers=theirs).status_code == 403
+        assert http.post("/api/alerts/read", json={"campaign_id": demo["id"]}, headers=theirs).status_code == 404
 
         workflow = app.state.workflow
         for _ in range(2):

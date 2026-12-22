@@ -7,12 +7,20 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
-    Account, AccountSummary, Alert, Campaign, CampaignInput, CrmSync, Draft, Run, SellerProfile, Step, Watch, now,
+    Account, AccountSummary, Alert, Campaign, CampaignInput, CrmSync, Draft, Run, SellerProfile, Step, Watch, Workspace,
+    now,
 )
 
+DEFAULT_WORKSPACE = "default"
+VISITOR_PREFIX = "visitor-"
+
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS campaigns (
-    id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL
+    id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL,
+    workspace_id TEXT NOT NULL DEFAULT 'default'
 );
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
@@ -31,7 +39,8 @@ CREATE TABLE IF NOT EXISTS usage (
     day TEXT NOT NULL, visitor TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(day, visitor)
 );
 CREATE TABLE IF NOT EXISTS seller_profiles (
-    id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL
+    id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL,
+    workspace_id TEXT NOT NULL DEFAULT 'default'
 );
 CREATE TABLE IF NOT EXISTS watches (
     campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, payload TEXT NOT NULL
@@ -56,6 +65,15 @@ def identifier(*parts: str) -> str:
     return str(uuid5(NAMESPACE_URL, "/".join(parts)))
 
 
+def visitor_workspace(visitor: str) -> str:
+    """A public-mode visitor's anonymous workspace. It is derived from the salted hash and has no row."""
+    return VISITOR_PREFIX + visitor[:24]
+
+
+class WorkspaceBusy(Exception):
+    """A campaign in the workspace has a queued or running run."""
+
+
 class Store:
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -78,6 +96,7 @@ class Store:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(alerts)")}
             if "delivered" not in columns:  # Databases created before delivery was tracked.
                 connection.execute("ALTER TABLE alerts ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
+            self._migrate_workspaces(connection)
         for run in self.runs():
             if run.status in ("queued", "running"):
                 with self.connect(write=True) as connection:
@@ -90,6 +109,78 @@ class Store:
                     run.status = "failed"
                     run.finished_at = now()
                     self.write_run(connection, run)
+
+    @staticmethod
+    def _migrate_workspaces(connection: sqlite3.Connection) -> None:
+        """Databases created before workspaces: local rows go to the default workspace, a visitor's to theirs."""
+        for table, owner in (("campaigns", "json_extract(payload, '$.owner')"), ("seller_profiles", "owner")):
+            columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+            if "workspace_id" not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'default'")
+                connection.execute(
+                    f"UPDATE {table} SET workspace_id=? || substr({owner}, 1, 24) WHERE {owner} IS NOT NULL",
+                    (VISITOR_PREFIX,),
+                )
+                if table == "campaigns":
+                    connection.execute("UPDATE campaigns SET payload=json_set(payload, '$.workspace_id', workspace_id)")
+            connection.execute(f"CREATE INDEX IF NOT EXISTS {table}_by_workspace ON {table}(workspace_id)")
+        connection.execute(
+            "INSERT OR IGNORE INTO workspaces VALUES (?, 'My workspace', ?)", (DEFAULT_WORKSPACE, now()),
+        )
+
+    # ---- Workspaces ------------------------------------------------------------------------
+
+    def workspaces(self) -> list[Workspace]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT workspaces.id, name, workspaces.created_at, COUNT(campaigns.id) FROM workspaces
+                   LEFT JOIN campaigns ON campaigns.workspace_id=workspaces.id
+                   GROUP BY workspaces.id ORDER BY workspaces.id != ?, workspaces.created_at, name""",
+                (DEFAULT_WORKSPACE,),
+            ).fetchall()
+        return [Workspace(id=row[0], name=row[1], created_at=row[2], campaigns=row[3],
+                          deletable=row[0] != DEFAULT_WORKSPACE) for row in rows]
+
+    def has_workspace(self, workspace_id: str) -> bool:
+        with self.connect() as connection:
+            return connection.execute("SELECT 1 FROM workspaces WHERE id=?", (workspace_id,)).fetchone() is not None
+
+    def workspace(self, workspace_id: str) -> Workspace | None:
+        return next((item for item in self.workspaces() if item.id == workspace_id), None)
+
+    def create_workspace(self, name: str, limit: int) -> Workspace | None:
+        """A new workspace, or None when there are already `limit` of them. Counted and inserted atomically."""
+        workspace = Workspace(id=str(uuid4()), name=name, created_at=now(), campaigns=0)
+        with self.connect(write=True) as connection:
+            if connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] >= limit:
+                return None
+            connection.execute("INSERT INTO workspaces VALUES (?, ?, ?)", (workspace.id, name, workspace.created_at))
+        return workspace
+
+    def rename_workspace(self, workspace_id: str, name: str) -> bool:
+        with self.connect(write=True) as connection:
+            return connection.execute("UPDATE workspaces SET name=? WHERE id=?", (name, workspace_id)).rowcount > 0
+
+    def delete_workspace(self, workspace_id: str) -> bool:
+        """Delete a workspace with its campaigns (and everything under them) and generated profiles."""
+        with self.connect(write=True) as connection:
+            if connection.execute(
+                "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
+                "WHERE campaigns.workspace_id=? AND runs.status IN ('queued', 'running')", (workspace_id,),
+            ).fetchone():
+                raise WorkspaceBusy(workspace_id)
+            connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
+            connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
+            return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
+
+    def campaign_ids(self, workspace_id: str, include_sample: bool = False) -> set[str]:
+        """Campaigns of one workspace, plus the shared sample when asked (public mode)."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT id FROM campaigns WHERE workspace_id=? OR (? AND json_extract(payload, '$.is_sample')=1)",
+                (workspace_id, include_sample),
+            )
+            return {row[0] for row in rows}
 
     # ---- CRM -------------------------------------------------------------------------------
 
@@ -196,11 +287,12 @@ class Store:
                 for item in campaign_ids
             )
 
-    def save_seller_profile(self, profile: SellerProfile, owner: str | None) -> None:
+    def save_seller_profile(self, profile: SellerProfile, owner: str | None,
+                            workspace_id: str = DEFAULT_WORKSPACE) -> None:
         with self.connect(write=True) as connection:
             connection.execute(
-                "INSERT INTO seller_profiles(id, owner, created_at, payload) VALUES (?, ?, ?, ?)",
-                (profile.id, owner, now(), profile.model_dump_json()),
+                "INSERT INTO seller_profiles(id, owner, created_at, payload, workspace_id) VALUES (?, ?, ?, ?, ?)",
+                (profile.id, owner, now(), profile.model_dump_json(), workspace_id),
             )
 
     def update_seller_profile(self, profile: SellerProfile) -> None:
@@ -222,21 +314,31 @@ class Store:
             ).fetchone()
         return row[0], row[1]
 
-    def seller_profile(self, profile_id: str) -> tuple[SellerProfile, str | None] | None:
+    def seller_profile(self, profile_id: str) -> tuple[SellerProfile, str] | None:
+        """A generated profile and the workspace it belongs to."""
         with self.connect() as connection:
-            row = connection.execute("SELECT owner, payload FROM seller_profiles WHERE id=?", (profile_id,)).fetchone()
-        return (SellerProfile.model_validate_json(row["payload"]), row["owner"]) if row else None
+            row = connection.execute(
+                "SELECT workspace_id, payload FROM seller_profiles WHERE id=?", (profile_id,)
+            ).fetchone()
+        return (SellerProfile.model_validate_json(row["payload"]), row["workspace_id"]) if row else None
 
-    def seller_profiles(self, owner: str | None = None, everyone: bool = True) -> list[SellerProfile]:
-        """Generated profiles, newest first: all of them, or only those one visitor created."""
-        query = "SELECT payload FROM seller_profiles" + ("" if everyone else " WHERE owner IS ?")
+    def seller_profiles(self, workspace_id: str | None = None) -> list[SellerProfile]:
+        """Generated profiles, newest first: all of them, or one workspace's."""
+        query = "SELECT payload FROM seller_profiles" + ("" if workspace_id is None else " WHERE workspace_id=?")
         with self.connect() as connection:
-            rows = connection.execute(query + " ORDER BY created_at DESC", () if everyone else (owner,)).fetchall()
+            rows = connection.execute(
+                query + " ORDER BY created_at DESC", () if workspace_id is None else (workspace_id,)
+            ).fetchall()
         return [SellerProfile.model_validate_json(row["payload"]) for row in rows]
 
-    def campaigns(self) -> list[Campaign]:
+    def campaigns(self, workspace_id: str | None = None, include_sample: bool = False) -> list[Campaign]:
+        """Campaigns, newest first: all of them, or one workspace's (plus the shared sample when asked)."""
+        where, values = "", ()  # type: tuple[str, tuple[str | bool, ...]]
+        if workspace_id is not None:
+            where = " WHERE workspace_id=? OR (? AND json_extract(payload, '$.is_sample')=1)"
+            values = (workspace_id, include_sample)
         with self.connect() as connection:
-            rows = connection.execute("SELECT payload FROM campaigns ORDER BY created_at DESC, rowid DESC")
+            rows = connection.execute("SELECT payload FROM campaigns" + where + " ORDER BY created_at DESC, rowid DESC", values)
             return [Campaign.model_validate_json(row[0]) for row in rows]
 
     def campaign(self, campaign_id: str) -> Campaign | None:
@@ -247,8 +349,10 @@ class Store:
         row = connection.execute("SELECT payload FROM campaigns WHERE id=?", (campaign_id,)).fetchone()
         return Campaign.model_validate_json(row[0]) if row else None
 
-    def create_campaign(self, payload: CampaignInput, sample: bool = False, owner: str | None = None) -> Campaign:
-        campaign = Campaign(**payload.model_dump(), id=str(uuid4()), created_at=now(), is_sample=sample, owner=owner)
+    def create_campaign(self, payload: CampaignInput, sample: bool = False, owner: str | None = None,
+                        workspace_id: str = DEFAULT_WORKSPACE) -> Campaign:
+        campaign = Campaign(**payload.model_dump(), id=str(uuid4()), created_at=now(), is_sample=sample, owner=owner,
+                            workspace_id=workspace_id)
         with self.connect(write=True) as connection:
             self.insert_campaign(connection, campaign)
         return campaign
@@ -256,8 +360,8 @@ class Store:
     @staticmethod
     def insert_campaign(connection: sqlite3.Connection, campaign: Campaign) -> None:
         connection.execute(
-            "INSERT INTO campaigns VALUES (?, ?, ?, ?)",
-            (campaign.id, campaign.created_at, campaign.mode, campaign.model_dump_json()),
+            "INSERT INTO campaigns(id, created_at, mode, payload, workspace_id) VALUES (?, ?, ?, ?, ?)",
+            (campaign.id, campaign.created_at, campaign.mode, campaign.model_dump_json(), campaign.workspace_id),
         )
 
     @staticmethod
@@ -266,15 +370,18 @@ class Store:
             "UPDATE campaigns SET payload=? WHERE id=?", (campaign.model_dump_json(), campaign.id)
         )
 
-    def accounts(self, campaign_id: str | None = None) -> list[AccountSummary]:
+    def accounts(self, campaign_id: str | None = None, within: set[str] | None = None) -> list[AccountSummary]:
+        """Account summaries, best first: of one campaign, or all, limited to the campaign ids in `within`."""
         with self.connect() as connection:
             if campaign_id:
-                rows = connection.execute("SELECT payload FROM accounts WHERE campaign_id=?", (campaign_id,))
+                rows = connection.execute("SELECT campaign_id, payload FROM accounts WHERE campaign_id=?", (campaign_id,))
             else:
-                rows = connection.execute("SELECT payload FROM accounts")
+                rows = connection.execute("SELECT campaign_id, payload FROM accounts")
             result = []
             for row in rows:
-                account = Account.model_validate_json(row[0])
+                if within is not None and row[0] not in within:
+                    continue
+                account = Account.model_validate_json(row[1])
                 account.outreach_status = self.outreach_status(connection, account.id)
                 result.append(AccountSummary(**account.model_dump(include=set(AccountSummary.model_fields))))
             return sorted(result, key=lambda item: (-item.score, item.name.casefold()))
@@ -332,15 +439,26 @@ class Store:
             (draft.id, draft.account_id, draft.channel, draft.model_dump_json()),
         )
 
-    def runs(self, campaign_id: str | None = None) -> list[Run]:
+    def runs(self, campaign_id: str | None = None, within: set[str] | None = None) -> list[Run]:
+        """Runs, newest first: of one campaign, or all, limited to the campaign ids in `within`."""
         with self.connect() as connection:
             if campaign_id:
                 rows = connection.execute(
-                    "SELECT id FROM runs WHERE campaign_id=? ORDER BY started_at DESC, rowid DESC", (campaign_id,)
-                )
+                    "SELECT id, campaign_id FROM runs WHERE campaign_id=? ORDER BY started_at DESC, rowid DESC",
+                    (campaign_id,),
+                ).fetchall()
             else:
-                rows = connection.execute("SELECT id FROM runs ORDER BY started_at DESC, rowid DESC")
-            return [run for row in rows if (run := self.read_run(connection, row[0])) is not None]
+                rows = connection.execute(
+                    "SELECT id, campaign_id FROM runs ORDER BY started_at DESC, rowid DESC"
+                ).fetchall()
+            return [run for row in rows if (within is None or row[1] in within)
+                    and (run := self.read_run(connection, row[0])) is not None]
+
+    def latest_run_id(self, connection: sqlite3.Connection, campaign_id: str) -> str | None:
+        row = connection.execute(
+            "SELECT id FROM runs WHERE campaign_id=? ORDER BY rowid DESC LIMIT 1", (campaign_id,)
+        ).fetchone()
+        return row[0] if row else None
 
     def run(self, run_id: str) -> Run | None:
         with self.connect() as connection:

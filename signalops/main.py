@@ -5,9 +5,11 @@ import csv
 import logging
 import io
 import os
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -25,14 +27,17 @@ from . import agents, crew, crm, monitor, notify, profiles, public
 from .models import (
     Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput, ResetResult,
     Run,
-    SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, now,
+    SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
 from .sellers import load_sellers
-from .store import Store
+from .store import DEFAULT_WORKSPACE, Store, WorkspaceBusy, visitor_workspace
 from .workflow import HUMAN, SiteBusy, Workflow, WorkflowConflict
 
+MAX_WORKSPACES = 50
+WORKSPACE_HEADER = "x-signalops-workspace"
+WORKSPACE_COOKIE = "signalops_workspace"
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 load_dotenv(ROOT / ".env")  # Before anything reads the environment, including the allowed-hosts middleware below.
@@ -203,11 +208,40 @@ def config_of(request: Request) -> PublicConfig:
     return request.app.state.public
 
 
-def require_owner(request: Request, campaign: Campaign) -> None:
-    """In public mode only a campaign's creator may change it. The sample is shared."""
+@dataclass(frozen=True)
+class Scope:
+    """The workspace a request works in. In public mode it is the visitor's own, and the sample is shared."""
+
+    workspace_id: str
+    public: bool
+    visitor: str | None = None
+
+    def sees(self, campaign: Campaign) -> bool:
+        return campaign.workspace_id == self.workspace_id or (self.public and campaign.is_sample)
+
+
+def scope_of(request: Request) -> Scope:
     config = config_of(request)
-    if config.enabled and not campaign.is_sample and campaign.owner not in (None, visitor_hash(request, config)):
-        raise HTTPException(403, "Only the visitor who created this campaign can change it.")
+    if config.enabled:  # The header and cookie are ignored: a visitor has exactly one workspace.
+        visitor = visitor_hash(request, config)
+        return Scope(visitor_workspace(visitor), True, visitor)
+    chosen = request.headers.get(WORKSPACE_HEADER) or request.cookies.get(WORKSPACE_COOKIE) or DEFAULT_WORKSPACE
+    if chosen != DEFAULT_WORKSPACE and not current(request).store.has_workspace(chosen):
+        raise HTTPException(404, "Workspace was not found. Choose another workspace.")
+    return Scope(chosen, False)
+
+
+def visible_ids(request: Request, workflow: Workflow) -> set[str]:
+    """Ids of the campaigns this request may see."""
+    scope = scope_of(request)
+    return workflow.store.campaign_ids(scope.workspace_id, include_sample=scope.public)
+
+
+def require_visible_account(request: Request, workflow: Workflow, account_id: str) -> Account:
+    account = workflow.store.account(account_id)
+    if account is None or account.campaign_id not in visible_ids(request, workflow):
+        raise HTTPException(404, "Account was not found.")
+    return account
 
 
 @contextmanager
@@ -231,15 +265,66 @@ def paid_action(request: Request, workflow: Workflow, live: bool = True) -> Iter
         raise
 
 
-def require_draft_owner(request: Request, workflow: Workflow, draft_id: str) -> None:
-    if not config_of(request).enabled:
-        return
+def require_visible_draft(request: Request, workflow: Workflow, draft_id: str) -> Draft:
+    """A draft whose campaign this request may see and change; anything else looks absent."""
     with workflow.store.connect() as connection:
         draft = workflow.store.read_draft(connection, draft_id)
         account = workflow.store.read_account(connection, draft.account_id) if draft else None
-        campaign = workflow.store.read_campaign(connection, account.campaign_id) if account else None
-    if campaign:
-        require_owner(request, campaign)
+    if draft is None or account is None or account.campaign_id not in visible_ids(request, workflow):
+        raise HTTPException(404, "Draft was not found.")
+    return draft
+
+
+# ---- Workspaces --------------------------------------------------------------------------------
+
+def no_public_workspaces(request: Request) -> None:
+    if config_of(request).enabled:
+        raise HTTPException(403, "The public demo gives each visitor one workspace. Self-host SignalOps for client workspaces.")
+
+
+@app.get("/api/workspaces")
+def workspaces(request: Request, workflow: Workflow = Depends(current)) -> list[Workspace]:
+    config = config_of(request)
+    if config.enabled:
+        scope = scope_of(request)
+        count = len(workflow.store.campaigns(scope.workspace_id))
+        return [Workspace(id=scope.workspace_id, name="Your demo workspace", created_at=now(), campaigns=count,
+                          deletable=False)]
+    return workflow.store.workspaces()
+
+
+@app.post("/api/workspaces", status_code=201)
+def create_workspace(payload: WorkspaceInput, request: Request, workflow: Workflow = Depends(current)) -> Workspace:
+    no_public_workspaces(request)
+    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES)
+    if created is None:
+        raise HTTPException(409, f"SignalOps keeps up to {MAX_WORKSPACES} workspaces. Delete one you no longer need.")
+    return created
+
+
+@app.patch("/api/workspaces/{workspace_id}")
+def rename_workspace(workspace_id: str, payload: WorkspaceInput, request: Request,
+                     workflow: Workflow = Depends(current)) -> Workspace:
+    no_public_workspaces(request)
+    if not workflow.store.rename_workspace(workspace_id, payload.name):
+        raise HTTPException(404, "Workspace was not found.")
+    found = workflow.store.workspace(workspace_id)
+    assert found is not None
+    return found
+
+
+@app.delete("/api/workspaces/{workspace_id}", status_code=204)
+def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
+    no_public_workspaces(request)
+    if workspace_id == DEFAULT_WORKSPACE:
+        raise HTTPException(409, "The default workspace can be renamed but not deleted.")
+    try:
+        deleted = workflow.store.delete_workspace(workspace_id)
+    except WorkspaceBusy as exc:
+        raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
+    if not deleted:
+        raise HTTPException(404, "Workspace was not found.")
+    return Response(status_code=204)
 
 
 @app.get("/api/health")
@@ -276,33 +361,28 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
 
 
 def visible_sellers(request: Request, workflow: Workflow) -> list[SellerProfile]:
-    """Built-in profiles plus generated ones: all of them locally, only the visitor's own in public mode."""
-    config = config_of(request)
-    generated = (workflow.store.seller_profiles(visitor_hash(request, config), everyone=False) if config.enabled
-                 else workflow.store.seller_profiles())
-    return [*workflow.sellers.values(), *generated]
+    """Built-in profiles plus the current workspace's generated ones."""
+    return [*workflow.sellers.values(), *workflow.store.seller_profiles(scope_of(request).workspace_id)]
 
 
 @app.post("/api/sellers/generate", status_code=201)
 def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
     if workflow.model is None:
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
-    config = config_of(request)
-    visitor = visitor_hash(request, config) if config.enabled else None
+    scope = scope_of(request)
     with paid_action(request, workflow):
         try:
             profile = profiles.generate_profile(payload.website, workflow.model)
         except profiles.ModelUnavailable as exc:
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
-        workflow.store.save_seller_profile(profile, visitor)
+        workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     return profile
 
 
 def own_generated_profile(request: Request, workflow: Workflow, profile_id: str) -> SellerProfile:
     """A generated profile this caller may change. Built-in and other visitors' profiles look absent."""
     found = workflow.store.seller_profile(profile_id)
-    config = config_of(request)
-    if found is None or (config.enabled and found[1] != visitor_hash(request, config)):
+    if found is None or found[1] != scope_of(request).workspace_id:
         raise HTTPException(404, "No editable profile has that id. Built-in profiles cannot be changed.")
     return found[0]
 
@@ -335,8 +415,9 @@ def signal_types() -> list[dict[str, str]]:
 
 
 @app.get("/api/campaigns")
-def campaigns(workflow: Workflow = Depends(current)) -> list[Campaign]:
-    return workflow.store.campaigns()
+def campaigns(request: Request, workflow: Workflow = Depends(current)) -> list[Campaign]:
+    scope = scope_of(request)
+    return workflow.store.campaigns(scope.workspace_id, include_sample=scope.public)
 
 
 @app.post("/api/campaigns", status_code=201)
@@ -347,18 +428,18 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)
     config = config_of(request)
-    if not config.enabled:
-        return workflow.store.create_campaign(payload)
-    visitor = visitor_hash(request, config)
-    with workflow.store.connect(write=True) as connection:
-        public.reserve_campaign(connection, config, visitor)
-    return workflow.store.create_campaign(payload, owner=visitor)
+    scope = scope_of(request)
+    if scope.visitor:
+        with workflow.store.connect(write=True) as connection:
+            public.reserve_campaign(connection, config, scope.visitor)
+    return workflow.store.create_campaign(payload, owner=scope.visitor, workspace_id=scope.workspace_id)
 
 
 @app.get("/api/campaigns/{campaign_id}")
-def get_campaign(campaign_id: str, workflow: Workflow = Depends(current)) -> Campaign:
+def get_campaign(campaign_id: str, request: Request, workflow: Workflow = Depends(current)) -> Campaign:
+    """A campaign this request may see and change. Other workspaces' campaigns look absent."""
     campaign = workflow.store.campaign(campaign_id)
-    if campaign is None:
+    if campaign is None or not scope_of(request).sees(campaign):
         raise HTTPException(404, "Campaign was not found.")
     return campaign
 
@@ -368,8 +449,7 @@ def import_accounts(
     campaign_id: str, payload: ImportInput, request: Request, workflow: Workflow = Depends(current),
 ) -> list[AccountSummary]:
     validate_inputs(payload.companies, payload.urls)
-    target = get_campaign(campaign_id, workflow)
-    require_owner(request, target)
+    target = get_campaign(campaign_id, request, workflow)
     if not payload.companies and not payload.urls:
         raise HTTPException(422, "Provide at least one company or URL.")
     with paid_action(request, workflow, target.mode == "live"), workflow.store.connect(write=True) as connection:
@@ -387,15 +467,14 @@ def import_accounts(
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
         workflow.persist_candidates(connection, campaign, candidates)
         workflow.store.write_campaign(connection, campaign)
-    return workflow.store.accounts(campaign_id)
+    return workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
 
 
 @app.post("/api/campaigns/{campaign_id}/run", status_code=202)
 def run_campaign(
     campaign_id: str, background_tasks: BackgroundTasks, request: Request, workflow: Workflow = Depends(current),
 ) -> Run:
-    campaign = get_campaign(campaign_id, workflow)
-    require_owner(request, campaign)
+    campaign = get_campaign(campaign_id, request, workflow)
     with paid_action(request, workflow, campaign.mode == "live"):
         try:
             run = workflow.enqueue(campaign_id)
@@ -405,27 +484,15 @@ def run_campaign(
     return run
 
 
-def visible_campaigns(request: Request, workflow: Workflow, own_only: bool = False) -> set[str] | None:
-    """Campaign ids whose watches and alerts this caller may see: None means all (local use). In public mode, a
-    visitor sees their own campaigns and, unless own_only, the shared sample."""
-    config = config_of(request)
-    if not config.enabled:
-        return None
-    visitor = visitor_hash(request, config)
-    return {item.id for item in workflow.store.campaigns()
-            if item.owner == visitor or (item.is_sample and not own_only)}
-
-
 @app.get("/api/watches")
 def watches(request: Request, workflow: Workflow = Depends(current)) -> list[Watch]:
-    visible = visible_campaigns(request, workflow)
-    return [item for item in workflow.store.watches() if visible is None or item.campaign_id in visible]
+    visible = visible_ids(request, workflow)
+    return [item for item in workflow.store.watches() if item.campaign_id in visible]
 
 
 @app.put("/api/campaigns/{campaign_id}/watch")
 def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, workflow: Workflow = Depends(current)) -> Watch:
-    campaign = get_campaign(campaign_id, workflow)
-    require_owner(request, campaign)
+    campaign = get_campaign(campaign_id, request, workflow)
     if config_of(request).enabled and (campaign.is_sample or campaign.mode == "live"):
         raise HTTPException(
             403, "The public demo can watch your own offline demo campaigns. Self-host SignalOps to watch live research."
@@ -447,7 +514,7 @@ def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, work
 
 @app.delete("/api/campaigns/{campaign_id}/watch", status_code=204)
 def unwatch_campaign(campaign_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
-    require_owner(request, get_campaign(campaign_id, workflow))
+    get_campaign(campaign_id, request, workflow)
     workflow.store.delete_watch(campaign_id)
     return Response(status_code=204)
 
@@ -455,9 +522,7 @@ def unwatch_campaign(campaign_id: str, request: Request, workflow: Workflow = De
 @app.get("/api/alerts")
 def alerts(request: Request, campaign_id: str | None = None, unread: bool = False,
            workflow: Workflow = Depends(current)) -> list[Alert]:
-    visible = visible_campaigns(request, workflow)
-    if visible is None:
-        return workflow.store.alerts(campaign_id, unread)
+    visible = visible_ids(request, workflow)
     if campaign_id and campaign_id not in visible:
         return []
     return [item for item in workflow.store.alerts(campaign_id, unread, limit=1000) if item.campaign_id in visible][:200]
@@ -465,23 +530,24 @@ def alerts(request: Request, campaign_id: str | None = None, unread: bool = Fals
 
 @app.post("/api/alerts/read")
 def read_alerts(payload: AlertsRead, request: Request, workflow: Workflow = Depends(current)) -> dict[str, int]:
+    scope = scope_of(request)
     if payload.campaign_id:
-        require_owner(request, get_campaign(payload.campaign_id, workflow))
+        get_campaign(payload.campaign_id, request, workflow)
         return {"updated": workflow.store.mark_alerts_read([payload.campaign_id])}
-    # Everything this caller owns. The shared sample's alerts stay unread for other visitors.
-    owned = visible_campaigns(request, workflow, own_only=True)
-    return {"updated": workflow.store.mark_alerts_read(None if owned is None else sorted(owned))}
+    # Everything in the caller's workspace. The shared sample's alerts stay unread for other visitors.
+    owned = workflow.store.campaign_ids(scope.workspace_id)
+    return {"updated": workflow.store.mark_alerts_read(sorted(owned))}
 
 
 @app.get("/api/runs")
-def runs(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[Run]:
-    return workflow.store.runs(campaign_id)
+def runs(request: Request, campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[Run]:
+    return workflow.store.runs(campaign_id, within=visible_ids(request, workflow))
 
 
 @app.get("/api/runs/{run_id}")
-def get_run(run_id: str, workflow: Workflow = Depends(current)) -> Run:
+def get_run(run_id: str, request: Request, workflow: Workflow = Depends(current)) -> Run:
     run = workflow.store.run(run_id)
-    if run is None:
+    if run is None or run.campaign_id not in visible_ids(request, workflow):
         raise HTTPException(404, "Run was not found.")
     return run
 
@@ -490,9 +556,8 @@ def get_run(run_id: str, workflow: Workflow = Depends(current)) -> Run:
 def retry_run(
     run_id: str, background_tasks: BackgroundTasks, request: Request, workflow: Workflow = Depends(current),
 ) -> Run:
-    prior = get_run(run_id, workflow)
-    campaign = get_campaign(prior.campaign_id, workflow)
-    require_owner(request, campaign)
+    prior = get_run(run_id, request, workflow)
+    campaign = get_campaign(prior.campaign_id, request, workflow)
     with paid_action(request, workflow, campaign.mode == "live"):
         run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
     background_tasks.add_task(workflow.execute, run.id)
@@ -501,8 +566,7 @@ def retry_run(
 
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: str, request: Request, workflow: Workflow = Depends(current)) -> Run:
-    prior = get_run(run_id, workflow)
-    require_owner(request, get_campaign(prior.campaign_id, workflow))
+    get_run(run_id, request, workflow)  # Another workspace's run looks absent.
     try:
         return workflow.cancel(run_id)
     except KeyError as exc:
@@ -510,21 +574,18 @@ def cancel_run(run_id: str, request: Request, workflow: Workflow = Depends(curre
 
 
 @app.get("/api/accounts")
-def accounts(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[AccountSummary]:
-    return workflow.store.accounts(campaign_id)
+def accounts(request: Request, campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> list[AccountSummary]:
+    return workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
 
 
 @app.get("/api/accounts/{account_id}")
-def get_account(account_id: str, workflow: Workflow = Depends(current)) -> Account:
-    account = workflow.store.account(account_id)
-    if account is None:
-        raise HTTPException(404, "Account was not found.")
-    return account
+def get_account(account_id: str, request: Request, workflow: Workflow = Depends(current)) -> Account:
+    return require_visible_account(request, workflow, account_id)
 
 
 @app.get("/api/metrics")
-def metrics(campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> Metrics:
-    summaries = workflow.store.accounts(campaign_id)
+def metrics(request: Request, campaign_id: str | None = None, workflow: Workflow = Depends(current)) -> Metrics:
+    summaries = workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
     records = [record for item in summaries if (record := workflow.store.account(item.id)) is not None]
     return {
         "accounts_discovered": len(records),
@@ -567,10 +628,8 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
             draft.version += 1
         draft.updated_at = now()
         store.write_draft(connection, draft)
-        latest = connection.execute(
-            "SELECT id FROM runs WHERE campaign_id=? ORDER BY rowid DESC LIMIT 1", (account.campaign_id,)
-        ).fetchone()
-        run = store.read_run(connection, latest[0]) if latest else None
+        latest = store.latest_run_id(connection, account.campaign_id)
+        run = store.read_run(connection, latest) if latest else None
         step = next((item for item in run.steps if item.name == HUMAN and item.account_id == account.id), None) if run else None
         if run and step:
             drafts = store.read_drafts(connection, account.id)
@@ -584,7 +643,7 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
 
 @app.patch("/api/drafts/{draft_id}")
 def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_draft_owner(request, workflow, draft_id)
+    require_visible_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "edit", payload.body)
 
 
@@ -592,9 +651,7 @@ def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Wo
 def approve_draft(
     draft_id: str, request: Request, background_tasks: BackgroundTasks, workflow: Workflow = Depends(current),
 ) -> Draft:
-    require_draft_owner(request, workflow, draft_id)
-    with workflow.store.connect() as connection:
-        prior = workflow.store.read_draft(connection, draft_id)
+    prior = require_visible_draft(request, workflow, draft_id)
     draft = revise_draft(draft_id, workflow, "approve")
     hook: notify.Webhook | None = request.app.state.webhook
     if hook and prior and prior.status != "approved" and draft.status == "approved":
@@ -643,10 +700,9 @@ def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(cur
     hubspot: crm.HubSpot | None = request.app.state.crm
     if hubspot is None:
         raise HTTPException(404, "HubSpot is not connected. Set HUBSPOT_TOKEN and restart.")
-    with workflow.store.connect() as connection:
-        draft = workflow.store.read_draft(connection, draft_id)
-    account = workflow.store.account(draft.account_id) if draft else None
-    if draft is None or account is None:
+    draft = require_visible_draft(request, workflow, draft_id)
+    account = workflow.store.account(draft.account_id)
+    if account is None:
         raise HTTPException(404, "Draft was not found.")
     try:
         return send_to_crm(hubspot, workflow, account, draft)
@@ -655,7 +711,8 @@ def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(cur
 
 
 @app.get("/api/crm/syncs")
-def crm_syncs(account_id: str, workflow: Workflow = Depends(current)) -> list[CrmSync]:
+def crm_syncs(account_id: str, request: Request, workflow: Workflow = Depends(current)) -> list[CrmSync]:
+    require_visible_account(request, workflow, account_id)
     return workflow.store.crm_syncs(account_id)
 
 
@@ -669,7 +726,7 @@ def test_webhook(request: Request) -> dict[str, bool]:
 
 @app.post("/api/drafts/{draft_id}/regenerate")
 def regenerate_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_draft_owner(request, workflow, draft_id)
+    require_visible_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "regenerate")
 
 
@@ -687,19 +744,29 @@ def csv_value(value: str | int | None) -> str | int | None:
     return value
 
 
+def export_slug(request: Request, workflow: Workflow) -> str:
+    """The workspace's name as a file-name part, so exports for different clients don't collide."""
+    scope = scope_of(request)
+    found = None if scope.public else workflow.store.workspace(scope.workspace_id)
+    name = found.name if found else "demo"
+    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:40] or "workspace"
+
+
 @app.get("/api/export")
 def export(
-    format: Literal["csv", "json"] = "csv", approved_only: bool = True, campaign_id: str | None = None,
+    request: Request, format: Literal["csv", "json"] = "csv", approved_only: bool = True, campaign_id: str | None = None,
     account_id: str | None = None, draft_id: str | None = None, workflow: Workflow = Depends(current),
 ) -> Response:
     store = workflow.store
+    visible = visible_ids(request, workflow)
     with store.connect() as connection:
         connection.execute("BEGIN")
         matches = connection.execute(
             "SELECT id FROM accounts WHERE (? IS NULL OR campaign_id=?) AND (? IS NULL OR id=?)",
             (campaign_id, campaign_id, account_id, account_id),
         ).fetchall()
-        records = [record for row in matches if (record := store.read_account(connection, row[0])) is not None]
+        records = [record for row in matches if (record := store.read_account(connection, row[0])) is not None
+                   and record.campaign_id in visible]
     rows: list[dict[str, str | int | None]] = []
     for account in records:
         evidence_map = {item.id: item.url for item in account.evidence}
@@ -721,7 +788,7 @@ def export(
                 "evidence_ids": " | ".join(draft.evidence_ids),
                 "evidence_urls": " | ".join(evidence_map[item] for item in draft.evidence_ids if item in evidence_map),
             })
-    headers = {"Content-Disposition": f'attachment; filename="signalops-outreach.{format}"'}
+    headers = {"Content-Disposition": f'attachment; filename="signalops-{export_slug(request, workflow)}-outreach.{format}"'}
     if format == "json":
         return JSONResponse(rows, headers=headers)
     output = io.StringIO(newline="")

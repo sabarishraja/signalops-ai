@@ -100,3 +100,28 @@ def test_stdio_loop_answers_each_request_on_its_own_line(server):
     replies = [json.loads(line) for line in writer.getvalue().splitlines()]
     assert [reply.get("id") for reply in replies] == [1, None, 2]
     assert replies[0]["result"] == {} and replies[1]["error"]["code"] == -32700
+
+
+def test_workspace_setting_reaches_every_request(monkeypatch):
+    from signalops import mcp_server
+
+    seen = {}
+
+    class Recorder:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(mcp_server.httpx, "Client", Recorder)
+    monkeypatch.setattr(mcp_server, "serve", lambda server: None)
+    monkeypatch.setenv("SIGNALOPS_WORKSPACE", "client-123")
+    mcp_server.main()
+    assert seen["headers"] == {"X-SignalOps-Workspace": "client-123"}
+    monkeypatch.setenv("SIGNALOPS_WORKSPACE", "")
+    mcp_server.main()
+    assert seen["headers"] == {}
