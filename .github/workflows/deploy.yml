@@ -1,0 +1,41 @@
+name: Deploy
+
+# Deploys the public demo to Fly.io after CI passes on main. It does nothing until the repository has a
+# FLY_API_TOKEN secret (create one with `fly tokens create deploy --app signalops`).
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Skip without a Fly token
+        if: env.FLY_API_TOKEN == ''
+        run: echo "No FLY_API_TOKEN secret, so nothing is deployed."
+      - uses: actions/checkout@v4
+        if: env.FLY_API_TOKEN != ''
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: env.FLY_API_TOKEN != ''
+      - name: Deploy
+        if: env.FLY_API_TOKEN != ''
+        run: flyctl deploy --remote-only
+      - name: Check health
+        if: env.FLY_API_TOKEN != ''
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS https://signalops.sabarishraja.com/api/health; then exit 0; fi
+            sleep 10
+          done
+          exit 1

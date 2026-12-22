@@ -200,6 +200,8 @@ fly certs add signalops.yourdomain.com   # then add a CNAME record: signalops ->
 
 Before you share the link, check that `/api/health` returns `ok` and that one live run completes.
 
+**Deploy on merge (optional):** `.github/workflows/deploy.yml` deploys after CI passes on `main` and then checks `/api/health`. It does nothing until you add a repository secret named `FLY_API_TOKEN`, which you can create with `fly tokens create deploy --app signalops`.
+
 ## Development
 
 ```powershell
