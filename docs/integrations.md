@@ -22,12 +22,15 @@ A failed delivery never blocks an approval. Re-approving an already approved dra
 
 ## What arrives
 
+Every event names the client workspace it came from (`workspace.id` and `workspace.name`), so an agency can send several clients' events to one endpoint and route them in n8n, Zapier or Clay. Slack messages add the workspace name to the headline.
+
 A `POST` with `Content-Type: application/json` and this body:
 
 ```json
 {
   "event": "draft.approved",
   "at": "2026-12-19T15:04:05+00:00",
+  "workspace": {"id": "default", "name": "My workspace"},
   "account": {
     "name": "Aster Relay",
     "domain": "asterrelay.example",
@@ -64,6 +67,7 @@ When a run of a campaign finds new signals or new sources (see Monitoring in the
 {
   "event": "signals.new",
   "at": "2026-12-20T09:00:00+00:00",
+  "workspace": {"id": "default", "name": "My workspace"},
   "campaign": "API & AI infrastructure signals",
   "alerts": [
     {

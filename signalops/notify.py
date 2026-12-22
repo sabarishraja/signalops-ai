@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from . import agents
-from .models import Account, Alert, Draft, now
+from .models import Account, Alert, Draft, Workspace, now
 
 LOG = logging.getLogger("signalops.notify")
 TIMEOUT = 5.0
@@ -70,12 +70,18 @@ class Webhook:
         return delivered
 
 
-def draft_event(account: Account, draft: Draft) -> dict[str, Any]:
+def _workspace(workspace: Workspace | None) -> dict[str, Any]:
+    """Which client workspace an event came from, so one endpoint can route several clients' events."""
+    return {"workspace": {"id": workspace.id, "name": workspace.name}} if workspace else {}
+
+
+def draft_event(account: Account, draft: Draft, workspace: Workspace | None = None) -> dict[str, Any]:
     sources = {item.id: item for item in account.evidence}
     traced, claims = agents.coverage(draft.review.lines)
     return {
         "event": "draft.approved",
         "at": draft.approved_at or now(),
+        **_workspace(workspace),
         "account": {
             "name": account.name, "domain": account.domain, "score": account.score, "priority": account.priority,
             "product": account.product, "strongest_signal": account.strongest_signal,
@@ -91,7 +97,8 @@ def draft_event(account: Account, draft: Draft) -> dict[str, Any]:
     }
 
 
-def alerts_event(campaign_name: str, alerts: list[Alert], accounts: dict[str, Account]) -> dict[str, Any]:
+def alerts_event(campaign_name: str, alerts: list[Alert], accounts: dict[str, Account],
+                 workspace: Workspace | None = None) -> dict[str, Any]:
     """One event per monitoring run that found changes, with each change's new sources."""
     rows = []
     for alert in alerts:
@@ -105,12 +112,17 @@ def alerts_event(campaign_name: str, alerts: list[Alert], accounts: dict[str, Ac
                 for item in alert.evidence_ids if item in sources
             ],
         })
-    return {"event": "signals.new", "at": now(), "campaign": campaign_name, "alerts": rows}
+    return {"event": "signals.new", "at": now(), **_workspace(workspace), "campaign": campaign_name, "alerts": rows}
+
+
+def _slack_workspace(event: dict[str, Any]) -> str:
+    workspace = event.get("workspace")
+    return f" · {workspace['name']}" if workspace else ""
 
 
 def slack_text(event: dict[str, Any]) -> str:
     if event.get("event") == "signals.new":
-        lines = [f"*{len(event['alerts'])} change(s) in {event['campaign']}*"]
+        lines = [f"*{len(event['alerts'])} change(s) in {event['campaign']}*{_slack_workspace(event)}"]
         for row in event["alerts"]:
             kind = "New signal" if row["kind"] == "new_signal" else "New source"
             links = ", ".join(f"<{item['url']}|{item['title']}>" for item in row["sources"]) or "no source link"
@@ -121,7 +133,8 @@ def slack_text(event: dict[str, Any]) -> str:
     account, draft = event["account"], event["draft"]
     sources = "\n".join(f"• <{item['url']}|{item['title']}>" for item in draft["sources"]) or "• No sources"
     return (
-        f"*{draft['channel'].replace('_', ' ').title()} approved for {account['name']}* ({account['domain']}) · "
+        f"*{draft['channel'].replace('_', ' ').title()} approved for {account['name']}*{_slack_workspace(event)} "
+        f"({account['domain']}) · "
         f"score {account['score']}, {account['priority']} priority\n"
         f"{draft['lines_traced']}/{draft['claim_lines']} claim lines traced\n```{draft['body']}```\nSources:\n{sources}"
     )

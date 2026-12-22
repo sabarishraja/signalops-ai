@@ -118,7 +118,7 @@ async def lifespan(app: FastAPI):
 def deliver_alerts(hook: notify.Webhook, workflow: Workflow, campaign: Campaign, alerts: list[Alert]) -> None:
     accounts = {item: account for item in {alert.account_id for alert in alerts}
                 if (account := workflow.store.account(item)) is not None}
-    hook.send(notify.alerts_event(campaign.name, alerts, accounts))
+    hook.send(notify.alerts_event(campaign.name, alerts, accounts, workflow.store.workspace(campaign.workspace_id)))
 
 
 async def watch_loop(workflow: Workflow) -> None:
@@ -657,7 +657,8 @@ def approve_draft(
     if hook and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account:
-            background_tasks.add_task(hook.send, notify.draft_event(account, draft))
+            workspace = workflow.store.workspace(scope_of(request).workspace_id)
+            background_tasks.add_task(hook.send, notify.draft_event(account, draft, workspace))
     hubspot: crm.HubSpot | None = request.app.state.crm
     if hubspot and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)

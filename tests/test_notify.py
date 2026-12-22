@@ -113,3 +113,19 @@ def test_webhook_must_be_https(monkeypatch):
     monkeypatch.setenv("SIGNALOPS_WEBHOOK_URL", "http://hooks.example.com/in")
     with pytest.raises(ValueError, match="https"):
         notify.Webhook.from_env()
+
+
+def test_events_name_the_client_workspace(hooked):
+    client, recorder = hooked()
+    with client:
+        approve_top(client)
+        workspace = checked(client.post("/api/workspaces", json={"name": "Acme Corp"}))
+        header = {"X-SignalOps-Workspace": workspace["id"]}
+        campaign = checked(client.post("/api/campaigns", json={"name": "Acme run", "account_limit": 1}, headers=header))
+        checked(client.post(f"/api/campaigns/{campaign['id']}/run", headers=header))
+        account = checked(client.get("/api/accounts", headers=header))[0]
+        draft = checked(client.get(f"/api/accounts/{account['id']}", headers=header))["drafts"][0]
+        checked(client.post(f"/api/drafts/{draft['id']}/approve", headers=header))
+    assert recorder.calls[0]["body"]["workspace"] == {"id": "default", "name": "My workspace"}
+    assert recorder.calls[-1]["body"]["workspace"] == {"id": workspace["id"], "name": "Acme Corp"}
+    assert "· Acme Corp" in notify.slack_text(recorder.calls[-1]["body"])
