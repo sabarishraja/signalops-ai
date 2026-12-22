@@ -71,3 +71,11 @@ Added the same day, after workspaces.
 - **Updating:** a field that is omitted is kept, and an empty string clears it. Webhook URLs must use https.
 - **Public mode** keeps every integration off, and the endpoints answer 403.
 - **Monitoring alerts** go to the webhook of the campaign's workspace.
+- **After the second code review:**
+  - **A rotated or wrong key:** the workspace reads as unconfigured and Settings asks for the values again, where before every request failed. A new save replaces the unreadable row.
+  - **Saves are serialized.**
+  - **Webhooks saved in the app must resolve to public addresses,** unless `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS=1`.
+  - **Validation errors no longer echo the rejected value.**
+  - **HubSpot company ids are reused only for the same token,** identified by a fingerprint stored on each sync.
+  - **The client cache holds one entry per workspace.**
+  - **Known limit:** the default workspace can't switch off an environment value; unset the variable instead.

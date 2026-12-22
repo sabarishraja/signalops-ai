@@ -109,8 +109,11 @@ export function integrationsPanel(state) {
       '<p class="form-error" id="integrations-error" role="alert"></p><div class="cluster">' +
       button('Save integrations', { type: 'submit', style: 'primary', icon: 'check' }) +
       (settings.webhook?.source === 'workspace' ? button('Remove webhook', { action: 'clear-integration', value: 'webhook', icon: 'close' }) : '') +
+      (settings.webhook?.source !== 'workspace' && settings.webhook?.secret_source === 'workspace' ? button('Remove signing secret', { action: 'clear-integration', value: 'secret', icon: 'close' }) : '') +
       (settings.crm?.source === 'workspace' ? button('Remove HubSpot token', { action: 'clear-integration', value: 'hubspot', icon: 'close' }) : '') +
       '</div></form>'
     : '<p class="muted fine section-space">' + html(scopeNote) + ' To save a webhook or HubSpot token for each workspace, set SIGNALOPS_SECRET_KEY (a Fernet key) and restart.</p>';
-  return panel('Integrations', '<div class="panel-body">' + facts + form + '</div>', { glyph: 'link' });
+  const reentry = settings.integrations_need_reentry
+    ? '<p class="form-error" role="alert">Saved integrations for this workspace were encrypted with a different SIGNALOPS_SECRET_KEY, so they are off. Enter them again.</p>' : '';
+  return panel('Integrations', '<div class="panel-body">' + reentry + facts + form + '</div>', { glyph: 'link' });
 }

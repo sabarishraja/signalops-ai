@@ -19,13 +19,14 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
 from . import agents, crew, crm, monitor, notify, profiles, public
-from .integrations import Integrations, VaultMissing
+from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
     Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
     IntegrationsInput, ResetResult,
@@ -199,6 +200,13 @@ async def workflow_error(request: Request, exc: WorkflowConflict):
     if isinstance(exc, SiteBusy) and config_of(request).enabled:
         return JSONResponse({"detail": "The demo is busy, try again in a minute."}, status_code=429)
     return JSONResponse({"detail": str(exc)}, status_code=409)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    """FastAPI's default echoes each rejected value back, which can be a token. Keep where and why, not what."""
+    issues = [{key: value for key, value in item.items() if key in ("loc", "msg", "type")} for item in exc.errors()]
+    return JSONResponse({"detail": issues}, status_code=422)
 
 
 @app.exception_handler(LimitExceeded)
@@ -383,6 +391,7 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
     status = integrations_of(request).status(scope_of(request).workspace_id)
     return Settings(
         webhook=status["webhook"], crm=status["hubspot"], integrations_can_store=status["can_store"],
+        integrations_need_reentry=status["needs_reentry"],
         mode="demo", search_configured=bool(workflow.live.tavily_key),
         model_configured=bool(workflow.model), model=workflow.model.model if workflow.model else None,
         limits={
@@ -701,7 +710,8 @@ def approve_draft(
     if hubspot and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account and account.mode == "live":
-            background_tasks.add_task(background_crm, hubspot, workflow, account, draft)
+            background_tasks.add_task(background_crm, hubspot, workflow, account, draft,
+                                      hubspot is integrations_of(request).env_hubspot)
     return draft
 
 
@@ -709,11 +719,13 @@ CRM_LOCKS: dict[str, threading.Lock] = {}
 CRM_LOCKS_GUARD = threading.Lock()
 
 
-def send_to_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> CrmSync:
+def send_to_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft,
+                legacy: bool = True) -> CrmSync:
     """Send one approved draft version once. A repeat returns the earlier record.
 
     Sends for one account run one at a time, so a background send and a manual one cannot both add a note, and
-    later drafts reuse the company the first one found or created.
+    later drafts reuse the company the first one found or created, in the same HubSpot account only. Records from
+    before tokens were fingerprinted count as the environment token's (`legacy`).
     """
     with CRM_LOCKS_GUARD:
         lock = CRM_LOCKS.setdefault(account.id, threading.Lock())
@@ -721,15 +733,18 @@ def send_to_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draf
         existing = workflow.store.crm_sync(draft.id, draft.version)
         if existing:
             return existing
-        earlier = workflow.store.crm_syncs(account.id)
+        key = token_fingerprint(hubspot.token)
+        earlier = [item for item in workflow.store.crm_syncs(account.id)
+                   if item.account_key == key or (legacy and item.account_key is None)]
         sync = hubspot.sync(account, draft, earlier[0].company_id if earlier else None)
+        sync = sync.model_copy(update={"account_key": key})
         workflow.store.save_crm_sync(sync)
         return sync
 
 
-def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft) -> None:
+def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, draft: Draft, legacy: bool = True) -> None:
     try:
-        send_to_crm(hubspot, workflow, account, draft)
+        send_to_crm(hubspot, workflow, account, draft, legacy)
     except crm.CrmError:
         pass  # Recorded on the client and shown in Settings; the person can resend from the draft.
     except sqlite3.IntegrityError:
@@ -746,7 +761,7 @@ def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(cur
     if account is None:
         raise HTTPException(404, "Draft was not found.")
     try:
-        return send_to_crm(hubspot, workflow, account, draft)
+        return send_to_crm(hubspot, workflow, account, draft, hubspot is integrations_of(request).env_hubspot)
     except crm.CrmError as exc:
         raise HTTPException(409 if account.mode != "live" or draft.status != "approved" else 502, str(exc)) from exc
 

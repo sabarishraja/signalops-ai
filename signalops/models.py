@@ -320,6 +320,7 @@ class CrmSync(Record):
     company_created: bool
     note_id: str
     synced_at: str
+    account_key: str | None = None  # Fingerprint of the token used, so a company id is reused only in the same CRM.
 
 
 class AlertsRead(Record):
@@ -373,6 +374,7 @@ class Settings(Record):
     webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
     crm: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
     integrations_can_store: bool = False  # SIGNALOPS_SECRET_KEY is set, so a workspace can keep its own tokens.
+    integrations_need_reentry: bool = False  # Saved under another key: unreadable until saved again.
 
 
 class IntegrationsInput(Record):

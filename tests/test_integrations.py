@@ -6,7 +6,8 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from signalops import crm, notify
+from signalops import crm, integrations, notify
+from signalops.providers import parse_public_url
 from signalops.models import Alert, CrmSync
 from tests.test_api import checked
 from tests.test_notify import Recorder
@@ -24,6 +25,9 @@ def setup(tmp_path, monkeypatch):
         monkeypatch.setenv("HUBSPOT_TOKEN", env_token)
         recorder = Recorder()
         monkeypatch.setattr(notify.httpx, "post", recorder)
+        # No DNS in tests: check the URL's form (literal addresses, blocked suffixes) without resolving it.
+        monkeypatch.setattr(integrations, "resolve_public_url", parse_public_url)
+        monkeypatch.delenv("SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS", raising=False)
         from signalops.main import app
 
         return TestClient(app), recorder, tmp_path / "integrations.sqlite3"
@@ -189,3 +193,87 @@ def test_public_mode_has_no_integrations(setup, monkeypatch):
         assert client.put("/api/workspaces/default/integrations", json={"webhook_url": "https://x.example"}).status_code == 403
         assert checked(client.get("/api/settings"))["webhook"]["configured"] is False
     assert recorder.calls == []
+
+
+def test_a_rotated_key_leaves_the_workspace_usable_and_repairable(setup, monkeypatch):
+    client, recorder, _ = setup()
+    with client:
+        acme = workspace(client)
+        checked(client.put(f"/api/workspaces/{acme['id']}/integrations", json={"webhook_url": "https://hooks.example.com/acme"}))
+    monkeypatch.setenv("SIGNALOPS_SECRET_KEY", Fernet.generate_key().decode())  # Rotated without re-entering.
+    from signalops.main import app
+
+    with TestClient(app) as rotated:
+        header = {"X-SignalOps-Workspace": acme["id"]}
+        settings = checked(rotated.get("/api/settings", headers=header))
+        assert settings["integrations_need_reentry"] is True and settings["webhook"]["configured"] is False
+        approve_one(rotated, header)  # Approval works; nothing is sent while the values are unreadable.
+        repaired = checked(rotated.put(f"/api/workspaces/{acme['id']}/integrations",
+                                       json={"webhook_url": "https://hooks.example.com/acme-new"}))
+        assert repaired["needs_reentry"] is False and repaired["webhook"]["configured"] is True
+    assert recorder.calls == []
+
+
+def test_saved_webhooks_must_reach_a_public_address(setup, monkeypatch):
+    client, _, _ = setup()
+    with client:
+        acme = workspace(client)
+        url = f"/api/workspaces/{acme['id']}/integrations"
+        for target in ("https://127.0.0.1/hook", "https://169.254.169.254/latest", "https://10.0.0.5/x",
+                       "https://n8n.internal/webhook", "https://hooks.example.com:8443/x"):
+            refused = client.put(url, json={"webhook_url": target})
+            assert refused.status_code == 422, target
+            assert "public https address" in refused.json()["detail"]
+        monkeypatch.setenv("SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS", "1")
+        assert client.put(url, json={"webhook_url": "https://n8n.internal/webhook"}).status_code == 200
+
+
+def test_rejected_values_are_not_echoed(setup):
+    client, _, _ = setup()
+    with client:
+        acme = workspace(client)
+        token = "pat-" + "x" * 300
+        refused = client.put(f"/api/workspaces/{acme['id']}/integrations", json={"hubspot_token": token})
+    assert refused.status_code == 422
+    assert "pat-xxx" not in refused.text
+    assert refused.json()["detail"][0]["loc"][-1] == "hubspot_token"
+
+
+def test_default_workspace_can_sign_the_servers_webhook(setup):
+    client, recorder, _ = setup()
+    with client:
+        status = checked(client.put("/api/workspaces/default/integrations", json={"webhook_secret": "mine"}))
+        assert status["webhook"]["source"] == "environment" and status["webhook"]["secret_source"] == "workspace"
+        assert status["webhook"]["signed"] is True
+        approve_one(client)
+    assert recorder.calls[0]["url"] == "https://hooks.example.com/agency"
+    assert "X-SignalOps-Signature" in recorder.calls[0]["headers"]
+
+
+def test_company_ids_are_reused_only_in_the_same_hubspot_account(setup, monkeypatch):
+    client, _, _ = setup(env_token="pat-agency")
+    calls = []
+
+    def fake_sync(self, account, draft, company_id=None):
+        calls.append((self.token, company_id))
+        return CrmSync(draft_id=draft.id, version=draft.version, account_id=account.id,
+                       company_id="company-for-" + self.token, note_id="n", company_created=company_id is None,
+                       synced_at="2026-12-21T00:00:00+00:00")
+
+    monkeypatch.setattr(crm.HubSpot, "sync", fake_sync)
+    with client:
+        campaign = checked(client.post("/api/campaigns", json={"name": "Run", "account_limit": 1, "mode": "demo"}))
+        checked(client.post(f"/api/campaigns/{campaign['id']}/run"))
+        account = checked(client.get(f"/api/accounts?campaign_id={campaign['id']}"))[0]
+        drafts = checked(client.get(f"/api/accounts/{account['id']}"))["drafts"]
+        from signalops.main import app, send_to_crm
+
+        workflow = app.state.workflow
+        integ = app.state.integrations
+        record = workflow.store.account(account["id"])
+        first, second, third = (next(d for d in record.drafts if d.id == item["id"]) for item in drafts[:3])
+        send_to_crm(integ.hubspot("default"), workflow, record, first, True)
+        send_to_crm(integ.hubspot("default"), workflow, record, second, True)
+        checked(client.put("/api/workspaces/default/integrations", json={"hubspot_token": "pat-other"}))
+        send_to_crm(integ.hubspot("default"), workflow, record, third, False)
+    assert calls == [("pat-agency", None), ("pat-agency", "company-for-pat-agency"), ("pat-other", None)]

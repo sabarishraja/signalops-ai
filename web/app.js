@@ -467,11 +467,12 @@ async function runAction(action, value, trigger) {
       actionDialog('Reset demo data?','This restores the sample demo campaign and discards its draft edits and approvals.','Restore demo data','confirm-reset');
       return;
     case 'clear-integration': {
-      const body = value === 'webhook' ? { webhook_url: '', webhook_secret: '' } : { hubspot_token: '' };
+      const body = { webhook: { webhook_url: '', webhook_secret: '' }, secret: { webhook_secret: '' }, hubspot: { hubspot_token: '' } }[value];
+      if (!body) return;
       await api('/api/workspaces/' + encodeURIComponent(state.workspace) + '/integrations',{method:'PUT',body});
       await fetchBase();
       render();
-      notify(value === 'webhook' ? 'Webhook removed.' : 'HubSpot token removed.');
+      notify({ webhook: 'Webhook removed.', secret: 'Signing secret removed.', hubspot: 'HubSpot token removed.' }[value]);
       return;
     }
     case 'test-webhook': {

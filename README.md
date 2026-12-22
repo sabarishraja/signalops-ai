@@ -160,6 +160,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
 | `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
+| `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
 
 ### Send approved drafts to your stack
 
@@ -189,7 +190,12 @@ Create a key with:
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep the key stable. Tokens saved under one key can't be read with another.
+Keep the key stable. If it changes, saved values can't be read: Settings asks you to enter them again, and nothing is sent until you do.
+
+**Limits:**
+
+- **Public addresses only.** A webhook saved in the app must reach a public https address on port 443, because without accounts anyone who can open the app could otherwise aim deliveries at internal services. `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS=1` lifts this.
+- **The default workspace can't switch off the environment's values.** Clearing a saved value brings the environment variable back. To stop using one, unset the variable.
 
 ### Public demo mode
 

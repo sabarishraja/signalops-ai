@@ -118,7 +118,11 @@ def test_webhook_must_be_https(monkeypatch):
 def test_events_name_the_client_workspace(hooked, monkeypatch):
     from cryptography.fernet import Fernet
 
+    from signalops import integrations
+    from signalops.providers import parse_public_url
+
     monkeypatch.setenv("SIGNALOPS_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setattr(integrations, "resolve_public_url", parse_public_url)  # No DNS in tests.
     client, recorder = hooked()
     with client:
         approve_top(client)
