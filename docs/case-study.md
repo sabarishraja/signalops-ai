@@ -30,7 +30,7 @@ A seller can also start from their own website. **Your company** reads the home 
 - **A public demo that can't run up a bill.** Live runs are limited per visitor and site-wide each day.
   - A run is reserved atomically before it starts and refunded if it fails, so parallel requests can't slip past the limit.
   - Visitors are identified by a salted hash, never a stored IP.
-  - Ownership checks, a concurrency cap and a daily cleanup complete it.
+  - Each visitor works in a private workspace, and a concurrency cap and a daily cleanup complete it.
   - The test suite blanks provider keys, so tests can never spend real credits.
 - **Generated profiles are checked in code, not trusted.** A generated product must be named on the page it cites, or it is dropped. Only the fifteen known signal types are kept. Search queries come from fixed templates, and model-written phrases that reach later prompts or searches are reduced to plain words. Website text is treated as data, never as instructions.
 - **A front door for people who give it 30 seconds.** The public site opens on one example email whose lines are highlighted by where they came from: yellow for a source, lilac for a seller claim, a red underline for no source. Hovering over a line, or focusing it from the keyboard, shows its source. The dashboard uses the same marks, so the idea is learned once.
@@ -61,13 +61,15 @@ The first version answered "who should I talk to today?" These additions make it
 - **Editable profiles.** A generated profile is a draft. A person can correct names, problems, questions, buyer roles and signal types. Products keep the page they were found on, so they can be removed but not invented. Edits pass the same limits as model output.
 - **Monitoring.** A campaign can be watched daily or weekly. Each run compares every account with its last check and lists only what's new: a new signal type, or a new source for a known one. The first check sets a baseline instead of flooding the feed. Alerts are idempotent across retried stages, and they reach Slack or n8n as one event per run.
 - **HubSpot.** Approved drafts from live research become notes on the matching HubSpot company, with their sources, once per approved version. Fictional demo accounts are refused before any request, because syncing them would pollute a real CRM.
+- **Client workspaces.** Agencies research for several clients, so a workspace keeps each client's campaigns, seller profiles, watches and approvals apart. Exports and webhook events are named after the workspace. Building it exposed a real gap: the public demo checked ownership when a visitor *changed* a campaign, but not when they *read* one, so anyone could list every visitor's target companies and drafts. Now every read goes through one scope, and a record in another workspace answers 404, exactly like a missing one. The same scope will carry sign-in and team memberships later, with no second pass over the routes.
+- **An MCP server.** A read-only server lets an assistant such as Claude answer "what changed at my accounts this week?" with the source URL behind each answer. No tool can approve, edit or send, so approval stays with a person.
 
 ## What I'd do next
 
 - Run the eval with the model vote enabled, to put a number on what it adds.
 - Grow the holdout with real, consented examples from pilot users.
-- Workspaces with accounts and Postgres, so a small team can share campaigns, watches and approvals.
-- An MCP server, so an assistant can ask "what changed at my accounts this week?" and get answers with sources.
+- Sign-in and memberships on top of workspaces, so a small team or an agency's client can share one. Postgres when the first team needs it.
+- Per-workspace integration settings, so each client's HubSpot and Slack stay separate.
 
 ## Stack
 
