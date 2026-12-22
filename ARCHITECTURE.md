@@ -126,6 +126,16 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 `signalops/crm.py` sends an approved live draft to HubSpot as a note on the company that matches the account's domain, creating the company when none matches. The note body is escaped HTML with the draft, score, signal, line coverage and https source links. A `crm_syncs` table keyed by draft and version makes each send idempotent. Sync runs after the approval response, records its last status for Settings, and never blocks approval. Demo accounts and unapproved drafts are refused before any request, and public mode has no CRM client at all.
 
+### Per-workspace integrations
+
+`signalops/integrations.py` resolves the webhook and HubSpot client for a workspace.
+
+- **Storage:** a workspace's own values live in `workspace_integrations`, sealed with Fernet under `SIGNALOPS_SECRET_KEY`. The row cascades when the workspace is deleted.
+- **Which values apply:** the default workspace falls back field by field to the environment variables. Client workspaces never do.
+- **Clients:** they are cached per saved value, so the last delivery status survives between requests and a change applies at once.
+- **What the API returns:** hosts, flags, sources and statuses, never a token. Without a key, nothing can be saved (503).
+- **Monitoring:** alerts go to the webhook of the campaign's workspace.
+
 ## Monitoring
 
 `signalops/monitor.py` keeps a memory on each account: every evidence id each signal has cited (`signal_history`) and when the first check happened (`baseline_at`). The Buying Signal Detection stage calls `diff`, which returns alerts for new signal types and new sources and updates that memory. Alerts are written in the same transaction as the account, with ids derived from the run, account, signal and kind, so a retried stage cannot duplicate them. A `watches` table holds each watched campaign's interval and next check. The server ticks every minute, queues due watches through the normal `enqueue` path, and runs them in worker threads. A watch whose campaign is already running moves to its next interval. A full site waits for the next tick. Both tables cascade when a campaign is deleted, so public-mode cleanup covers them. After a run, alerts go to the operator's webhook as one `signals.new` event.

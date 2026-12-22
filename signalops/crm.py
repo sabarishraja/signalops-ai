@@ -74,7 +74,7 @@ class HubSpot:
         except httpx.HTTPError as exc:
             raise CrmError("HubSpot could not be reached. Try again later.") from exc
         if response.status_code == 401:
-            raise CrmError("HubSpot rejected the token. Check HUBSPOT_TOKEN.")
+            raise CrmError("HubSpot rejected the token. Check the workspace's HubSpot token or HUBSPOT_TOKEN.")
         if response.status_code == 403:
             raise CrmError("The HubSpot token lacks a scope. Give the private app company read and write access.")
         if response.status_code == 429:

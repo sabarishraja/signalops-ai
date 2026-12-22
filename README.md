@@ -159,6 +159,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
+| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
 
 ### Send approved drafts to your stack
 
@@ -174,6 +175,21 @@ Slack incoming-webhook URLs get a formatted message. Any other URL, such as n8n,
 ### Send approved drafts to HubSpot
 
 When `HUBSPOT_TOKEN` is set, every newly approved draft from **live research** is added to HubSpot. The company is found by domain, or created if it doesn't exist. The draft becomes a note on it, with the fit score, the strongest signal, line coverage and links to the cited sources. Each approved version is sent once, and **Send to HubSpot** in the Outreach Studio retries a failed sync. Demo accounts are fictional and are never sent. The token needs company read and write scopes. HubSpot is turned off in public demo mode. See [docs/integrations.md](docs/integrations.md#hubspot).
+
+### One set of integrations per client
+
+With `SIGNALOPS_SECRET_KEY` set, **Settings → Integrations** saves a webhook URL, a signing secret and a HubSpot token for the open workspace. They are encrypted in the database, and the app never shows them again: Settings shows only the webhook's host, whether it is signed, and the last delivery.
+
+- **The default workspace** uses its saved values and falls back to the variables above.
+- **Client workspaces never fall back,** so client B's approvals can't reach the agency's own Slack or HubSpot by accident.
+
+Create a key with:
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Keep the key stable. Tokens saved under one key can't be read with another.
 
 ### Public demo mode
 

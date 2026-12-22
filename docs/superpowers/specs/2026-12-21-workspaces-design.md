@@ -54,3 +54,20 @@ Date: 2026-12-21. Status: decided by the supervisor while the owner was away. Th
   - both see the sample
   - workspace management answers 403
 - **Browser:** create a client workspace, see it empty, create a campaign there, switch back and see the sample but not the new campaign.
+
+## Per-workspace integrations (Phase 3, step 4)
+
+Added the same day, after workspaces.
+
+- **What each workspace stores:**
+  - its own webhook URL, webhook signing secret and HubSpot private-app token
+  - kept in `workspace_integrations`, one row per workspace, which cascades with the workspace
+  - encrypted with Fernet under `SIGNALOPS_SECRET_KEY`
+- **Without a key,** nothing is stored. The API answers 503 and Settings explains how to create one. A database copied or backed up without the key reveals no tokens.
+- **Which settings apply:**
+  - The default workspace uses its saved value for each field, and falls back to the environment (`SIGNALOPS_WEBHOOK_URL`, `SIGNALOPS_WEBHOOK_SECRET`, `HUBSPOT_TOKEN`), as before.
+  - **Other workspaces never fall back to the environment.** An agency's client B must not post into the agency's Slack or write notes into its HubSpot by accident.
+- **The API never returns a secret.** It returns whether each one is set, the webhook's host, whether it is signed, where the value came from (`workspace` or `environment`), and the last delivery status.
+- **Updating:** a field that is omitted is kept, and an empty string clears it. Webhook URLs must use https.
+- **Public mode** keeps every integration off, and the endpoints answer 403.
+- **Monitoring alerts** go to the webhook of the campaign's workspace.

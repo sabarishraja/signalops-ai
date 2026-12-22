@@ -59,7 +59,8 @@ def serve(folder, extra):
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ | {
         "SIGNALOPS_DB": str(folder / "browser.sqlite3"),
-        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", **extra,
+        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", "HUBSPOT_TOKEN": "",
+        "SIGNALOPS_WEBHOOK_URL": "", "SIGNALOPS_SECRET_KEY": "P1ykmyJ4bS6rC4O9ZxQ3tWQf0n0b3Jq6l2lH7cGdKqY=", **extra,
     }
     with (folder / "server.log").open("w+", encoding="utf-8") as log:
         with subprocess.Popen(
@@ -289,7 +290,7 @@ def test_settings_shows_integrations(page):
     page.goto("/app#settings")
     panel = page.locator("section, article, div.panel").filter(has=page.get_by_role("heading", name="Integrations", exact=True)).first
     expect(panel).to_contain_text("Webhook")
-    expect(panel).to_contain_text("Not configured")
+    expect(panel).to_contain_text("Not connected")
     expect(panel).to_contain_text("SIGNALOPS_WEBHOOK_URL")
 
 
@@ -541,6 +542,36 @@ def test_two_tabs_stay_in_their_own_workspaces(page, website):
         link = page.get_by_role("dialog").get_by_role("link", name="Export approved CSV")
         expect(link).to_have_attribute("href", re.compile(r"workspace=default"))
         other.close()
+    finally:
+        with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
+            api.delete(f"/api/workspaces/{client['id']}")
+
+
+def test_client_workspace_saves_its_own_integrations(page, website):
+    base_url, _ = website
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
+        client = api.post("/api/workspaces", json={"name": "Integrations client"}).json()
+    try:
+        page.goto("/app#settings")
+        switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+        switch.click()
+        page.get_by_role("dialog").get_by_role("listitem").filter(has_text="Integrations client").get_by_role("button", name="Open").click()
+        expect(switch).to_contain_text("Integrations client")
+        expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+        page.locator('nav a[href="#settings"]').click()
+        form = page.locator("#integrations-form")
+        expect(form).to_contain_text("Client workspaces never use the server")
+        form.get_by_label("Webhook URL").fill("https://hooks.example.com/client-secret-path")
+        form.get_by_label("Webhook signing secret").fill("very-secret")
+        form.get_by_role("button", name="Save integrations").click()
+        panel = page.locator("div.panel, section").filter(has=page.get_by_role("heading", name="Integrations", exact=True)).first
+        expect(panel).to_contain_text("hooks.example.com · signed")
+        expect(panel).to_contain_text("Saved for this workspace")
+        expect(page.locator("body")).not_to_contain_text("client-secret-path")
+        expect(page.locator("#integrations-form").get_by_label("Webhook URL")).to_have_value("")
+        screenshot(page, "integrations.png")
+        page.get_by_role("button", name="Remove webhook").click()
+        expect(panel).to_contain_text("Not connected")
     finally:
         with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
             api.delete(f"/api/workspaces/{client['id']}")

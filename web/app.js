@@ -466,6 +466,14 @@ async function runAction(action, value, trigger) {
     case 'reset-demo':
       actionDialog('Reset demo data?','This restores the sample demo campaign and discards its draft edits and approvals.','Restore demo data','confirm-reset');
       return;
+    case 'clear-integration': {
+      const body = value === 'webhook' ? { webhook_url: '', webhook_secret: '' } : { hubspot_token: '' };
+      await api('/api/workspaces/' + encodeURIComponent(state.workspace) + '/integrations',{method:'PUT',body});
+      await fetchBase();
+      render();
+      notify(value === 'webhook' ? 'Webhook removed.' : 'HubSpot token removed.');
+      return;
+    }
     case 'test-webhook': {
       const result = await post('/api/integrations/webhook/test');
       await fetchBase();
@@ -616,6 +624,21 @@ document.addEventListener('submit',event => {
       const created = await post('/api/workspaces',{name});
       await switchWorkspace(created.id,'Created ' + created.name + '.');
     },event.submitter,document.getElementById('workspace-error'));
+  } else if (form.id === 'integrations-form') {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const body = {};
+    for (const key of ['webhook_url','webhook_secret','hubspot_token']) {
+      const value = String(fields.get(key) ?? '').trim();
+      if (value) body[key] = value;  // Empty means keep; removing is a separate button.
+    }
+    if (!Object.keys(body).length) { document.getElementById('integrations-error').textContent = 'Enter a value to save.'; return; }
+    void mutation(async () => {
+      await api('/api/workspaces/' + encodeURIComponent(state.workspace) + '/integrations',{method:'PUT',body});
+      await fetchBase();
+      render();
+      notify('Integrations saved for ' + currentWorkspace(state).name + '.');
+    },event.submitter,document.getElementById('integrations-error'));
   } else if (form.id === 'workspace-rename-form') {
     event.preventDefault();
     const name = new FormData(form).get('name');

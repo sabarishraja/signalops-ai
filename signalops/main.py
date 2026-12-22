@@ -25,8 +25,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
 from . import agents, crew, crm, monitor, notify, profiles, public
+from .integrations import Integrations, VaultMissing
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput, ResetResult,
+    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
+    IntegrationsInput, ResetResult,
     Run,
     SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
@@ -95,13 +97,14 @@ async def lifespan(app: FastAPI):
     workflow = load_workflow(config.max_concurrent)
     app.state.public = config
     app.state.workflow = workflow
-    # Visitors must not be able to post into the operator's Slack, so public mode has no webhook.
-    app.state.webhook = None if config.enabled else notify.Webhook.from_env()
-    # Nor into the operator's CRM.
-    app.state.crm = None if config.enabled else crm.HubSpot.from_env()
-    hook = app.state.webhook
-    if hook:
-        workflow.on_alerts = lambda campaign, alerts: deliver_alerts(hook, workflow, campaign, alerts)
+    # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
+    integrations = Integrations(workflow.store, config.enabled)
+    app.state.integrations = integrations
+    app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
+    app.state.crm = integrations.env_hubspot
+    if not config.enabled:
+        workflow.on_alerts = lambda campaign, alerts: deliver_alerts(
+            integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
     if not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
     tasks = [asyncio.create_task(watch_loop(workflow))]
@@ -112,7 +115,9 @@ async def lifespan(app: FastAPI):
         task.cancel()
 
 
-def deliver_alerts(hook: notify.Webhook, workflow: Workflow, campaign: Campaign, alerts: list[Alert]) -> None:
+def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Campaign, alerts: list[Alert]) -> None:
+    if hook is None:  # This campaign's workspace has no webhook.
+        return
     accounts = {item: account for item in {alert.account_id for alert in alerts}
                 if (account := workflow.store.account(item)) is not None}
     hook.send(notify.alerts_event(campaign.name, alerts, accounts, workflow.store.workspace(campaign.workspace_id)))
@@ -312,6 +317,38 @@ def rename_workspace(workspace_id: str, payload: WorkspaceInput, request: Reques
     return found
 
 
+def integrations_of(request: Request) -> Integrations:
+    return request.app.state.integrations
+
+
+def known_workspace(request: Request, workflow: Workflow, workspace_id: str) -> None:
+    no_public_workspaces(request)
+    if not workflow.store.has_workspace(workspace_id):
+        raise HTTPException(404, "Workspace was not found.")
+
+
+@app.get("/api/workspaces/{workspace_id}/integrations")
+def workspace_integrations(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> dict:
+    """Which integrations a workspace uses. Never a token or a secret."""
+    known_workspace(request, workflow, workspace_id)
+    return integrations_of(request).status(workspace_id)
+
+
+@app.put("/api/workspaces/{workspace_id}/integrations")
+def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, request: Request,
+                                workflow: Workflow = Depends(current)) -> dict:
+    known_workspace(request, workflow, workspace_id)
+    try:
+        integrations_of(request).save(workspace_id, payload.model_dump())
+    except VaultMissing as exc:
+        raise HTTPException(503, "Set SIGNALOPS_SECRET_KEY and restart to store tokens for a workspace. Create one "
+                                 'with: python -c "from cryptography.fernet import Fernet; '
+                                 'print(Fernet.generate_key().decode())"') from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return integrations_of(request).status(workspace_id)
+
+
 @app.delete("/api/workspaces/{workspace_id}", status_code=204)
 def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
     no_public_workspaces(request)
@@ -343,10 +380,9 @@ def public_status(request: Request, workflow: Workflow = Depends(current)) -> di
 
 @app.get("/api/settings")
 def settings(request: Request, workflow: Workflow = Depends(current)) -> Settings:
-    hook: notify.Webhook | None = request.app.state.webhook
+    status = integrations_of(request).status(scope_of(request).workspace_id)
     return Settings(
-        webhook=hook.status() if hook else {"configured": False, "last_status": None, "last_at": None},
-        crm=request.app.state.crm.status() if request.app.state.crm else {"configured": False, "last_status": None, "last_at": None},
+        webhook=status["webhook"], crm=status["hubspot"], integrations_can_store=status["can_store"],
         mode="demo", search_configured=bool(workflow.live.tavily_key),
         model_configured=bool(workflow.model), model=workflow.model.model if workflow.model else None,
         limits={
@@ -654,13 +690,14 @@ def approve_draft(
 ) -> Draft:
     prior = require_visible_draft(request, workflow, draft_id)
     draft = revise_draft(draft_id, workflow, "approve")
-    hook: notify.Webhook | None = request.app.state.webhook
+    workspace_id = scope_of(request).workspace_id
+    hook = integrations_of(request).webhook(workspace_id)
     if hook and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account:
-            workspace = workflow.store.workspace(scope_of(request).workspace_id)
+            workspace = workflow.store.workspace(workspace_id)
             background_tasks.add_task(hook.send, notify.draft_event(account, draft, workspace))
-    hubspot: crm.HubSpot | None = request.app.state.crm
+    hubspot = integrations_of(request).hubspot(workspace_id)
     if hubspot and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account and account.mode == "live":
@@ -701,9 +738,9 @@ def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, d
 
 @app.post("/api/drafts/{draft_id}/crm")
 def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> CrmSync:
-    hubspot: crm.HubSpot | None = request.app.state.crm
+    hubspot = integrations_of(request).hubspot(scope_of(request).workspace_id)
     if hubspot is None:
-        raise HTTPException(404, "HubSpot is not connected. Set HUBSPOT_TOKEN and restart.")
+        raise HTTPException(404, "HubSpot is not connected for this workspace. Add a token in Settings.")
     draft = require_visible_draft(request, workflow, draft_id)
     account = workflow.store.account(draft.account_id)
     if account is None:
@@ -722,9 +759,9 @@ def crm_syncs(account_id: str, request: Request, workflow: Workflow = Depends(cu
 
 @app.post("/api/integrations/webhook/test")
 def test_webhook(request: Request) -> dict[str, bool]:
-    hook: notify.Webhook | None = request.app.state.webhook
+    hook = integrations_of(request).webhook(scope_of(request).workspace_id)
     if hook is None:
-        raise HTTPException(404, "No webhook is configured. Set SIGNALOPS_WEBHOOK_URL and restart.")
+        raise HTTPException(404, "No webhook is configured for this workspace. Add one in Settings.")
     return {"delivered": hook.send({"event": "test", "at": now()})}
 
 

@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS crm_syncs (
     draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE, version INTEGER NOT NULL,
     account_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(draft_id, version)
 );
+CREATE TABLE IF NOT EXISTS workspace_integrations (
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, sealed TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     scheduled INTEGER NOT NULL, payload TEXT NOT NULL
@@ -182,6 +185,25 @@ class Store:
             connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
             connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
             return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
+
+    def integration(self, workspace_id: str) -> str | None:
+        """A workspace's integration settings, sealed (encrypted) by the caller."""
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT sealed FROM workspace_integrations WHERE workspace_id=?", (workspace_id,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def save_integration(self, workspace_id: str, sealed: str | None) -> None:
+        with self.connect(write=True) as connection:
+            if sealed is None:
+                connection.execute("DELETE FROM workspace_integrations WHERE workspace_id=?", (workspace_id,))
+            else:
+                connection.execute(
+                    "INSERT INTO workspace_integrations VALUES (?, ?) "
+                    "ON CONFLICT(workspace_id) DO UPDATE SET sealed=excluded.sealed",
+                    (workspace_id, sealed),
+                )
 
     def campaign_ids(self, workspace_id: str, include_sample: bool = False) -> set[str]:
         """Campaigns of one workspace, plus the shared sample when asked (public mode)."""

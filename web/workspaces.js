@@ -73,3 +73,44 @@ export function workspacePanel(state) {
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
     '</div>', { glyph: 'layers' });
 }
+
+const sourceText = { workspace: 'Saved for this workspace', environment: "From the server's environment" };
+
+function integrationState(item, kind) {
+  if (!item?.configured) return badge('pending', 'Not connected');
+  const detail = kind === 'webhook'
+    ? html(item.host ?? '') + (item.signed ? ' · signed' : '')
+    : '';
+  const last = item.last_status ? ' · last ' + (kind === 'webhook' ? 'delivery ' : 'sync ') + html(item.last_status) +
+    (item.last_error ? ': ' + html(item.last_error) : '') : '';
+  return badge('ready', 'Connected') + ' <span class="fine muted">' + [detail, html(sourceText[item.source] ?? '')].filter(Boolean).join(' · ') + last + '</span>';
+}
+
+export function integrationsPanel(state) {
+  const settings = state.settings;
+  const workspace = currentWorkspace(state);
+  if (state.public?.enabled) {
+    return panel('Integrations', '<div class="panel-body"><p class="muted fine">Webhooks and HubSpot are off in the public demo, ' +
+      "so visitors can't post into anyone's Slack or CRM. Self-host SignalOps to connect them.</p></div>", { glyph: 'link' });
+  }
+  const facts = '<dl class="facts-grid"><dt>Webhook</dt><dd>' + integrationState(settings.webhook, 'webhook') +
+    '</dd><dt>HubSpot</dt><dd>' + integrationState(settings.crm, 'hubspot') + '</dd></dl>' +
+    '<p class="muted fine">Approved drafts, with their sources and line coverage, go to the webhook: Slack, n8n, Zapier, Clay or any HTTPS endpoint. ' +
+    'Approved drafts from live research become notes on the matching HubSpot company. Monitoring changes go to the webhook too.</p>' +
+    (settings.webhook?.configured ? '<div>' + button('Send test', { action: 'test-webhook', icon: 'refresh' }) + '</div>' : '');
+  const scopeNote = workspace.id === 'default'
+    ? "This workspace uses the server's SIGNALOPS_WEBHOOK_URL and HUBSPOT_TOKEN unless you save its own below."
+    : "Client workspaces never use the server's own webhook or HubSpot token, so one client's drafts can't reach another's tools.";
+  const form = settings.integrations_can_store
+    ? '<form id="integrations-form" class="stack compact section-space"><p class="muted fine">' + html(scopeNote) + ' Saved tokens are encrypted and never shown again. Leave a field empty to keep it.</p>' +
+      '<label class="field"><span>Webhook URL</span><input name="webhook_url" type="url" inputmode="url" autocomplete="off" placeholder="https://hooks.slack.com/services/…" maxlength="500"></label>' +
+      '<label class="field"><span>Webhook signing secret</span><input name="webhook_secret" type="password" autocomplete="new-password" maxlength="200"></label>' +
+      '<label class="field"><span>HubSpot private-app token</span><input name="hubspot_token" type="password" autocomplete="new-password" maxlength="200" placeholder="pat-…"></label>' +
+      '<p class="form-error" id="integrations-error" role="alert"></p><div class="cluster">' +
+      button('Save integrations', { type: 'submit', style: 'primary', icon: 'check' }) +
+      (settings.webhook?.source === 'workspace' ? button('Remove webhook', { action: 'clear-integration', value: 'webhook', icon: 'close' }) : '') +
+      (settings.crm?.source === 'workspace' ? button('Remove HubSpot token', { action: 'clear-integration', value: 'hubspot', icon: 'close' }) : '') +
+      '</div></form>'
+    : '<p class="muted fine section-space">' + html(scopeNote) + ' To save a webhook or HubSpot token for each workspace, set SIGNALOPS_SECRET_KEY (a Fernet key) and restart.</p>';
+  return panel('Integrations', '<div class="panel-body">' + facts + form + '</div>', { glyph: 'link' });
+}

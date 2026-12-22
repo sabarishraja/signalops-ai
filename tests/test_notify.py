@@ -86,7 +86,7 @@ def test_failed_delivery_retries_once_and_never_blocks_approval(hooked):
         status = checked(client.get("/api/settings"))["webhook"]
     assert draft["status"] == "approved"
     assert len(recorder.calls) == 2
-    assert status == {"configured": True, "last_status": "failed", "last_at": status["last_at"]}
+    assert status["configured"] is True and status["last_status"] == "failed" and status["last_at"]
 
 
 def test_test_endpoint_and_settings_status(hooked):
@@ -115,7 +115,10 @@ def test_webhook_must_be_https(monkeypatch):
         notify.Webhook.from_env()
 
 
-def test_events_name_the_client_workspace(hooked):
+def test_events_name_the_client_workspace(hooked, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("SIGNALOPS_SECRET_KEY", Fernet.generate_key().decode())
     client, recorder = hooked()
     with client:
         approve_top(client)
@@ -125,7 +128,14 @@ def test_events_name_the_client_workspace(hooked):
         checked(client.post(f"/api/campaigns/{campaign['id']}/run", headers=header))
         account = checked(client.get("/api/accounts", headers=header))[0]
         draft = checked(client.get(f"/api/accounts/{account['id']}", headers=header))["drafts"][0]
+        # A client workspace has no webhook until it gets its own: the server's is the default workspace's.
+        checked(client.post(f"/api/drafts/{draft['id']}/approve", headers=header))
+        assert len(recorder.calls) == 1
+        checked(client.put(f"/api/workspaces/{workspace['id']}/integrations",
+                           json={"webhook_url": "https://hooks.example.com/acme"}))
+        checked(client.patch(f"/api/drafts/{draft['id']}", json={"body": draft["body"] + " Thanks."}, headers=header))
         checked(client.post(f"/api/drafts/{draft['id']}/approve", headers=header))
     assert recorder.calls[0]["body"]["workspace"] == {"id": "default", "name": "My workspace"}
+    assert recorder.calls[-1]["url"] == "https://hooks.example.com/acme"
     assert recorder.calls[-1]["body"]["workspace"] == {"id": workspace["id"], "name": "Acme Corp"}
     assert "· Acme Corp" in notify.slack_text(recorder.calls[-1]["body"])

@@ -372,3 +372,12 @@ class Settings(Record):
     signal_types: list[dict[str, str]] = Field(default_factory=list)
     webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
     crm: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
+    integrations_can_store: bool = False  # SIGNALOPS_SECRET_KEY is set, so a workspace can keep its own tokens.
+
+
+class IntegrationsInput(Record):
+    """Omitted (null) keeps a value; an empty string clears it."""
+
+    webhook_url: str | None = Field(default=None, max_length=500)
+    webhook_secret: str | None = Field(default=None, max_length=200)
+    hubspot_token: str | None = Field(default=None, max_length=200)
