@@ -515,3 +515,32 @@ def test_client_workspaces_keep_campaigns_apart(page):
     expect(switch).to_contain_text("My workspace")
     switch.click()
     expect(page.get_by_role("dialog").get_by_role("listitem")).to_have_count(1)
+
+
+def test_two_tabs_stay_in_their_own_workspaces(page, website):
+    base_url, _ = website
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
+        client = api.post("/api/workspaces", json={"name": "Tab client"}).json()
+        api.post("/api/campaigns", json={"name": "Tab client campaign"}, headers={"X-SignalOps-Workspace": client["id"]})
+    try:
+        page.goto("/app#campaigns")
+        expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+        with page.expect_popup() as opened:  # A second tab in the same browser, sharing its cookies.
+            page.evaluate("window.open('/app#campaigns')")
+        other = opened.value
+        switch = other.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+        switch.click()
+        other.get_by_role("dialog").get_by_role("listitem").filter(has_text="Tab client").get_by_role("button", name="Open").click()
+        expect(switch).to_contain_text("Tab client")
+        # The first tab still works in My workspace after the second tab switched.
+        page.locator('nav a[href="#accounts"]').click()
+        page.locator('nav a[href="#campaigns"]').click()
+        expect(page.locator("article.campaign-card").filter(has_text="Tab client campaign")).to_have_count(0)
+        expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+        page.locator("button[data-action=export]").click()
+        link = page.get_by_role("dialog").get_by_role("link", name="Export approved CSV")
+        expect(link).to_have_attribute("href", re.compile(r"workspace=default"))
+        other.close()
+    finally:
+        with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
+            api.delete(f"/api/workspaces/{client['id']}")

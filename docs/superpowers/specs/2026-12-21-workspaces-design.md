@@ -21,10 +21,11 @@ Date: 2026-12-21. Status: decided by the supervisor while the owner was away. Th
    - Visitors cannot create, rename, delete or switch workspaces, so the API answers 403.
    - The shared sample stays visible to everyone, as now.
 4. **Selecting a workspace:**
-   - The `X-SignalOps-Workspace` header (used by API clients and the MCP server) or the `signalops_workspace` cookie (set by the dashboard).
-   - With neither, it is `default`. An unknown id returns 404.
-   - A cookie keeps download links and exports in scope with no URL changes. Cross-site writes are already refused by `browser_boundary`.
-   - Public mode ignores both and always uses the visitor's workspace.
+   - In order: the `X-SignalOps-Workspace` header, then `?workspace=`, then the `signalops_workspace` cookie.
+   - The dashboard sends the header with every request and adds `?workspace=` to download links. API clients and the MCP server use the header.
+   - The cookie only remembers the last choice, so a new tab opens there. Each tab keeps its own workspace, so switching in one tab never moves another. A code review found that a cookie alone did exactly that.
+   - With none of the three, it is `default`. An unknown id returns 404.
+   - Public mode ignores all three and always uses the visitor's workspace. Visitors cannot add companies to the shared sample (403); editing and approving its drafts stays open so they can try the flow.
 5. **Every read is scoped.** A record outside the current workspace answers 404, exactly as if it did not exist. List endpoints return only the workspace's records.
 6. **Deleting a workspace:**
    - deletes its campaigns, whose cascades remove accounts, drafts, runs, steps, watches, alerts and CRM sync records

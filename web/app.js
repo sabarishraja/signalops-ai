@@ -3,7 +3,7 @@ import { accountPage, evidenceRecord, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
 import { companiesFromCsv } from './csv.js';
-import { currentWorkspace, storeWorkspace, storedWorkspace, workspaceSwitch, workspacesDialog } from './workspaces.js';
+import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceSwitch, workspacesDialog } from './workspaces.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -53,7 +53,7 @@ async function api(url, { method = 'GET', body } = {}) {
   try {
     response = await fetch(url,{
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers: { 'X-SignalOps-Workspace': activeWorkspace(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body)
     });
   } catch {
@@ -65,6 +65,11 @@ async function api(url, { method = 'GET', body } = {}) {
     const detail = data?.detail ?? data?.message;
     let message = response.status === 404 ? 'This record could not be found.' : 'The server could not complete this action.';
     if (typeof detail === 'string') message = detail;
+    if (response.status === 404 && typeof detail === 'string' && detail.startsWith('Workspace was not found')) {
+      // Deleted in another tab: fall back to the default workspace, and let the person retry there.
+      selectWorkspace('default');
+      message = 'That workspace no longer exists. Select Try again to open My workspace.';
+    }
     else if (Array.isArray(detail)) message = detail.map(issue => label(issue.loc?.at(-1) ?? 'input') + ' ' + issue.msg).join('. ');
     else if (detail?.message) message = detail.message;
     throw new Error(message);
@@ -203,12 +208,16 @@ function actionDialog(title, message, confirm, action, value) {
     button('Cancel',{action:'close-dialog'}) + button(confirm,{action,value,style:'danger'}) + '</div>');
 }
 
+function selectWorkspace(id) {
+  state.workspace = id;
+  setActiveWorkspace(id);
+  storeWorkspace(id);
+}
+
 async function fetchWorkspaces() {
   state.workspaces = await api('/api/workspaces');
-  const known = state.workspaces.some(item => item.id === state.workspace);
-  if (!known) state.workspace = state.workspaces[0]?.id ?? 'default';
-  // Public mode ignores the choice; locally, a workspace deleted elsewhere falls back to the default.
-  if (!state.public?.enabled && storedWorkspace() !== state.workspace) storeWorkspace(state.workspace);
+  // Public mode has one workspace per visitor; locally, a workspace deleted elsewhere falls back to the default.
+  if (!state.workspaces.some(item => item.id === state.workspace)) selectWorkspace(state.workspaces[0]?.id ?? 'default');
 }
 
 async function fetchBase() {
@@ -509,8 +518,7 @@ async function runAction(action, value, trigger) {
 }
 
 async function switchWorkspace(id, message = '') {
-  storeWorkspace(id);
-  state.workspace = id;
+  selectWorkspace(id);
   state.edits.clear();
   state.filters = defaultFilters();
   state.account = null;
@@ -753,7 +761,10 @@ setInterval(async () => {
   polling = true;
   try {
     const prior = state.runs[0]?.status;
-    [state.runs,state.accounts] = await Promise.all([api('/api/runs'),api('/api/accounts')]);
+    const workspace = state.workspace;
+    const [runs,accounts] = await Promise.all([api('/api/runs'),api('/api/accounts')]);
+    if (workspace !== state.workspace) return;  // Switched while this poll was in flight.
+    [state.runs,state.accounts] = [runs,accounts];
     const current = route();
     const completed = !state.runs.some(activeRun);
     if (completed) {

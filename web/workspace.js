@@ -1,5 +1,5 @@
 import { alert, badge, button, empty, html, icon, label, options, pageHead, panel, safeLink, when } from './ui.js';
-import { workspacePanel } from './workspaces.js';
+import { scopedUrl, workspacePanel } from './workspaces.js';
 import { watchControls } from './monitoring.js';
 
 export const pages = [
@@ -17,7 +17,9 @@ const channelName = channel => ({ email: 'Email', linkedin: 'LinkedIn', cold_cal
 const duration = ms => ms == null ? '—' : (ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s');
 
 export function anchor(text, href, glyph, style = 'secondary') {
-  return '<a class="button ' + style + '" href="' + html(href) + '">' + (glyph ? icon(glyph,16) : '') + html(text) + '</a>';
+  // API links (downloads) name this tab's workspace, since a plain link cannot send the header.
+  const target = href.startsWith('/api/') ? scopedUrl(href) : href;
+  return '<a class="button ' + style + '" href="' + html(target) + '">' + (glyph ? icon(glyph,16) : '') + html(text) + '</a>';
 }
 
 function companyMark(name) {

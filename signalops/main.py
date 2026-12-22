@@ -6,6 +6,7 @@ import logging
 import io
 import os
 import re
+import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -225,7 +226,9 @@ def scope_of(request: Request) -> Scope:
     if config.enabled:  # The header and cookie are ignored: a visitor has exactly one workspace.
         visitor = visitor_hash(request, config)
         return Scope(visitor_workspace(visitor), True, visitor)
-    chosen = request.headers.get(WORKSPACE_HEADER) or request.cookies.get(WORKSPACE_COOKIE) or DEFAULT_WORKSPACE
+    # Header first (each dashboard tab sends its own), then ?workspace= (download links), then the cookie (first load).
+    chosen = (request.headers.get(WORKSPACE_HEADER) or request.query_params.get("workspace")
+              or request.cookies.get(WORKSPACE_COOKIE) or DEFAULT_WORKSPACE)
     if chosen != DEFAULT_WORKSPACE and not current(request).store.has_workspace(chosen):
         raise HTTPException(404, "Workspace was not found. Choose another workspace.")
     return Scope(chosen, False)
@@ -450,6 +453,8 @@ def import_accounts(
 ) -> list[AccountSummary]:
     validate_inputs(payload.companies, payload.urls)
     target = get_campaign(campaign_id, request, workflow)
+    if target.is_sample and config_of(request).enabled:
+        raise HTTPException(403, "The sample is shared by every visitor. Create your own campaign to add companies.")
     if not payload.companies and not payload.urls:
         raise HTTPException(422, "Provide at least one company or URL.")
     with paid_action(request, workflow, target.mode == "live"), workflow.store.connect(write=True) as connection:
@@ -694,6 +699,8 @@ def background_crm(hubspot: crm.HubSpot, workflow: Workflow, account: Account, d
         send_to_crm(hubspot, workflow, account, draft)
     except crm.CrmError:
         pass  # Recorded on the client and shown in Settings; the person can resend from the draft.
+    except sqlite3.IntegrityError:
+        pass  # The draft's workspace was deleted while the note was being sent; there is nothing left to record.
 
 
 @app.post("/api/drafts/{draft_id}/crm")

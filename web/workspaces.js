@@ -1,7 +1,21 @@
 import { badge, button, html, icon, panel } from './ui.js';
 
-// The selected workspace travels as a cookie, so fetches and download links stay in scope without URL changes.
+// Each tab sends its own workspace with every request (a header, or ?workspace= on download links). The cookie only
+// remembers the last choice, so a new tab opens where you left off, and one tab switching never moves another.
 const COOKIE = 'signalops_workspace';
+let active = storedWorkspace();
+
+export function setActiveWorkspace(id) {
+  active = id;
+}
+
+export function activeWorkspace() {
+  return active;
+}
+
+export function scopedUrl(url) {
+  return url + (url.includes('?') ? '&' : '?') + 'workspace=' + encodeURIComponent(active);
+}
 
 export function storedWorkspace() {
   const match = document.cookie.split('; ').find(item => item.startsWith(COOKIE + '='));

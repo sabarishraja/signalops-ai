@@ -96,6 +96,9 @@ class Store:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(alerts)")}
             if "delivered" not in columns:  # Databases created before delivery was tracked.
                 connection.execute("ALTER TABLE alerts ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
+        # One transaction: a failure part way must not leave the new column without the visitor reassignment, or the
+        # next start would skip the migration and show visitors' campaigns in the default workspace.
+        with self.connect(write=True) as connection:
             self._migrate_workspaces(connection)
         for run in self.runs():
             if run.status in ("queued", "running"):

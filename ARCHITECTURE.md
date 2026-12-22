@@ -90,7 +90,7 @@ A workspace owns campaigns and generated seller profiles. Everything else (accou
 
 Each request resolves a `Scope` in `main.py`:
 
-- **Locally,** from the `X-SignalOps-Workspace` header, then the `signalops_workspace` cookie, then `default`. An unknown id is 404.
+- **Locally,** from the `X-SignalOps-Workspace` header (each dashboard tab sends its own), then `?workspace=` (download links), then the `signalops_workspace` cookie (the last choice, for a new tab), then `default`. An unknown id is 404. A campaign whose generated profile is missing from its workspace fails with a clear error instead of researching for another seller.
 - **In public mode,** from the visitor's hash (`visitor-` plus 24 hex characters). The header and cookie are ignored, and the sample stays visible to everyone.
 
 Every read filters by the scope's campaign ids, and every lookup of a single record outside the scope answers 404, so other workspaces' records are indistinguishable from missing ones. Deleting a workspace deletes its campaigns, whose foreign-key cascades remove the rest, and is refused while one of its runs is queued or running. Monitoring stays a single server-wide loop. There are no users or memberships yet: those arrive with sign-in.

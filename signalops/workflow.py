@@ -82,7 +82,11 @@ class Workflow:
         if campaign.seller_profile in self.sellers:
             return self.sellers[campaign.seller_profile]
         generated = self.store.seller_profile(campaign.seller_profile)
-        return generated[0] if generated else self.sellers["kong"]
+        if generated is None or generated[1] != campaign.workspace_id:
+            # Never research for another seller than the one chosen: say so and let the person fix the campaign.
+            raise ProviderError("This campaign's seller profile is missing from its workspace. "
+                                "Create a new campaign with a profile from this workspace.")
+        return generated[0]
 
     def provider(self, campaign: Campaign) -> ResearchProvider:
         if campaign.mode == "demo":

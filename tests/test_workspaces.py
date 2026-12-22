@@ -237,3 +237,142 @@ def test_public_visitor_has_one_fixed_workspace(public_client):
     sneaky = {**as_visitor("2.2.2.2"), **ws(listed[0]["id"])}
     assert campaign["id"] not in {item["id"] for item in public_client.get("/api/campaigns", headers=sneaky).json()}
     assert bob_workspace != listed[0]["id"]
+
+
+def test_query_parameter_selects_the_workspace_for_download_links(client):
+    acme = make_workspace(client)
+    campaign, _ = run_campaign(client, ws(acme["id"]))
+    client.cookies.set("signalops_workspace", "default")  # Another tab's last choice.
+    try:
+        rows = client.get(f"/api/export?format=json&approved_only=false&workspace={acme['id']}").json()
+        assert rows and {row["campaign_id"] for row in rows} == {campaign["id"]}
+    finally:
+        client.cookies.clear()
+
+
+def test_every_change_route_refuses_another_workspace(client):
+    from signalops.main import app
+
+    acme = make_workspace(client)
+    campaign, run = run_campaign(client, ws(acme["id"]))
+    account = client.get("/api/accounts", headers=ws(acme["id"])).json()[0]
+    draft = client.get(f"/api/accounts/{account['id']}", headers=ws(acme["id"])).json()["drafts"][0]
+    attempts = [
+        client.post(f"/api/campaigns/{campaign['id']}/import", json={"companies": ["northstar.example"]}),
+        client.post(f"/api/runs/{run['id']}/retry"),
+        client.post(f"/api/runs/{run['id']}/cancel"),
+        client.post(f"/api/drafts/{draft['id']}/regenerate"),
+        client.delete(f"/api/campaigns/{campaign['id']}/watch"),
+        client.post("/api/alerts/read", json={"campaign_id": campaign["id"]}),
+        client.get(f"/api/crm/syncs?account_id={account['id']}"),
+    ]
+    assert [item.status_code for item in attempts] == [404] * len(attempts)
+    assert client.get(f"/api/alerts?campaign_id={campaign['id']}").json() == []
+    assert client.get(f"/api/metrics?campaign_id={campaign['id']}").json()["accounts_discovered"] == 0
+    from signalops import monitor
+
+    app.state.workflow.store.save_watch(monitor.new_watch(campaign["id"], 24))
+    assert campaign["id"] not in {item["campaign_id"] for item in client.get("/api/watches").json()}
+    assert campaign["id"] in {item["campaign_id"] for item in client.get("/api/watches", headers=ws(acme["id"])).json()}
+
+
+def test_delete_removes_accounts_drafts_alerts_and_profiles(client):
+    from signalops.main import app
+    from signalops.sellers import load_sellers
+
+    store = app.state.workflow.store
+    acme = make_workspace(client)
+    profile = load_sellers(None)["lumen"].model_copy(update={"id": "acme-only", "name": "Acme only"})
+    store.save_seller_profile(profile, None, acme["id"])
+    campaign, _ = run_campaign(client, ws(acme["id"]))
+    account = client.get("/api/accounts", headers=ws(acme["id"])).json()[0]
+    draft_id = client.get(f"/api/accounts/{account['id']}", headers=ws(acme["id"])).json()["drafts"][0]["id"]
+    assert client.delete(f"/api/workspaces/{acme['id']}").status_code == 204
+    with store.connect() as connection:
+        assert store.read_account(connection, account["id"]) is None
+        assert store.read_draft(connection, draft_id) is None
+    assert store.alerts(campaign["id"]) == []
+    assert store.seller_profile("acme-only") is None
+
+
+def test_migration_is_one_transaction(tmp_path, monkeypatch):
+    path = tmp_path / "old.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript("""
+        CREATE TABLE campaigns (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL);
+        CREATE TABLE seller_profiles (id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL);
+    """)
+    connection.execute("INSERT INTO campaigns VALUES ('visited', '2026-12-01', 'demo', ?)", (json.dumps(
+        {"id": "visited", "name": "Visitor", "mode": "demo", "created_at": "2026-12-01", "owner": "cd" * 32}),))
+    connection.execute("INSERT INTO seller_profiles VALUES ('theirs', ?, '2026-12-01', '{}')", ("cd" * 32,))
+    connection.execute("INSERT INTO seller_profiles VALUES ('mine', NULL, '2026-12-01', '{}')")
+    connection.commit()
+    connection.close()
+
+    from signalops.store import Store
+
+    original = Store._migrate_workspaces
+
+    def fail_after(connection):
+        original(connection)
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(Store, "_migrate_workspaces", staticmethod(fail_after))
+    with pytest.raises(RuntimeError):
+        Store(path).initialize()
+    columns = {row[1] for row in sqlite3.connect(path).execute("PRAGMA table_info(campaigns)")}
+    assert "workspace_id" not in columns  # Rolled back with the rest, so the next start migrates again.
+
+    monkeypatch.setattr(Store, "_migrate_workspaces", staticmethod(original))
+    store = Store(path)
+    store.initialize()
+    assert store.campaign("visited").workspace_id == "visitor-" + "cd" * 12
+    rows = dict(sqlite3.connect(path).execute("SELECT id, workspace_id FROM seller_profiles").fetchall())
+    assert rows == {"theirs": "visitor-" + "cd" * 12, "mine": "default"}
+
+
+def test_campaign_with_a_profile_from_another_workspace_fails_clearly(client):
+    from signalops.main import app
+    from signalops.sellers import load_sellers
+
+    store = app.state.workflow.store
+    acme = make_workspace(client)
+    profile = load_sellers(None)["lumen"].model_copy(update={"id": "acme-profile", "name": "Acme profile"})
+    store.save_seller_profile(profile, None, acme["id"])
+    campaign = client.post("/api/campaigns", json={"name": "Right", "seller_profile": "acme-profile"},
+                           headers=ws(acme["id"])).json()
+    with store.connect(write=True) as connection:  # As an old database could have left it.
+        connection.execute("UPDATE seller_profiles SET workspace_id='default' WHERE id='acme-profile'")
+    run = client.post(f"/api/campaigns/{campaign['id']}/run", headers=ws(acme["id"])).json()
+    finished = client.get(f"/api/runs/{run['id']}", headers=ws(acme["id"])).json()
+    errors = [step["error"] for step in finished["steps"] if step.get("error")]
+    assert finished["status"] in ("failed", "partial")
+    assert any("seller profile is missing" in error for error in errors)
+
+
+def test_public_visitor_cannot_change_another_visitors_records(public_client):
+    alice, bob = as_visitor("1.1.1.1"), as_visitor("2.2.2.2")
+    campaign, run = run_campaign(public_client, alice, "Alice's targets")
+    account = next(item for item in public_client.get("/api/accounts", headers=alice).json()
+                   if item["campaign_id"] == campaign["id"])
+    draft = public_client.get(f"/api/accounts/{account['id']}", headers=alice).json()["drafts"][0]
+    attempts = [
+        public_client.post(f"/api/campaigns/{campaign['id']}/run", headers=bob),
+        public_client.post(f"/api/campaigns/{campaign['id']}/import", json={"companies": ["x.example"]}, headers=bob),
+        public_client.post(f"/api/runs/{run['id']}/retry", headers=bob),
+        public_client.post(f"/api/runs/{run['id']}/cancel", headers=bob),
+        public_client.patch(f"/api/drafts/{draft['id']}", json={"body": "Changed."}, headers=bob),
+        public_client.post(f"/api/drafts/{draft['id']}/approve", headers=bob),
+        public_client.post(f"/api/drafts/{draft['id']}/regenerate", headers=bob),
+        public_client.put(f"/api/campaigns/{campaign['id']}/watch", json={"interval_hours": 1}, headers=bob),
+    ]
+    assert [item.status_code for item in attempts] == [404] * len(attempts)
+
+
+def test_public_visitors_cannot_add_companies_to_the_shared_sample(public_client):
+    sample = next(item for item in public_client.get("/api/campaigns", headers=as_visitor("1.1.1.1")).json()
+                  if item["is_sample"])
+    response = public_client.post(f"/api/campaigns/{sample['id']}/import", json={"companies": ["x.example"]},
+                                  headers=as_visitor("1.1.1.1"))
+    assert response.status_code == 403
+    assert "shared" in response.json()["detail"]
