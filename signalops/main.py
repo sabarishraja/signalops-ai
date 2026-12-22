@@ -76,16 +76,12 @@ def seed_demo(workflow: Workflow, replace: bool = False) -> ResetResult:
     )
     run = Run(id=str(uuid4()), campaign_id=sample.id, status="queued", started_at=now())
     with workflow.store.connect(write=True) as connection:
-        if connection.execute(
-            "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
-            "WHERE runs.status IN ('queued', 'running') AND json_extract(campaigns.payload, '$.is_sample')=1"
-        ).fetchone():
+        if workflow.store.sample_is_running(connection):
             raise WorkflowConflict("Wait for the active sample run before preparing the sample.")
-        running = connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
-        if running >= workflow.max_concurrent:
+        if workflow.store.active_run_count(connection) >= workflow.max_concurrent:
             raise WorkflowConflict("Wait for the active campaign before preparing the sample.")
         if replace:
-            connection.execute("DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=1")
+            workflow.store.delete_sample(connection)
         workflow.store.insert_campaign(connection, sample)
         workflow.store.write_run(connection, run)
     workflow.execute(run.id)
@@ -767,14 +763,9 @@ def export(
 ) -> Response:
     store = workflow.store
     visible = visible_ids(request, workflow)
-    with store.connect() as connection:
-        connection.execute("BEGIN")
-        matches = connection.execute(
-            "SELECT id FROM accounts WHERE (? IS NULL OR campaign_id=?) AND (? IS NULL OR id=?)",
-            (campaign_id, campaign_id, account_id, account_id),
-        ).fetchall()
-        records = [record for row in matches if (record := store.read_account(connection, row[0])) is not None
-                   and record.campaign_id in visible]
+    with store.snapshot() as connection:
+        records = [record for item in store.account_ids(connection, campaign_id, account_id)
+                   if (record := store.read_account(connection, item)) is not None and record.campaign_id in visible]
     rows: list[dict[str, str | int | None]] = []
     for account in records:
         evidence_map = {item.id: item.url for item in account.evidence}

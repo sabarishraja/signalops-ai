@@ -53,7 +53,7 @@ Signed-in workspaces are exempt from the 24-hour cleanup. Anonymous visitors kee
 
 ## Order of work
 
-1. Store refactor: move dialect-specific SQL behind named methods. This changes no behavior and is covered by the current tests.
+1. Store refactor: move dialect-specific SQL behind named methods. This changes no behavior and is covered by the current tests. **Done 2026-12-21: every SQL statement now lives in `store.py`. `json_extract` (13 uses), `BEGIN IMMEDIATE`, `INSERT OR IGNORE`, `rowid` ordering and `PRAGMA` remain there, in one file, for a Postgres `Store` to replace.**
 2. Workspaces and memberships on SQLite, with the local install's implicit workspace. **Workspaces done 2026-12-21; memberships come with sign-in.**
 3. Sign-in (the chosen option), sessions, and roles: owner, member.
 4. Per-workspace secrets and integrations.

@@ -103,17 +103,14 @@ class Workflow:
                     self.live.require_discovery_input(campaign)
                 if self.active(connection, campaign_id):
                     raise WorkflowConflict("This campaign is already running. Wait or cancel it before starting it again.")
-                running = connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
-                if running >= self.max_concurrent:
+                if self.store.active_run_count(connection) >= self.max_concurrent:
                     raise SiteBusy("A campaign is already running. Wait or cancel it before starting another.")
                 if retry_id:
                     run = self.store.read_run(connection, retry_id)
                     if run is None:
                         raise KeyError(retry_id)
-                    latest = connection.execute(
-                        "SELECT id FROM runs WHERE campaign_id=? ORDER BY rowid DESC LIMIT 1", (campaign_id,)
-                    ).fetchone()
-                    if run.status not in ("failed", "partial", "cancelled") or latest[0] != retry_id:
+                    latest = self.store.latest_run_id(connection, campaign_id)
+                    if run.status not in ("failed", "partial", "cancelled") or latest != retry_id:
                         raise WorkflowConflict("Retry the latest failed or cancelled run, or start a new campaign run.")
                     run.status = "queued"
                     run.finished_at = None
@@ -136,13 +133,7 @@ class Workflow:
             return run
 
     def active(self, connection: sqlite3.Connection, campaign_id: str | None = None) -> bool:
-        if campaign_id is None:
-            row = connection.execute("SELECT 1 FROM runs WHERE status IN ('queued', 'running')").fetchone()
-        else:
-            row = connection.execute(
-                "SELECT 1 FROM runs WHERE campaign_id=? AND status IN ('queued', 'running')", (campaign_id,)
-            ).fetchone()
-        return row is not None
+        return self.store.has_active_run(connection, campaign_id)
 
     def execute(self, run_id: str) -> None:
         with self.store.connect(write=True) as connection:
@@ -283,7 +274,7 @@ class Workflow:
         return list(unique.values())
 
     def persist_candidates(self, connection: sqlite3.Connection, campaign: Campaign, candidates: list[Candidate]) -> int:
-        count = connection.execute("SELECT COUNT(*) FROM accounts WHERE campaign_id=?", (campaign.id,)).fetchone()[0]
+        count = self.store.account_count(connection, campaign.id)
         for item in candidates:
             account_id = identifier(campaign.id, item.domain)
             account = self.store.read_account(connection, account_id)

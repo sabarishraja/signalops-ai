@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Request
 
+from .store import Store
+
 if TYPE_CHECKING:
     from .workflow import Workflow
 
@@ -87,8 +89,7 @@ def today() -> str:
 
 
 def _used(connection: sqlite3.Connection, visitor: str) -> int:
-    row = connection.execute("SELECT count FROM usage WHERE day=? AND visitor=?", (today(), visitor)).fetchone()
-    return row[0] if row else 0
+    return Store.usage(connection, today(), visitor)
 
 
 def remaining(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> int:
@@ -115,9 +116,7 @@ def reserve(connection: sqlite3.Connection, config: PublicConfig, visitor: str) 
 def refund(connection: sqlite3.Connection, visitor: str) -> None:
     """Return a reserved live run after the action failed."""
     for key in (visitor, SITE):
-        connection.execute(
-            "UPDATE usage SET count=MAX(count-1, 0) WHERE day=? AND visitor=?", (today(), key),
-        )
+        Store.remove_usage(connection, today(), key)
 
 
 def reserve_campaign(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> None:
@@ -127,20 +126,12 @@ def reserve_campaign(connection: sqlite3.Connection, config: PublicConfig, visit
         raise LimitExceeded(
             f"You have created today's {config.campaign_daily} campaigns. Reuse one, or come back tomorrow."
         )
-    connection.execute(
-        "INSERT INTO usage (day, visitor, count) VALUES (?, ?, 1) "
-        "ON CONFLICT(day, visitor) DO UPDATE SET count=count+1",
-        (today(), key),
-    )
+    Store.add_usage(connection, today(), key)
 
 
 def charge(connection: sqlite3.Connection, visitor: str) -> None:
     for key in (visitor, SITE):
-        connection.execute(
-            "INSERT INTO usage (day, visitor, count) VALUES (?, ?, 1) "
-            "ON CONFLICT(day, visitor) DO UPDATE SET count=count+1",
-            (today(), key),
-        )
+        Store.add_usage(connection, today(), key)
 
 
 def cleanup(workflow: "Workflow", reseed: Callable[[], Any], now: datetime | None = None) -> int:
@@ -149,20 +140,8 @@ def cleanup(workflow: "Workflow", reseed: Callable[[], Any], now: datetime | Non
     cutoff = (moment - timedelta(hours=24)).isoformat()
     oldest_day = (moment - timedelta(days=2)).date().isoformat()
     with workflow.store.connect(write=True) as connection:
-        deleted = connection.execute(
-            "DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=0 AND created_at < ? "
-            "AND id NOT IN (SELECT campaign_id FROM runs WHERE status IN ('queued', 'running'))",
-            (cutoff,),
-        ).rowcount
-        connection.execute("DELETE FROM usage WHERE day < ?", (oldest_day,))
-        connection.execute(
-            "DELETE FROM seller_profiles WHERE created_at < ? "
-            "AND id NOT IN (SELECT json_extract(payload, '$.seller_profile') FROM campaigns)",
-            (cutoff,),
-        )
-        has_sample = connection.execute(
-            "SELECT 1 FROM campaigns WHERE json_extract(payload, '$.is_sample')=1"
-        ).fetchone()
+        deleted = workflow.store.delete_visitor_data(connection, cutoff, oldest_day)
+        has_sample = workflow.store.has_sample(connection)
     if not has_sample:
         reseed()
     return deleted

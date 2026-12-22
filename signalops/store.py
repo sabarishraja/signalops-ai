@@ -79,6 +79,13 @@ class Store:
         self.path = path
 
     @contextmanager
+    def snapshot(self) -> Iterator[sqlite3.Connection]:
+        """A read transaction: several reads see one consistent state."""
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            yield connection
+
+    @contextmanager
     def connect(self, write: bool = False) -> Iterator[sqlite3.Connection]:
         with closing(sqlite3.connect(self.path, timeout=8)) as connection, connection:
             connection.row_factory = sqlite3.Row
@@ -184,6 +191,86 @@ class Store:
                 (workspace_id, include_sample),
             )
             return {row[0] for row in rows}
+
+    # ---- Runs and accounts (inside a caller's transaction) ---------------------------------
+
+    @staticmethod
+    def active_run_count(connection: sqlite3.Connection) -> int:
+        return connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
+
+    @staticmethod
+    def has_active_run(connection: sqlite3.Connection, campaign_id: str | None = None) -> bool:
+        if campaign_id is None:
+            row = connection.execute("SELECT 1 FROM runs WHERE status IN ('queued', 'running')").fetchone()
+        else:
+            row = connection.execute(
+                "SELECT 1 FROM runs WHERE campaign_id=? AND status IN ('queued', 'running')", (campaign_id,)
+            ).fetchone()
+        return row is not None
+
+    @staticmethod
+    def sample_is_running(connection: sqlite3.Connection) -> bool:
+        return connection.execute(
+            "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
+            "WHERE runs.status IN ('queued', 'running') AND json_extract(campaigns.payload, '$.is_sample')=1"
+        ).fetchone() is not None
+
+    @staticmethod
+    def has_sample(connection: sqlite3.Connection) -> bool:
+        return connection.execute("SELECT 1 FROM campaigns WHERE json_extract(payload, '$.is_sample')=1").fetchone() is not None
+
+    @staticmethod
+    def delete_sample(connection: sqlite3.Connection) -> None:
+        connection.execute("DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=1")
+
+    @staticmethod
+    def account_count(connection: sqlite3.Connection, campaign_id: str) -> int:
+        return connection.execute("SELECT COUNT(*) FROM accounts WHERE campaign_id=?", (campaign_id,)).fetchone()[0]
+
+    @staticmethod
+    def account_ids(connection: sqlite3.Connection, campaign_id: str | None = None,
+                    account_id: str | None = None) -> list[str]:
+        rows = connection.execute(
+            "SELECT id FROM accounts WHERE (? IS NULL OR campaign_id=?) AND (? IS NULL OR id=?)",
+            (campaign_id, campaign_id, account_id, account_id),
+        )
+        return [row[0] for row in rows]
+
+    # ---- Public demo usage and cleanup ------------------------------------------------------
+
+    @staticmethod
+    def usage(connection: sqlite3.Connection, day: str, key: str) -> int:
+        row = connection.execute("SELECT count FROM usage WHERE day=? AND visitor=?", (day, key)).fetchone()
+        return row[0] if row else 0
+
+    @staticmethod
+    def add_usage(connection: sqlite3.Connection, day: str, key: str) -> None:
+        connection.execute(
+            "INSERT INTO usage (day, visitor, count) VALUES (?, ?, 1) "
+            "ON CONFLICT(day, visitor) DO UPDATE SET count=count+1",
+            (day, key),
+        )
+
+    @staticmethod
+    def remove_usage(connection: sqlite3.Connection, day: str, key: str) -> None:
+        connection.execute("UPDATE usage SET count=MAX(count-1, 0) WHERE day=? AND visitor=?", (day, key))
+
+    @staticmethod
+    def delete_visitor_data(connection: sqlite3.Connection, created_before: str, usage_before: str) -> int:
+        """Public mode: visitor campaigns and unused generated profiles older than the cutoff, and old usage rows.
+        Campaigns with a queued or running run are kept until it ends. Returns the number of campaigns deleted."""
+        deleted = connection.execute(
+            "DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=0 AND created_at < ? "
+            "AND id NOT IN (SELECT campaign_id FROM runs WHERE status IN ('queued', 'running'))",
+            (created_before,),
+        ).rowcount
+        connection.execute("DELETE FROM usage WHERE day < ?", (usage_before,))
+        connection.execute(
+            "DELETE FROM seller_profiles WHERE created_at < ? "
+            "AND id NOT IN (SELECT json_extract(payload, '$.seller_profile') FROM campaigns)",
+            (created_before,),
+        )
+        return deleted
 
     # ---- CRM -------------------------------------------------------------------------------
 
