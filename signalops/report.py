@@ -46,8 +46,8 @@ def account_section(account: Account) -> str:
     sources = {item.id: item for item in account.evidence}
     facts = [account.domain, account.industry, account.geography, account.size]
     signals = "".join(
-        f"<article class=\"signal\"><h4>{escape(signal.category)}</h4><p>{escape(signal.explanation)}</p><ul class=\"sources\">"
-        + "".join(source(sources[item]) for item in signal.evidence_ids if item in sources) + "</ul></article>"
+        f"<article class=\"signal\"><h4>{escape(signal.category)}</h4><ul class=\"sources\">"
+        + "".join(source(sources[item]) for item in signal.evidence_ids if item in sources) + f"</ul><p class=\"note\">What it may mean: {escape(signal.implication)}</p></article>"
         for signal in account.signals
     ) or "<p>No signal could be tied to a source, so none is claimed.</p>"
     fit = "".join(
@@ -55,7 +55,7 @@ def account_section(account: Account) -> str:
         + bullets(item.questions) for item in account.recommendations[:1]
     ) or "<p>No product fit is suggested from the available sources.</p>"
     roles = ", ".join(escape(item.role) for item in account.personas) or "Unknown"
-    action = f"<p>{escape(account.action.next_step)} {escape(account.action.reason)}</p>" if account.action else ""
+    action = f"<p><strong>{escape(account.action.next_step.rstrip('.'))}.</strong> {escape(account.action.reason)}</p>" if account.action else ""
     gaps = "<h4>What we could not confirm</h4>" + bullets(account.action.gaps) if account.action and account.action.gaps else ""
     approved = "".join(approved_draft(item) for item in account.drafts if item.status == "approved")
     waiting = sum(item.status == "pending" for item in account.drafts)
@@ -86,6 +86,9 @@ def render(campaign: Campaign, accounts: list[Account], prepared_for: str, selle
     )
     demo = ('<p class="demo">Simulated data: these companies and sources are fictional.</p>'
             if campaign.mode == "demo" else "")
+    unsourced = any(line.kind == "unsupported" for item in ranked for draft in item.drafts
+                    if draft.status == "approved" for line in draft.review.lines)
+    missing = ' <mark class="mark-no">No source found</mark>' if unsourced else ""
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">'
@@ -96,7 +99,7 @@ def render(campaign: Campaign, accounts: list[Account], prepared_for: str, selle
         f'<header class="cover"><p>{escape(prepared_for)}</p><h1>{escape(campaign.name)}</h1>'
         f"<p>{escape(campaign.objective)}</p><p>Seller: {escape(seller)} · Prepared {day(created)}</p>{demo}</header>{table}"
         '<p class="key"><mark class="mark-src">From a source</mark> <mark class="mark-sel">Seller claim</mark>'
-        " Unmarked lines are questions or framing. The fit score orders research and does not predict a purchase.</p>"
+        f"{missing} Unmarked lines are questions or framing. The fit score orders research and does not predict a purchase.</p>"
         + "".join(account_section(item) for item in ranked)
         + "<footer>Prepared with SignalOps AI, an independent project. Not affiliated with any vendor named here.</footer>"
         "</main></body></html>"

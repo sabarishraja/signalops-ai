@@ -130,3 +130,25 @@ def test_report_escapes_page_text_and_links_only_web_addresses(client):
 def test_queue_payload_is_plain_json(client):
     campaign_run(client)
     assert "signal_history" not in json.dumps(checked(client.get("/api/review")))
+
+
+def test_a_line_without_a_source_needs_explicit_acceptance(client):
+    account = approvable(client, campaign_run(client))
+    draft = next(item for item in account["drafts"] if item["channel"] == "email")
+    url = f"/api/drafts/{draft['id']}"
+    edited = checked(client.patch(url, json={"body": draft["body"] + "\n\nCongrats on closing your Series C!"}))
+    assert edited["review"]["status"] == "pass"  # The checker can be wrong, so this stays a warning, not a block.
+    refused = client.post(url + "/approve")
+    assert refused.status_code == 409 and "Congrats on closing your Series C!" in refused.json()["detail"]
+    assert detail(client, account["id"])["drafts"][0]["status"] == "pending"
+    assert checked(client.post(url + "/approve?accept_unsourced=true"))["status"] == "approved"
+    page = client.get(f"/api/campaigns/{account['campaign_id']}/report").text
+    assert '<mark class="mark-no">Congrats on closing your Series C!</mark>' in page and "No source found" in page
+
+
+def test_accepting_unsourced_lines_does_not_skip_other_checks(client):
+    account = approvable(client, campaign_run(client))
+    draft = next(item for item in account["drafts"] if item["channel"] == "email")
+    url = f"/api/drafts/{draft['id']}"
+    checked(client.patch(url, json={"body": draft["body"].split("\n", 1)[1]}))  # No subject: a critical issue.
+    assert client.post(url + "/approve?accept_unsourced=true").status_code == 409

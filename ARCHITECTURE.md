@@ -124,7 +124,7 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 ## Review, reports and exports
 
-- `GET /api/review` lists accounts in scope with pending drafts and their evidence. The dashboard shows one draft at a time and approves through the same `POST /api/drafts/{id}/approve` as the Studio, so checks and integrations behave the same.
+- `GET /api/review` lists accounts in scope with pending drafts and their evidence. The dashboard shows one draft at a time and approves through the same `POST /api/drafts/{id}/approve` as the Studio, so checks and integrations behave the same. Approval answers 409 while a line has no source, unless the request says `accept_unsourced=true`. The dashboard sends that only after a person confirms the exact lines. Critical issues can't be accepted.
 - `GET /api/campaigns/{id}/report` renders `signalops/report.py`: server-side HTML with every stored or model-written value escaped, and links only for real `http(s)` sources. It sits under `/api/` so it is never cached and accepts `?workspace=`.
 - `GET /api/export?format=sequencer` pivots approved drafts to one row per account. Contact fields are always empty.
 - `signalops/backup.py` uses SQLite's online backup through `Store.backup`, runs an integrity check, and only then prunes older copies.

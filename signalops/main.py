@@ -670,7 +670,8 @@ def campaign_report(campaign_id: str, request: Request, workflow: Workflow = Dep
     return HTMLResponse(report.render(campaign, found, workspace.name if workspace else "Account research", seller, now()))
 
 
-def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve"], body: str | None = None) -> Draft:
+def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve"], body: str | None = None,
+                 accept_unsourced: bool = False) -> Draft:
     store = workflow.store
     with store.connect(write=True) as connection:
         draft = store.read_draft(connection, draft_id)
@@ -693,6 +694,10 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
                 raise HTTPException(409, "Resolve verification issues and complete research before approval. " + " ".join(draft.review.issues))
             if draft.status == "approved":
                 return draft
+            # The checker can miss a real source, so an unsourced line is a warning. A person must accept it knowingly.
+            unsourced = [line.text for line in draft.review.lines if line.kind == "unsupported"]
+            if unsourced and not accept_unsourced:
+                raise HTTPException(409, "These lines have no source: " + " ".join(unsourced) + " Edit them, or accept them to approve.")
             draft.status = "approved"
             draft.approved_at = now()
         else:
@@ -722,10 +727,11 @@ def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Wo
 
 @app.post("/api/drafts/{draft_id}/approve")
 def approve_draft(
-    draft_id: str, request: Request, background_tasks: BackgroundTasks, workflow: Workflow = Depends(current),
+    draft_id: str, request: Request, background_tasks: BackgroundTasks, accept_unsourced: bool = False,
+    workflow: Workflow = Depends(current),
 ) -> Draft:
     prior = require_visible_draft(request, workflow, draft_id)
-    draft = revise_draft(draft_id, workflow, "approve")
+    draft = revise_draft(draft_id, workflow, "approve", accept_unsourced=accept_unsourced)
     workspace_id = scope_of(request).workspace_id
     hook = integrations_of(request).webhook(workspace_id)
     if hook and prior and prior.status != "approved" and draft.status == "approved":

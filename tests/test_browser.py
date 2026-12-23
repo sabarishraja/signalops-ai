@@ -618,3 +618,25 @@ def test_client_report_opens_from_a_campaign(page):
     expect(page.get_by_role("button", name="Print or save as PDF")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     screenshot(page, "client-report.png")
+
+
+def test_approving_an_unsourced_line_asks_first(page, website):
+    with httpx.Client(base_url=website[0], trust_env=False, timeout=10) as api:
+        campaign = api.post("/api/campaigns", json={"name": "Unsourced line", "mode": "demo", "account_limit": 1}).json()
+        api.post(f"/api/campaigns/{campaign['id']}/run")
+        for _ in range(100):
+            if api.get("/api/runs", params={"campaign_id": campaign["id"]}).json()[0]["status"] == "completed":
+                break
+            time.sleep(0.1)
+        row = api.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()[0]
+        draft = next(item for item in api.get(f"/api/accounts/{row['id']}").json()["drafts"] if item["channel"] == "linkedin")
+        api.patch(f"/api/drafts/{draft['id']}", json={"body": draft["body"] + " Congrats on closing your Series C!"})
+    page.goto(f"/app#outreach/{row['id']}?channel=linkedin")
+    expect(page.get_by_text("1 line without a source").first).to_be_visible()
+    page.get_by_role("button", name="Approve draft").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Congrats on closing your Series C!")
+    dialog.get_by_role("button", name="Go back").click()
+    page.get_by_role("button", name="Approve draft").click()
+    dialog.get_by_role("button", name="Approve anyway").click()
+    expect(page.locator(".studio-head")).to_contain_text("Approved")

@@ -121,7 +121,7 @@ function profilePanel(account) {
 function outreachSummary(account) {
   return panel('Outreach drafts','<div class="panel-body card-list">' + (account.drafts.length ? account.drafts.map(draft =>
     '<article class="record"><div class="record-head"><h3>' + html(channelLabel(draft.channel)) + '</h3><div class="cluster">' +
-      (draft.review ? badge(draft.review.status,draft.review.status === 'pass' ? 'Checks passed' : 'Needs review') : '') +
+      (draft.review ? reviewBadge(draft.review) : '') +
       badge(draft.status) + '</div></div><p class="muted break">' + html((draft.body ?? '').slice(0,180)) + ((draft.body?.length ?? 0) > 180 ? '…' : '') + '</p>' +
       '<div class="cluster">' + '<a class="link-small" href="' + path('outreach',account.id) + '?channel=' + encodeURIComponent(draft.channel) + '">Open ' + html(channelLabel(draft.channel)) + ' ' + icon('arrow',13) + '</a></div></article>').join('') :
     empty('No outreach drafts','Outreach drafts will appear once there is enough account evidence.','outreach')) + '</div>',{glyph:'outreach'});
@@ -156,6 +156,15 @@ export function accountPage(state, account) {
 
 const lineKinds = { evidence: 'Source', seller: 'Seller claim', ask: 'Question', unsupported: 'No source' };
 
+export const unsourced = review => (review?.lines ?? []).filter(line => line.kind === 'unsupported');
+
+/** One verdict for a review: a draft with an unsourced line never reads as simply passed. */
+export function reviewBadge(review) {
+  const count = unsourced(review).length;
+  if (review.status !== 'pass') return badge(review.status,'Needs attention');
+  return count ? badge('review',count + (count === 1 ? ' line' : ' lines') + ' without a source') : badge('pass','Checks passed');
+}
+
 /** Each line of a draft with its mark. `quotes` shows what the source says under the line, not just its topic. */
 export function draftLines(account, review, { quotes = false } = {}) {
   const lines = review.lines ?? [];
@@ -182,12 +191,11 @@ export function draftLines(account, review, { quotes = false } = {}) {
 function reviewPanel(account,draft) {
   const review = draft.review;
   if (!review) return panel('Quality verification','<div class="panel-body">' + empty('No quality review','Save the draft to run verification.','shield') + '</div>',{glyph:'shield'});
-  const passed = review.status === 'pass';
   const issues = (review.issues ?? []).map(formatText).filter(Boolean);
   const suggestions = (review.suggestions ?? []).map(formatText).filter(Boolean);
   return panel('Quality verification','<div class="panel-body stack compact"><div class="cluster">' +
-    badge(review.status,passed ? 'Checks passed' : 'Needs review') +
-    (review.score != null ? '<span class="strong fine">' + html(review.score) + ' / 100</span>' : '') + '</div>' +
+    reviewBadge(review) +
+    (review.score != null && !unsourced(review).length ? '<span class="strong fine">' + html(review.score) + ' / 100</span>' : '') + '</div>' +
     '<p class="fine muted">Automated checks flag common issues. Review the draft and open its evidence before approving.</p>' +
     (issues.length ? '<div class="fine"><h3>Issues</h3>' + list(issues) + '</div>' : '') +
     (suggestions.length ? '<div class="fine"><h3>Suggested corrections</h3>' + list(suggestions) + '</div>' : '') +

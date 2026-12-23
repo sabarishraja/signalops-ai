@@ -1,5 +1,5 @@
 import { alert, badge, button, empty, html, icon, label, options, panel } from './ui.js';
-import { accountPage, evidenceRecord, studioPage } from './account.js';
+import { accountPage, evidenceRecord, studioPage, unsourced } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
 import { companiesFromCsv } from './csv.js';
@@ -533,22 +533,32 @@ async function runAction(action, value, trigger) {
       moveReview(0);
       return;
     case 'review-approve':
-      state.reviewIndex = currentReview(state).index;  // The next draft moves into this place.
-      await post(draftUrl(value) + '/approve');
-      state.reviewId = '';
-      await fetchBase();
-      await refreshPage();
-      focusReview();
-      notify('Draft approved.');
-      return;
-    case 'approve-draft':
+    case 'approve-draft': {
       if (state.edits.has(value)) throw new Error('Save your edits before approving.');
-      await post(draftUrl(value) + '/approve');
-      await fetchBase();
-      await refreshPage();
-      notify('Draft approved locally.');
+      const drafts = route().page === 'review' ? state.review.flatMap(account => account.drafts) : state.account?.drafts ?? [];
+      const missing = unsourced(drafts.find(draft => draft.id === value)?.review);
+      if (!missing.length) { await approveDraft(value); return; }
+      showDialog('Approve without a source?','SignalOps found nothing that backs ' + (missing.length === 1 ? 'this line.' : 'these lines.') + ' Approve only if you know it is true.',
+        '<ul class="unsourced-lines">' + missing.map(line => '<li><mark class="mark-no">' + html(line.text) + '</mark></li>').join('') + '</ul><div class="dialog-actions">' +
+        button('Go back',{action:'close-dialog'}) + button('Approve anyway',{action:'approve-unsourced',value,style:'danger'}) + '</div>');
+      return;
+    }
+    case 'approve-unsourced':
+      dialog.close();
+      await approveDraft(value,true);
       return;
   }
+}
+
+async function approveDraft(id, acceptUnsourced = false) {
+  const queued = route().page === 'review';
+  if (queued) state.reviewIndex = currentReview(state).index;  // The next draft moves into this place.
+  await post(draftUrl(id) + '/approve' + (acceptUnsourced ? '?accept_unsourced=true' : ''));
+  if (queued) state.reviewId = '';
+  await fetchBase();
+  await refreshPage();
+  if (queued) focusReview();
+  notify('Draft approved.');
 }
 
 function focusReview() {

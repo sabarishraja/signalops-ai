@@ -45,5 +45,8 @@ footer {margin-top:48px; padding-top:14px; border-top:1px solid var(--line); fon
   .account {break-before:page; border-top:0; margin-top:0}
   .signal,.sources li,.approved-draft {break-inside:avoid}
   h2,h3,h4 {break-after:avoid}
-  mark {print-color-adjust:exact; -webkit-print-color-adjust:exact}
+  mark,.demo {print-color-adjust:exact; -webkit-print-color-adjust:exact}
+  /* Flat colours: some PDF viewers draw gradients as dark bands. */
+  .mark-src {background:var(--src)}
+  .mark-sel {background:var(--sel)}
 }

@@ -213,7 +213,7 @@ export function activityPage(state) {
             ((step.trace ?? []).length ? '<dt>Agents</dt><dd><ol class="agent-trace" data-testid="agent-trace">' +
               step.trace.map(message => '<li><strong>' + html(message.agent) + '</strong> ' + html(message.detail) + '</li>').join('') + '</ol></dd>' : '') +
             '</dl></details>';
-        }).join('') + '</div>' : '<p class="fine muted section-space">Waiting for workflow steps.</p>') + '</div>', {action:'<span class="cluster">' + (campaign?.mode ? badge(campaign.mode,campaign.mode === 'demo' ? 'Offline demo' : 'Live research') : '') +
+        }).join('') + '</div>' : '<p class="fine muted section-space">' + (activeRun(run) ? 'Waiting for the first stage.' : 'This run stopped before its first stage.') + '</p>') + '</div>', {action:'<span class="cluster">' + (campaign?.mode ? badge(campaign.mode,campaign.mode === 'demo' ? 'Offline demo' : 'Live research') : '') +
           '<span data-testid="run-status">' + badge(run.status) + '</span></span>',glyph:'activity'});
     }).join('') + '</div>' : '<div class="panel">' + empty('No agent runs yet','Run a campaign to see coordinated execution.','activity',anchor('View campaigns',path('campaigns'),'arrow')) + '</div>');
 }

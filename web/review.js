@@ -1,16 +1,16 @@
 import { badge, button, empty, html, icon, options, pageHead } from './ui.js';
-import { draftLines } from './account.js';
+import { draftLines, reviewBadge, unsourced } from './account.js';
 import { activeRun, anchor, channelLabel, path, scoreMark } from './workspace.js';
 
 const checks = [['','All waiting'],['ready','Checks passed'],['attention','Needs attention']];
 const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
-const passes = item => item.draft.review.status === 'pass';
+const clean = item => item.draft.review.status === 'pass' && !unsourced(item.draft.review).length;
 
 /** Every waiting draft that matches the filters, best account first. */
 export function reviewItems(state) {
   const { checks: wanted = '', channel = '' } = state.reviewFilters;
   return state.review.flatMap(account => account.drafts.map(draft => ({ account, draft })))
-    .filter(item => (!channel || item.draft.channel === channel) && (!wanted || passes(item) === (wanted === 'ready')));
+    .filter(item => (!channel || item.draft.channel === channel) && (!wanted || clean(item) === (wanted === 'ready')));
 }
 
 /** The draft on screen. When it leaves the queue, the one that took its place is next. */
@@ -37,7 +37,7 @@ function reviewCard(state, { items, index, item }) {
     '<h2 id="review-title" tabindex="-1">' + html(channelLabel(draft.channel)) + ' to <a href="' + path('account',account.id) + '">' + html(account.name) + '</a></h2>' +
     '</div><div class="cluster">' + scoreMark(account.score) +
     (account.mode === 'demo' ? badge('demo','Simulated account') : badge('live','Live research')) +
-    badge(draft.review.status,passes(item) ? 'Checks passed' : 'Needs attention') + '</div></header>' +
+    reviewBadge(draft.review) + '</div></header>' +
     (issues.length ? '<div class="review-issues">' + icon('alert',17) + '<ul>' + issues.map(issue => '<li>' + html(issue) + '</li>').join('') + '</ul></div>' : '') +
     '<div class="review-body">' + (draftLines(account,draft.review,{quotes:true}) || '<p class="line-text">' + html(draft.body) + '</p>') + '</div>' +
     (running ? '<p class="fine muted review-wait">This campaign is running. Approve after it finishes.</p>' : '') +
@@ -45,7 +45,7 @@ function reviewCard(state, { items, index, item }) {
     button('Back',{action:'review-back',icon:'back',disabled:index === 0}) +
     button('Skip',{action:'review-skip',disabled:index >= items.length - 1}) + '</div><div class="cluster">' +
     anchor('Edit in Studio',path('outreach',account.id) + '?channel=' + encodeURIComponent(draft.channel),'edit') +
-    button('Approve and next',{action:'review-approve',value:draft.id,style:'primary',icon:'check',disabled:running || !passes(item)}) +
+    button('Approve and next',{action:'review-approve',value:draft.id,style:'primary',icon:'check',disabled:running || draft.review.status !== 'pass'}) +
     '</div></footer></article>';
 }
 
