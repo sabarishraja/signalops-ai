@@ -156,7 +156,8 @@ export function accountPage(state, account) {
 
 const lineKinds = { evidence: 'Source', seller: 'Seller claim', ask: 'Question', unsupported: 'No source' };
 
-function draftLines(account, review) {
+/** Each line of a draft with its mark. `quotes` shows what the source says under the line, not just its topic. */
+export function draftLines(account, review, { quotes = false } = {}) {
   const lines = review.lines ?? [];
   if (!lines.length) return '';
   const claims = lines.filter(line => line.kind !== 'ask');
@@ -168,11 +169,13 @@ function draftLines(account, review) {
       const number = account.evidence.findIndex(item => String(item.id) === String(line.evidence_id)) + 1;
       const source = kind === 'evidence' && number
         ? '<button type="button" class="evidence-link source-note" data-action="show-evidence" aria-label="Open source ' + number + '" data-value="' + html(account.id + '~' + line.evidence_id) + '"><span class="source-number">' + number + '</span>Open</button>' : '';
+      const quote = quotes && kind === 'evidence' && number ? '“' + account.evidence[number - 1].excerpt + '”' : '';
+      const note = quote || (kind === 'ask' ? '' : line.note);
       const name = kind === 'ask' && !line.text.trim().endsWith('?') ? 'Framing' : lineKinds[kind];
       const mark = {evidence:'mark-src',seller:'mark-sel',unsupported:'mark-no'}[kind];
       const text = mark ? '<mark class="' + mark + '">' + html(line.text) + '</mark>' : html(line.text);
       return '<li class="draft-line line-' + kind + '" data-testid="draft-line"><span class="line-kind">' + name + '</span>' +
-        '<span class="line-text">' + text + (line.note && kind !== 'ask' ? '<small>' + html(line.note) + '</small>' : '') + '</span>' + source + '</li>';
+        '<span class="line-text">' + text + (note ? '<small' + (quote ? ' class="line-quote"' : '') + '>' + html(note) + '</small>' : '') + '</span>' + source + '</li>';
     }).join('') + '</ol></div>';
 }
 

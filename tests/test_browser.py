@@ -454,7 +454,7 @@ def test_watch_a_campaign_and_review_changes(page, website):
     page.go_back()
 
     page.get_by_role("button", name="Mark all read").click()
-    expect(page.locator(".nav-count")).to_have_count(0)
+    expect(page.locator('nav a[href="#monitoring"] .nav-count')).to_have_count(0)
     expect(page.get_by_test_id("alert").filter(has_text="Unread")).to_have_count(0)
 
 
@@ -576,3 +576,45 @@ def test_client_workspace_saves_its_own_integrations(page, website):
     finally:
         with httpx.Client(base_url=base_url, trust_env=False, timeout=10) as api:
             api.delete(f"/api/workspaces/{client['id']}")
+
+
+def test_review_queue_approves_and_moves_on(page):
+    page.goto("/app#review")
+    card = page.get_by_test_id("review-draft")
+    expect(card).to_be_visible()
+    expect(card.get_by_test_id("draft-line").first).to_be_visible()
+    expect(card.locator(".line-quote").first).to_contain_text("“")  # What the source says, without a click.
+    screenshot(page, "review-queue.png")
+    first = card.get_attribute("data-draft-id")
+    page.get_by_role("button", name="Skip", exact=True).click()
+    expect(card).not_to_have_attribute("data-draft-id", first)
+    page.get_by_role("button", name="Back", exact=True).click()
+    expect(card).to_have_attribute("data-draft-id", first)
+    page.get_by_label("Checks").select_option("ready")
+    current = card.get_attribute("data-draft-id")
+    page.get_by_role("button", name="Approve and next", exact=True).click()
+    expect(card).not_to_have_attribute("data-draft-id", current)
+    expect(page.locator("#review-title")).to_be_focused()
+    card.locator('button[data-action="show-evidence"]').first.click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    page.keyboard.press("Escape")
+    channel = card.get_attribute("data-channel")
+    page.get_by_role("link", name="Edit in Studio").click()
+    expect(page.locator(f"#studio-tab-{channel}")).to_have_attribute("aria-selected", "true")
+
+
+def test_review_queue_fits_a_phone(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/app#review")
+    expect(page.get_by_test_id("review-draft")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    screenshot(page, "review-queue-mobile.png")
+
+
+def test_client_report_opens_from_a_campaign(page):
+    page.goto("/app#campaigns")
+    page.get_by_role("link", name="Client report").first.click()
+    expect(page.get_by_role("heading", level=1)).to_be_visible()
+    expect(page.get_by_role("button", name="Print or save as PDF")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    screenshot(page, "client-report.png")

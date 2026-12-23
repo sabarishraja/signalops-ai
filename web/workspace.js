@@ -5,7 +5,7 @@ import { watchControls } from './monitoring.js';
 export const pages = [
   ['overview', 'Overview', 'overview'], ['company', 'Your company', 'company'], ['campaigns', 'Campaigns', 'campaigns'],
   ['accounts', 'Accounts', 'accounts'], ['signals', 'Buying Signals', 'signals'], ['monitoring', 'Monitoring', 'bell'],
-  ['outreach', 'Outreach Studio', 'outreach'], ['activity', 'Agent Activity', 'activity'],
+  ['review', 'Review queue', 'shield'], ['outreach', 'Outreach Studio', 'outreach'], ['activity', 'Agent Activity', 'activity'],
   ['settings', 'Settings', 'settings']
 ];
 
@@ -129,7 +129,8 @@ export function campaignsPage(state) {
         (campaign.objective ? '<p>' + html(campaign.objective) + '</p>' : '') + '<div class="cluster muted fine">' +
         [seller?.name,campaign.industry,campaign.geography,campaign.company_size,focus].filter(Boolean).map(item => '<span>' + html(item) + '</span>').join('<span aria-hidden="true">·</span>') +
         '</div><div class="campaign-card-footer"><span class="fine muted">' + accountCount + ' accounts · Limit ' + html(campaign.account_limit) + '</span><div class="row-actions">' +
-        anchor('View accounts',path('accounts') + '?campaign=' + encodeURIComponent(campaign.id),'accounts') + watching.button +
+        anchor('View accounts',path('accounts') + '?campaign=' + encodeURIComponent(campaign.id),'accounts') +
+        (accountCount ? anchor('Client report','/api/campaigns/' + encodeURIComponent(campaign.id) + '/report','source') : '') + watching.button +
         (campaign.mode === 'live' ? button('Add research sources',{action:'add-research-sources',value:campaign.id,icon:'source',disabled:activeRun(run)}) : '') +
         button(run && activeRun(run) ? 'Campaign running' : 'Run campaign',{action:'run-campaign',value:campaign.id,icon:'play',style:'primary',disabled:active || missingLiveSources(campaign,state.settings)}) +
         '</div></div></article>';

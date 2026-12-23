@@ -280,6 +280,20 @@ class Account(AccountSummary):
 AlertKind = Literal["new_signal", "new_source"]
 
 
+class ReviewAccount(Record):
+    """An account with drafts waiting for a person, and the sources needed to judge them."""
+
+    id: str
+    campaign_id: str
+    name: str
+    domain: str
+    mode: Mode
+    score: int
+    priority: Literal["high", "medium", "low"]
+    evidence: list[Evidence]
+    drafts: list[Draft]
+
+
 class Alert(Record):
     """Something a watched account did not have at the previous check."""
 

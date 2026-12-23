@@ -102,6 +102,19 @@
   .edit-persona {margin-top:10px}
   .edit-persona summary {cursor:pointer; font-size:.84rem; font-weight:680}
   .edit-persona .form-grid {margin-top:8px}
+  .review-filters {display:flex; flex-wrap:wrap; gap:12px; margin-bottom:14px}
+  .review-card {max-width:900px}
+  .review-head {display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; padding:20px 22px 12px}
+  .review-head h2 {font-size:1.35rem; margin:3px 0 4px}
+  .review-head h2:focus-visible {outline-offset:5px}
+  .review-issues {display:flex; gap:9px; margin:0 22px 8px; padding:10px 12px; border-radius:8px; background:var(--warn-wash); color:var(--warn-ink); font-size:.86rem}
+  .review-issues ul {margin:0; padding:0; list-style:none}
+  .line-quote {max-width:68ch; line-height:1.5; font-size:.84rem}
+  .draft-line .source-note {justify-self:start}
+  .review-body {padding:0 22px 12px}
+  .review-body h3 {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+  .review-wait {padding:0 22px 10px}
+  .review-actions {position:sticky; bottom:0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; padding:13px 22px; background:var(--paper); border-top:1px solid var(--light); border-radius:0 0 8px 8px}
   .agent-trace {margin:0; padding-left:18px; display:grid; gap:4px}
   .agent-trace strong {margin-right:4px}
   @media (max-width:640px) {.draft-line {grid-template-columns:1fr}}
@@ -296,6 +309,12 @@
     .hero-side {display:none}
     .hero-copy {padding:17px}
     .page-head {align-items:flex-start; flex-direction:column}
+    .review-filters {display:grid; grid-template-columns:1fr 1fr}
+    .review-head,.review-body,.review-actions {padding-inline:15px}
+    .review-actions,.review-actions .cluster {flex-wrap:nowrap}
+    .review-actions {gap:6px}
+    .review-actions .button {padding-inline:9px}
+    .review-actions svg {display:none}
     .page-actions {justify-content:flex-start}
     .metric-grid {gap:7px}
     .metric {padding:8px}

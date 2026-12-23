@@ -25,7 +25,7 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **No source:** nothing backs the line.
 
    Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
-6. **Review and export.** Edit, approve and export approved drafts as CSV or JSON for your CRM or sequencer.
+6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first, with the source's words under each sourced line. Approve, skip, or open the draft in the Outreach Studio to edit it. There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
 
 Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
 
@@ -48,6 +48,15 @@ The dev set was used while fixing the rules. The holdout was written afterwards 
 - **What the rules wrongly count:** another company's launch, a reversed project from years ago, and a prompt-injection line. Timing rules also skip copy addressed to the reader ("secure your seed funding") and claims about a vendor's own customers.
 
 That's why every signal links to its source and a person approves every draft. To measure the model vote with your own key, run `python -m signalops.evals --model`. Reports are saved in `evals/results/`.
+
+## Exports and client reports
+
+**Export** in the top bar offers:
+
+- **Approved drafts** as CSV or JSON, one row per draft.
+- **A sequencer file,** one row per account, with separate subject and body columns for the email and follow-up, plus the LinkedIn message. It holds approved drafts only. The contact name and email columns are empty: add them from your own data, because SignalOps doesn't guess people.
+
+**Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the next step, what could not be confirmed, and the approved drafts. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
 
 ## Seller profiles
 
@@ -224,6 +233,17 @@ Before you share the link, check that `/api/health` returns `ok` and that one li
 
 **Deploy on merge (optional):** `.github/workflows/deploy.yml` deploys after CI passes on `main` and then checks `/api/health`. It does nothing until you add a repository secret named `FLY_API_TOKEN`, which you can create with `fly tokens create deploy --app signalops`.
 
+## Back up the database
+
+```powershell
+.\.venv\Scripts\python.exe -m signalops.backup                    # into data/backups, keeps the newest 7
+.\.venv\Scripts\python.exe -m signalops.backup D:\backups --keep 30
+```
+
+It is safe while the app is running. Each copy is checked before older ones are removed, and only files it named itself are ever removed. To restore, stop the app, delete `signalops.sqlite3-wal` and `signalops.sqlite3-shm` beside the database, and put the backup in place of `signalops.sqlite3`. Saved integration tokens stay encrypted in the copy, so keep `SIGNALOPS_SECRET_KEY` too.
+
+On Fly.io, `fly ssh console -C "python -m signalops.backup"` writes to the same volume as the database. Download the file with `fly ssh sftp get`, because a copy on the same volume doesn't protect against losing the volume.
+
 ## Development
 
 ```powershell
@@ -242,7 +262,7 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Sources:** live research sees only accessible public pages. It can miss pages rendered with JavaScript or blocked to crawlers, and public claims may be outdated.
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
-- **Generated profiles:** a profile reflects only what the website says, and it is limited to the ten technical signal types. Review it before running a campaign.
-- **Not built yet:** sign-in and shared workspaces for teams, per-workspace integration settings, and sending. Sending is deliberately left to your sequencer.
+- **Generated profiles:** a profile reflects only what the website says, and it can only use the fifteen known signal types. Review it before running a campaign.
+- **Not built yet:** sign-in and shared workspaces for teams, and sending. Sending is deliberately left to your sequencer.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

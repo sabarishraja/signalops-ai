@@ -14,7 +14,7 @@ SignalOps researches target accounts from public sources and finds buying signal
 | --- | --- |
 | Discovery | Candidate companies from filters, a list of names, or URLs. Publishers, big tech and the seller's own competitors are excluded. |
 | Research | Dated source records with excerpts and retrieval times |
-| Signals | Ten signal types. Rules match explicit statements; an optional model vote must quote the source verbatim. |
+| Signals | Fifteen signal types, ten technical and five about timing. Rules match explicit statements; an optional model vote must quote the source verbatim. |
 | Product and persona | Seller-profile products with a problem hypothesis, a discovery question, a disqualifier and buyer roles |
 | **Agent crew** | A Writer agent drafts. An independent Fact-checker attributes every line. Flagged lines go back for one revision. |
 | Prioritization | A six-part score with its reasons shown |
@@ -64,12 +64,14 @@ The first version answered "who should I talk to today?" These additions make it
 - **Client workspaces.** Agencies research for several clients, so a workspace keeps each client's campaigns, seller profiles, watches and approvals apart. Exports and webhook events are named after the workspace. Building it exposed a real gap: the public demo checked ownership when a visitor *changed* a campaign, but not when they *read* one, so anyone could list every visitor's target companies and drafts. Now every read goes through one scope, and a record in another workspace answers 404, exactly like a missing one. The same scope will carry sign-in and team memberships later, with no second pass over the routes.
 - **An MCP server.** A read-only server lets an assistant such as Claude answer "what changed at my accounts this week?" with the source URL behind each answer. No tool can approve, edit or send, so approval stays with a person.
 
+- **A review queue and a client report.** One campaign can produce 72 drafts, and approving each meant opening it. The queue shows one at a time with the source's words under each line. I left out bulk approval, because a person reading every draft is the promise. The report gives an agency something to hand its client: every finding quoted and dated, and drafts nobody has approved left out.
+- **Separate integrations per client.** Each workspace keeps its own encrypted webhook and HubSpot token, and never falls back to the agency's.
+
 ## What I'd do next
 
 - Run the eval with the model vote enabled, to put a number on what it adds.
 - Grow the holdout with real, consented examples from pilot users.
 - Sign-in and memberships on top of workspaces, so a small team or an agency's client can share one. Postgres when the first team needs it.
-- Per-workspace integration settings, so each client's HubSpot and Slack stay separate.
 
 ## Stack
 

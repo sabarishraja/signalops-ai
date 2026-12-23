@@ -3,6 +3,7 @@ import { accountPage, evidenceRecord, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
 import { companiesFromCsv } from './csv.js';
+import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceSwitch, workspacesDialog } from './workspaces.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
 
@@ -21,6 +22,7 @@ const liveStarterUrls = [
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
   watches: [], alerts: [], workspaces: [], workspace: storedWorkspace(),
+  review: [], reviewFilters: { checks: '', channel: '' }, reviewId: '', reviewIndex: 0,
   filters: defaultFilters(), accountTab: 'summary', studioTab: 'email', edits: new Map(), busy: false
 };
 
@@ -78,9 +80,10 @@ async function api(url, { method = 'GET', body } = {}) {
 }
 
 function navLink(page, title, glyph, current) {
-  const unread = page === 'monitoring' ? unreadCount(state) : 0;
+  const count = page === 'monitoring' ? unreadCount(state) : page === 'review' ? state.metrics?.drafts_awaiting_review ?? 0 : 0;
+  const meaning = page === 'monitoring' ? ' unread changes' : ' drafts waiting';
   return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) +
-    (unread ? '<span class="nav-count" aria-label="' + unread + ' unread changes">' + unread + '</span>' : '') + '</a>';
+    (count ? '<span class="nav-count" aria-label="' + count + meaning + '">' + count + '</span>' : '') + '</a>';
 }
 
 function renderShell(current, account) {
@@ -198,9 +201,10 @@ function liveResearchForm() {
 function exportDialog() {
   showDialog('Export ' + currentWorkspace(state).name,'Download this workspace\'s drafts for review or handoff.', '<div class="cluster">' +
     anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
+    anchor('Export for a sequencer','/api/export?format=sequencer','download') +
     anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
     anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
-    '</div>');
+    '</div><p class="fine muted section-space">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. Add the contact name and email yourself: SignalOps does not guess them.</p>');
 }
 
 function actionDialog(title, message, confirm, action, value) {
@@ -249,6 +253,11 @@ async function refreshPage() {
       if (token !== navigationVersion) return;
       state.account = detail;
       state.crmSyncs = syncs;
+    } else if (current.page === 'review') {
+      const queue = await api('/api/review');
+      if (token !== navigationVersion) return;
+      state.review = queue;
+      state.details = queue;  // Source buttons look their account up here.
     } else if (current.page === 'monitoring') {
       const ids = [...new Set(state.alerts.map(alert => alert.account_id))].slice(0,20);
       const details = await Promise.all(ids.map(id => api('/api/accounts/' + encodeURIComponent(id)).catch(() => null)));
@@ -285,6 +294,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'accounts': return accountsPage(state);
       case 'signals': return signalsPage(state);
       case 'monitoring': return monitoringPage(state);
+      case 'review': return reviewPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
       case 'settings': return settingsPage(state);
@@ -516,6 +526,21 @@ async function runAction(action, value, trigger) {
       await refreshPage();
       notify('Added to HubSpot.');
       return;
+    case 'review-back': moveReview(-1); return;
+    case 'review-skip': moveReview(1); return;
+    case 'review-clear':
+      state.reviewFilters = { checks: '', channel: '' };
+      moveReview(0);
+      return;
+    case 'review-approve':
+      state.reviewIndex = currentReview(state).index;  // The next draft moves into this place.
+      await post(draftUrl(value) + '/approve');
+      state.reviewId = '';
+      await fetchBase();
+      await refreshPage();
+      focusReview();
+      notify('Draft approved.');
+      return;
     case 'approve-draft':
       if (state.edits.has(value)) throw new Error('Save your edits before approving.');
       await post(draftUrl(value) + '/approve');
@@ -526,19 +551,43 @@ async function runAction(action, value, trigger) {
   }
 }
 
+function focusReview() {
+  (document.getElementById('review-title') ?? main).focus();
+}
+
+function moveReview(step) {
+  const { items, index } = currentReview(state);
+  state.reviewIndex = Math.max(0,Math.min(items.length - 1,index + step));
+  state.reviewId = items[state.reviewIndex]?.draft.id ?? '';
+  render(route(),{preserve:true});
+  focusReview();
+}
+
+function filterReview(change) {
+  Object.assign(state.reviewFilters,change);
+  state.reviewId = '';
+  state.reviewIndex = 0;
+  const focused = document.activeElement?.id;
+  render(route(),{preserve:true});
+  document.getElementById(focused)?.focus();
+}
+
 async function switchWorkspace(id, message = '') {
   selectWorkspace(id);
   state.edits.clear();
   state.filters = defaultFilters();
   state.account = null;
   state.details = [];
+  state.review = [];
+  state.reviewId = '';
+  state.reviewIndex = 0;
   if (dialog.open) dialog.close();
   await fetchBase();
   navigate('overview');
   notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['workspaces','delete-workspace','new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
+const readonlyActions = new Set(['review-back','review-skip','review-clear','workspaces','delete-workspace','new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
   if (control?.disabled) return;
@@ -597,6 +646,8 @@ document.addEventListener('change',event => {
     case 'priority-filter': state.filters.priority = target.value; updateAccountResults(); break;
     case 'campaign-filter': state.filters.campaign = target.value; updateAccountResults(); break;
     case 'sort-filter': state.filters.sort = target.value; updateAccountResults(); break;
+    case 'review-checks': filterReview({checks:target.value}); break;
+    case 'review-channel': filterReview({channel:target.value}); break;
     case 'studio-account': navigate('outreach',target.value); break;
   }
 });

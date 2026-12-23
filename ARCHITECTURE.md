@@ -40,13 +40,13 @@ flowchart TD
 | Account Discovery | Candidates, normalized domains, discovery rationale and source leads |
 | Company Research | Dated source records, excerpts and research gaps |
 | Buying Signal | A category and supporting evidence IDs, context, confidence and possible implications |
-
-Signals come in two kinds. Technical signals (AI launches, API expansion, migrations) say what a seller might help with. Timing signals (funding, new leaders, compliance programs, expansion, acquisitions) say why now. A timing signal counts toward the score, and drives a product match only when a product lists it. When it does not, the handoff note still names it as the reason to reach out now.
 | Product Matching | A catalog item, signal IDs, a problem hypothesis, business value, questions and disqualifiers |
 | Persona Intelligence | Roles, responsibilities, priorities, concerns and questions |
 | Outreach Generation (agent crew) | Channel drafts written by the Writer, with line attribution from the Fact-checker and an agent trace |
 | Quality Assurance | Final rule check: review status, score, issues, evidence, suggestions and line-by-line sources |
 | Strategy and Prioritization | Deterministic score breakdown, priority, research gaps and next action |
+
+Signals come in two kinds. Technical signals (AI launches, API expansion, migrations) say what a seller might help with. Timing signals (funding, new leaders, compliance programs, expansion, acquisitions) say why now. A timing signal counts toward the score, and drives a product match only when a product lists it. When it does not, the handoff note still names it as the reason to reach out now.
 
 Stage results are typed. Research text is input data. The workflow chooses the next stage, and models have no tool-execution interface.
 
@@ -121,6 +121,13 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 `signalops/evals.py` scores signal detection (precision and recall per category) and line attribution (accuracy and a confusion matrix) against labeled, fictional cases in `evals/`. The holdout set is never used for tuning. `tests/test_evals.py` fails CI when a score drops below `evals/baseline.json`.
 
 `signalops/notify.py` posts each newly approved draft to an operator-configured HTTPS webhook. Slack URLs get a formatted message, and other URLs get JSON. A shared secret adds an HMAC signature. Delivery runs after the response, retries once and records its last status. It is turned off in public mode.
+
+## Review, reports and exports
+
+- `GET /api/review` lists accounts in scope with pending drafts and their evidence. The dashboard shows one draft at a time and approves through the same `POST /api/drafts/{id}/approve` as the Studio, so checks and integrations behave the same.
+- `GET /api/campaigns/{id}/report` renders `signalops/report.py`: server-side HTML with every stored or model-written value escaped, and links only for real `http(s)` sources. It sits under `/api/` so it is never cached and accepts `?workspace=`.
+- `GET /api/export?format=sequencer` pivots approved drafts to one row per account. Contact fields are always empty.
+- `signalops/backup.py` uses SQLite's online backup through `Store.backup`, runs an integrity check, and only then prunes older copies.
 
 ## HubSpot sync
 

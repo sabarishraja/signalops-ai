@@ -25,11 +25,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import agents, crew, crm, monitor, notify, profiles, public
+from . import agents, crew, crm, monitor, notify, profiles, public, report
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
-    IntegrationsInput, ResetResult,
+    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, Channel, CrmSync, Draft, DraftEdit, ImportInput,
+    IntegrationsInput, ResetResult, ReviewAccount,
     Run,
     SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
@@ -643,6 +643,33 @@ def metrics(request: Request, campaign_id: str | None = None, workflow: Workflow
     }
 
 
+@app.get("/api/review")
+def review_queue(request: Request, workflow: Workflow = Depends(current)) -> list[ReviewAccount]:
+    """Drafts waiting for a person, best account first."""
+    queue = []
+    for item in workflow.store.accounts(within=visible_ids(request, workflow)):
+        account = workflow.store.account(item.id)
+        if account is None:  # Deleted since the list was read.
+            continue
+        waiting = [draft for draft in account.drafts if draft.status == "pending"]
+        if waiting:
+            queue.append(ReviewAccount(
+                **account.model_dump(include=set(ReviewAccount.model_fields) - {"drafts"}), drafts=waiting))
+    return queue
+
+
+@app.get("/api/campaigns/{campaign_id}/report", response_class=HTMLResponse)
+def campaign_report(campaign_id: str, request: Request, workflow: Workflow = Depends(current)) -> HTMLResponse:
+    scope = scope_of(request)
+    campaign = workflow.store.campaign(campaign_id)
+    if campaign is None or not scope.sees(campaign):
+        raise HTTPException(404, "Campaign was not found.")
+    found = [account for item in workflow.store.accounts(campaign_id) if (account := workflow.store.account(item.id))]
+    workspace = None if scope.public else workflow.store.workspace(scope.workspace_id)
+    seller = next((item.name for item in visible_sellers(request, workflow) if item.id == campaign.seller_profile), "Unknown seller")
+    return HTMLResponse(report.render(campaign, found, workspace.name if workspace else "Account research", seller, now()))
+
+
 def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve"], body: str | None = None) -> Draft:
     store = workflow.store
     with store.connect(write=True) as connection:
@@ -792,6 +819,46 @@ EXPORT_FIELDS = (
 )
 
 
+SEQUENCER_FIELDS = (
+    "email", "first_name", "last_name", "company_name", "website", "suggested_role", "fit_score", "email_subject",
+    "email_body", "follow_up_subject", "follow_up_body", "linkedin_message", "source_urls", "mode",
+)
+
+
+SEQUENCER_CHANNELS: tuple[Channel, ...] = ("email", "follow_up", "linkedin")
+
+
+def split_subject(body: str) -> tuple[str, str]:
+    first, _, rest = body.partition("\n")
+    return (first[8:].strip(), rest.strip()) if first.startswith("Subject:") else ("", body)
+
+
+def sequencer_row(account: Account) -> dict[str, str | int | None] | None:
+    """One row per account, as sequencers import it. Contact fields stay empty: SignalOps never guesses a person."""
+    approved = {draft.channel: draft for draft in account.drafts if draft.status == "approved"}
+    used = [approved[key] for key in SEQUENCER_CHANNELS if key in approved]
+    if not used:
+        return None
+    subject, body = split_subject(approved["email"].body) if "email" in approved else ("", "")
+    next_subject, next_body = split_subject(approved["follow_up"].body) if "follow_up" in approved else ("", "")
+    cited = {item for draft in used for item in draft.evidence_ids}
+    return {
+        "email": "", "first_name": "", "last_name": "", "company_name": account.name, "website": account.domain,
+        "suggested_role": account.action.persona if account.action else None, "fit_score": account.score,
+        "email_subject": subject, "email_body": body, "follow_up_subject": next_subject, "follow_up_body": next_body,
+        "linkedin_message": approved["linkedin"].body if "linkedin" in approved else "",
+        "source_urls": " | ".join(item.url for item in account.evidence if item.id in cited), "mode": account.mode,
+    }
+
+
+def csv_file(fields: tuple[str, ...], rows: list[dict[str, str | int | None]], headers: dict[str, str]) -> Response:
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields)
+    writer.writeheader()
+    writer.writerows({key: csv_value(value) for key, value in row.items()} for row in rows)
+    return Response(output.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
+
+
 def csv_value(value: str | int | None) -> str | int | None:
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
@@ -810,7 +877,7 @@ def export_slug(request: Request, workflow: Workflow) -> str:
 
 @app.get("/api/export")
 def export(
-    request: Request, format: Literal["csv", "json"] = "csv", approved_only: bool = True, campaign_id: str | None = None,
+    request: Request, format: Literal["csv", "json", "sequencer"] = "csv", approved_only: bool = True, campaign_id: str | None = None,
     account_id: str | None = None, draft_id: str | None = None, workflow: Workflow = Depends(current),
 ) -> Response:
     store = workflow.store
@@ -818,6 +885,10 @@ def export(
     with store.snapshot() as connection:
         records = [record for item in store.account_ids(connection, campaign_id, account_id)
                    if (record := store.read_account(connection, item)) is not None and record.campaign_id in visible]
+    if format == "sequencer":
+        name = f"signalops-{export_slug(request, workflow)}-sequencer.csv"
+        return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account))],
+                        {"Content-Disposition": f'attachment; filename="{name}"'})
     rows: list[dict[str, str | int | None]] = []
     for account in records:
         evidence_map = {item.id: item.url for item in account.evidence}
@@ -842,11 +913,7 @@ def export(
     headers = {"Content-Disposition": f'attachment; filename="signalops-{export_slug(request, workflow)}-outreach.{format}"'}
     if format == "json":
         return JSONResponse(rows, headers=headers)
-    output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=EXPORT_FIELDS)
-    writer.writeheader()
-    writer.writerows({key: csv_value(value) for key, value in row.items()} for row in rows)
-    return Response(output.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
+    return csv_file(EXPORT_FIELDS, rows, headers)
 
 
 @app.post("/api/demo/reset")

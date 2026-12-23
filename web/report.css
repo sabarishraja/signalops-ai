@@ -1,0 +1,49 @@
+/* The client report. Prints to clean A4 or Letter pages. */
+* {box-sizing:border-box}
+body {margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 var(--sans); overflow-wrap:anywhere}
+main {max-width:820px; margin:0 auto; padding:40px 24px 64px}
+h1 {font-size:2.2rem; line-height:1.15; letter-spacing:-.03em; margin:6px 0 10px}
+h2 {font-size:1.55rem; line-height:1.2; margin:0}
+h3 {font-size:1.05rem; margin:26px 0 6px}
+h4 {font-size:.95rem; margin:14px 0 4px}
+p {margin:0 0 8px}
+a {color:inherit; text-underline-offset:3px}
+a:focus-visible,button:focus-visible {outline:2px solid var(--ink); outline-offset:3px}
+button {float:right; min-height:44px; padding:0 14px; font:600 .9rem var(--sans); color:var(--paper); background:var(--ink); border:0; border-radius:8px; cursor:pointer}
+.cover {padding-bottom:18px}
+.cover p,.account header p,.note,.key,cite,footer {color:var(--mute)}
+.cover .demo {color:var(--warn-ink); background:var(--warn-wash); padding:8px 12px; border-radius:8px}
+.table {overflow-x:auto}
+table {width:100%; border-collapse:collapse; font-size:.92rem; overflow-wrap:normal}
+th,td {text-align:left; padding:9px 12px 9px 0; border-bottom:1px solid var(--line)}
+td {font-variant-numeric:tabular-nums}
+.key {font-size:.85rem; margin:14px 0 0}
+mark {color:var(--ink); background-color:transparent}
+.account {margin-top:44px; padding-top:26px; border-top:2px solid var(--ink)}
+.account > header {display:flex; justify-content:space-between; gap:20px}
+.account .score {text-align:right; white-space:nowrap}
+.score strong {font-size:1.55rem; color:var(--ink)}
+.score span {display:block; font-size:.82rem}
+.sources {list-style:none; margin:6px 0 0; padding:0}
+.sources li {padding:8px 0}
+q {font-family:var(--serif)}
+cite {display:block; font-style:normal; font-size:.82rem; margin-top:3px}
+.note {font-size:.88rem}
+.approved-draft {padding:4px 0 10px}
+.draft-text {font-family:var(--serif)}
+.plain {white-space:pre-wrap}
+footer {margin-top:48px; padding-top:14px; border-top:1px solid var(--line); font-size:.82rem}
+@media (max-width:560px) {
+  main {padding:20px 16px 48px}
+  button {float:none; margin-bottom:18px}
+  .account > header {display:block}
+  .account .score {text-align:left}
+}
+@media print {
+  main {max-width:none; padding:0}
+  button {display:none}
+  .account {break-before:page; border-top:0; margin-top:0}
+  .signal,.sources li,.approved-draft {break-inside:avoid}
+  h2,h3,h4 {break-after:avoid}
+  mark {print-color-adjust:exact; -webkit-print-color-adjust:exact}
+}
