@@ -97,6 +97,14 @@ class Store:
                 connection.execute("BEGIN IMMEDIATE")
             yield connection
 
+    def backup(self, target: Path) -> None:
+        """Copy the live database, including committed changes still in the WAL, and check the copy."""
+        with self.connect() as connection, closing(sqlite3.connect(target)) as copy:
+            connection.backup(copy)
+            result = copy.execute("PRAGMA integrity_check").fetchone()[0]
+        if result != "ok":
+            raise sqlite3.DatabaseError(f"integrity check failed: {result}")
+
     def initialize(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
