@@ -25,7 +25,7 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **No source:** nothing backs the line.
 
    Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
-6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first, with the source's words under each sourced line. Approve, skip, or open the draft in the Outreach Studio to edit it. There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
+6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first, with the source's words under each sourced line. Approve, skip, or open the draft in the Outreach Studio to edit it. A draft with an unsourced line can only be approved after you confirm that exact line, because the checker can miss a real source but shouldn't be ignored by accident. There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
 
 Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
 
@@ -243,6 +243,10 @@ Before you share the link, check that `/api/health` returns `ok` and that one li
 It is safe while the app is running. Each copy is checked before older ones are removed, and only files it named itself are ever removed. To restore, stop the app, delete `signalops.sqlite3-wal` and `signalops.sqlite3-shm` beside the database, and put the backup in place of `signalops.sqlite3`. Saved integration tokens stay encrypted in the copy, so keep `SIGNALOPS_SECRET_KEY` too.
 
 On Fly.io, `fly ssh console -C "python -m signalops.backup"` writes to the same volume as the database. Download the file with `fly ssh sftp get`, because a copy on the same volume doesn't protect against losing the volume.
+
+## Design work
+
+[docs/design/BRIEF.md](docs/design/BRIEF.md) describes the users, rules, screens and known weak spots. `python tools/design_capture.py` photographs every screen and state, on desktop and phone sizes, with sample data, into `artifacts/design-handoff`. It also fails if a page scrolls sideways or logs a script error.
 
 ## Development
 
