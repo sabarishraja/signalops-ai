@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/sabarishraja/signalops-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/sabarishraja/signalops-ai/actions/workflows/ci.yml)
 
-**Every line in your outreach traces to a source.**
+**Know what backs every line before you send it.**
 
 **Live demo:** <https://signalops.sabarishraja.com>. The front page explains the idea; the working app is at [/app](https://signalops.sabarishraja.com/app).
 
@@ -10,7 +10,7 @@ SignalOps researches target accounts from public sources, finds buying signals a
 
 It's built for founders who still do the selling, and for small GTM agencies who research accounts for several clients. Read the [case study](docs/case-study.md) for the design decisions and measured accuracy.
 
-![SignalOps AI overview with account rankings and agent status](docs/screenshots/overview.png)
+![Review queue: each line of a draft has a label, and the source or seller claim behind it sits beside it. One line has no source](docs/screenshots/review-queue.png)
 
 ## How it works
 
@@ -25,7 +25,13 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **No source:** nothing backs the line.
 
    Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
-6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first, with the source's words under each sourced line. Approve, skip, or open the draft in the Outreach Studio to edit it. A draft with an unsourced line can only be approved after you confirm that exact line, because the checker can miss a real source but shouldn't be ignored by accident. There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
+6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
+   - **Editing:** the Studio edits each line in place. An edited line loses its label until you save it and the checker reads it again.
+   - **A line with no source:** remove it, reword it from a stored quote, or confirm it. A draft with an unsourced line can only be approved after you confirm that exact line, and the draft records what you confirmed.
+   - **Undo:** an approval can be undone while no webhook or HubSpot is connected. After that it has already left.
+   - **No reason to write:** an account with no signal is held as one stop that asks for a better source.
+
+   There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
 
 Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
 
@@ -56,7 +62,7 @@ That's why every signal links to its source and a person approves every draft. T
 - **Approved drafts** as CSV or JSON, one row per draft.
 - **A sequencer file,** one row per account, with separate subject and body columns for the email and follow-up, plus the LinkedIn message. It holds approved drafts only. The contact name and email columns are empty: add them from your own data, because SignalOps doesn't guess people.
 
-**Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the next step, what could not be confirmed, and the approved drafts. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
+**Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the approved drafts with a label on every line, and what is still to confirm. Type your agency's name and choose a logo at the top; both stay in your browser and are never uploaded. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
 
 ## Seller profiles
 
@@ -107,7 +113,7 @@ The first check of an account sets its baseline and raises nothing. Changes appe
 
 A workspace keeps its own campaigns, generated seller profiles, watches, alerts and approvals. Agencies can keep one per client, and exports are named after the workspace (`signalops-acme-corp-outreach.csv`), so files for different clients don't mix.
 
-- **Locally,** the sidebar's workspace menu lists workspaces, switches between them and creates new ones. **Settings → Workspace** renames or deletes the current one. Deleting removes everything in it. `My workspace` always exists and holds the sample.
+- **Locally,** the client menu at the top of the sidebar lists workspaces, switches between them and creates new ones. **Settings → Workspace** renames or deletes the current one. Deleting removes everything in it. `My workspace` always exists and holds the sample.
 - **API clients** choose a workspace with the `X-SignalOps-Workspace` header; the dashboard uses a cookie. A record in another workspace answers 404, as if it did not exist.
 - **In the public demo,** each visitor gets one private workspace. Other visitors can't see your campaigns, accounts, drafts or exports. The sample is shared.
 
@@ -143,7 +149,7 @@ python -m venv .venv
 
 Open <http://127.0.0.1:8784> for the front page, or <http://127.0.0.1:8784/app> for the app. The first launch creates `data/signalops.sqlite3` and seeds a sample campaign of six fictional companies. **Settings → Reset demo** restores it.
 
-To try live research without keys, select **Run live research** on the Overview page. It fetches the prefilled public pages and walks them through every stage.
+To try live research without keys, open **New campaign**, choose **Use two example pages** and run it. SignalOps fetches those public pages and takes them through every stage.
 
 Or run it with Docker:
 

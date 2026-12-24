@@ -36,6 +36,14 @@ def click(name: str, role: str = "button") -> Step:
     return lambda page: page.get_by_role(role, name=name, exact=True).first.click()  # type: ignore[arg-type]
 
 
+def open_draft(testid: str, status: str) -> Step:
+    """Open the first queue row with this status. The list is hidden on phones, so its click is sent directly."""
+    def step(page: Page) -> None:
+        page.locator(".queue-row").filter(has_text=status).last.dispatch_event("click")
+        page.get_by_test_id(testid).wait_for()
+    return step
+
+
 @contextmanager
 def server(folder: Path, name: str, **extra: str) -> Iterator[tuple[str, Path]]:
     with socket.socket() as probe:
@@ -96,6 +104,7 @@ def seed(url: str, database: Path, out: Path) -> dict[str, str]:
     store.save_seller_profile(SellerProfile.model_validate(dict(
         lumen, id="site-brightpath-example", name="Brightpath Observability (fictional)", origin="Generated from 3 public pages of example.com")), None)
     failed = store.create_campaign(CampaignInput(name="European fintech platforms", mode="live", objective="Find teams modernizing payment APIs."))
+    store.create_campaign(CampaignInput(name="Retail platform teams", mode="demo", objective="See which retailers are changing their platforms."))
     with store.connect(write=True) as connection:
         store.write_run(connection, Run(id="failed-example", campaign_id=failed.id, started_at=now(), finished_at=now(), status="failed"))
     (out / "data").mkdir()
@@ -134,34 +143,33 @@ def screens(ids: dict[str, str]) -> list[tuple[str, str, str, list[Step], list[S
         ("03b-your-company-no-model", "local", "/app#company", [], []),
         ("03c-edit-profile-dialog", "local", "/app#company", [with_model], [click("Edit profile")]),
         ("04-campaigns", "local", "/app#campaigns", [], []),
-        ("04b-new-campaign-dialog", "local", "/app#campaigns", [], [click("New campaign")]),
+        ("04b-new-campaign", "local", "/app#campaigns/new", [], []),
         ("04c-watch-dialog", "local", "/app#campaigns", [], [click("Watch")]),
         ("05-accounts", "local", "/app#accounts", [], []),
-        ("06-account-summary", "local", account, [], []),
-        ("06b-account-evidence", "local", account, [], [click("Evidence", "tab")]),
-        ("06c-account-signals", "local", account, [], [click("Buying signals", "tab")]),
-        ("06d-account-products", "local", account, [], [click("Products & personas", "tab")]),
-        ("06e-account-outreach", "local", account, [], [click("Outreach & review", "tab")]),
-        ("06f-account-weak-evidence", "local", f"/app#account/{ids['weak']}", [], []),
+        ("06-account", "local", account, [], []),
+        ("06b-account-weak-evidence", "local", f"/app#account/{ids['weak']}", [], []),
         ("07-buying-signals", "local", "/app#signals", [], []),
         ("08-monitoring", "local", "/app#monitoring", [], []),
         ("09-review-queue", "local", "/app#review", [], []),
-        ("09b-review-needs-attention", "local", "/app#review", [], [
-            lambda page: page.get_by_label("Checks").select_option("attention")]),
-        ("09c-source-dialog", "local", "/app#review", [], [
+        ("09b-review-no-source", "local", "/app#review", [], [open_draft("review-draft", "no source")]),
+        ("09c-review-held", "local", "/app#review", [], [open_draft("review-held", "held")]),
+        ("09d-no-source-dialog", "local", "/app#review", [], [open_draft("review-draft", "no source"), click("Review and approve")]),
+        ("09e-source-dialog", "local", "/app#review", [], [
             lambda page: page.locator('[data-action="show-evidence"]').first.click()]),
         ("10-studio-approved", "local", studio + "?channel=email", [], []),
-        ("10b-studio-unsupported-line", "local", studio + "?channel=follow_up", [], []),
-        ("10d-unsourced-line-dialog", "local", studio + "?channel=follow_up", [], [click("Approve draft")]),
+        ("10b-studio-no-source", "local", studio + "?channel=follow_up", [], []),
         ("10c-studio-ready", "local", studio + "?channel=linkedin", [], []),
+        ("10d-studio-edited", "local", studio + "?channel=follow_up", [], [
+            lambda page: page.locator("[data-line]").last.fill("Congrats on the launch!")]),
+        ("10e-cite-a-source", "local", studio + "?channel=follow_up", [], [click("Cite a source")]),
         ("11-agent-activity", "local", "/app#activity", [], []),
         ("11b-agent-trace-open", "local", "/app#activity", [], [
             lambda page: page.get_by_test_id("agent-step").filter(has_text="Outreach Generation").last.locator("summary").click()]),
         ("12-settings", "local", "/app#settings", [], []),
         ("13-workspaces-dialog", "local", "/app#overview", [], [
-            lambda page: page.locator(".workspace-switch").click()]),
+            lambda page: page.locator(".client-switch").click()]),
         ("14-export-dialog", "local", "/app#campaigns", [], [
-            lambda page: page.locator('[data-action="export"]').click()]),
+            lambda page: page.locator('#header [data-action="export"]').click()]),
         ("15-client-report", "local", f"/api/campaigns/{ids['campaign']}/report", [], []),
         ("16-server-unreachable", "local", "/app#accounts", [offline], []),
         ("17-public-demo-overview", "public", "/app#overview", [], []),
@@ -211,7 +219,7 @@ def capture(job: tuple[str, list[tuple[str, str, str, list[Step], list[Step]]], 
                 if overflow > 0:
                     problems.append(f"{size} {name}: page is {overflow}px too wide")
                 page.screenshot(path=out / "screens" / size / f"{name}.png", full_page=not page.locator("dialog[open]").count(),
-                                animations="disabled", style=".review-actions { position: static !important }")
+                                animations="disabled", style=".action-bar { position: static !important }")
                 if size == "desktop" and name == "15-client-report":
                     page.pdf(path=out / "client-report.pdf", format="A4", margin=dict.fromkeys(("top", "bottom", "left", "right"), "16mm"))
                 problems += [f"{size} {name}: {error}" for error in errors]

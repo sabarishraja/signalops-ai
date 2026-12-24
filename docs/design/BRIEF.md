@@ -40,6 +40,8 @@ Type, spacing, layout, navigation, neutral colors, icons and component shapes ar
 
 ## Screens, and what is weak today
 
+This table describes the design before the December 23 redesign. See `docs/superpowers/specs/2026-12-23-redesign.md` for what changed.
+
 Numbers match the files in `screens/desktop` and `screens/mobile`.
 
 | Screen | Job | Weak today |
