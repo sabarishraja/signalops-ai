@@ -890,6 +890,16 @@ def favicon() -> FileResponse:
     return FileResponse(WEB / "favicon.ico", media_type="image/x-icon")
 
 
+@app.get("/security", include_in_schema=False)
+def security_page() -> FileResponse:
+    return FileResponse(WEB / "security.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/privacy", include_in_schema=False)
+def privacy_page() -> FileResponse:
+    return FileResponse(WEB / "privacy.html", headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/signin", include_in_schema=False)
 def sign_in() -> FileResponse:
     return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})

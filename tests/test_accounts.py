@@ -156,6 +156,15 @@ def test_a_mail_failure_does_not_reach_the_visitor(team, caplog):
     assert OWNER not in caplog.text
 
 
+def test_the_limit_does_not_store_a_reversible_address(team, tmp_path):
+    """An unsalted hash of an IP address can be undone by trying every address."""
+    from hashlib import sha256
+
+    ask(team, OWNER)
+    stored = str(rows(tmp_path, "SELECT visitor FROM usage"))
+    assert "signin-place:" in stored and sha256(b"testclient").hexdigest()[:20] not in stored
+
+
 # ---- Sessions ----------------------------------------------------------------------------------
 
 def test_sign_out_ends_the_session_on_the_server(team):

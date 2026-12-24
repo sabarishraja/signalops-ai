@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Security · SignalOps</title>
+  <meta name="description" content="How SignalOps protects a workspace, and what it does not have yet.">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="/static/favicon-32x32.png" type="image/png" sizes="32x32">
+  <link rel="preload" href="/static/fonts/schibstedgrotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/home.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="nav">
+    <div class="wrap">
+      <a class="logo" href="/"><span class="logo-mark"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 6h11M4.5 10h7M4.5 14h9"/></svg></span>SignalOps</a>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a href="/security">Security</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/app">Open the app</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="page-top">
+      <div class="wrap">
+        <h1>How SignalOps protects your work</h1>
+        <p class="lede">What is in place today, and what is not. The code is public, so you can check each point.</p>
+      </div>
+    </section>
+    <section>
+      <div class="wrap prose">
+        <h2>Who can get in</h2>
+        <ul><li><strong>No passwords.</strong> Where accounts are on, you sign in with an emailed link that works once, for 15 minutes.</li><li><strong>Sessions can be ended.</strong> You can see where you are signed in and sign out everywhere else.</li><li><strong>Three roles.</strong> Viewers read, members work, and owners manage people and settings. The server checks the role on every request.</li><li><strong>Removal is immediate.</strong> Someone removed from a workspace loses access on their next request, even with a sign-in link already in their inbox.</li></ul>
+      </div>
+    </section>
+    <section class="wash">
+      <div class="wrap prose">
+        <h2>How workspaces stay apart</h2>
+        <ul><li><strong>One client, one workspace.</strong> A record in a workspace you do not belong to answers as if it did not exist.</li><li><strong>Integrations stay separate.</strong> A client workspace never uses the agency’s own webhook or HubSpot token.</li><li><strong>An audit log.</strong> Owners see who approved, edited and exported what. The app has no way to change an entry.</li></ul>
+      </div>
+    </section>
+    <section>
+      <div class="wrap prose">
+        <h2>How secrets are stored</h2>
+        <ul><li><strong>Sign-in links, sessions and API keys</strong> are stored only as SHA-256 hashes. A copied database signs nobody in.</li><li><strong>Webhook secrets and HubSpot tokens</strong> are encrypted, and the app never shows them again.</li><li><strong>On the hosted site,</strong> traffic uses HTTPS.</li></ul>
+      </div>
+    </section>
+    <section class="wash">
+      <div class="wrap prose">
+        <h2>How research is kept safe</h2>
+        <ul><li><strong>Public pages only.</strong> SignalOps refuses private and internal addresses, and follows each site’s robots rules.</li><li><strong>Page text is treated as data.</strong> A model that reads a page cannot approve, send or change anything outside the draft.</li><li><strong>A person approves every draft.</strong> SignalOps does not email prospects.</li></ul>
+      </div>
+    </section>
+    <section>
+      <div class="wrap prose">
+        <h2>What is not in place yet</h2>
+        <p>SignalOps has no SOC 2 report or ISO 27001 certificate, and has had no outside penetration test. It does not offer single sign-on. The database itself is not encrypted by the app, apart from the saved tokens above.</p>
+      </div>
+    </section>
+    <section class="wash">
+      <div class="wrap prose">
+        <h2>Report a problem</h2>
+        <p>Found a security problem? Open a <a href="https://github.com/sabarishraja/signalops-ai/issues">GitHub issue</a> that asks for a private contact, and leave the details out of it.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap">
+      <p>SignalOps is an independent project. Not affiliated with Kong or any vendor in its seller profiles.</p>
+    </div>
+  </footer>
+</body>
+</html>

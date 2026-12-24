@@ -48,3 +48,29 @@ def test_front_page_has_link_preview_tags(client):
     served = client.get(image.group(1))
     assert served.status_code == 200 and served.headers["content-type"] == "image/png"
     assert client.get("/favicon.ico").status_code == 200
+
+
+def test_trust_pages_are_linked_and_honest(client):
+    """Buyers look for these. They must not claim a certification or a feature we do not have."""
+    home = client.get("/").text
+    for path in ("/security", "/privacy"):
+        assert f'href="{path}"' in home, path
+        page = client.get(path)
+        assert page.status_code == 200
+        assert "Not affiliated with Kong" in page.text
+        assert set(re.findall(r'(?:src|href)="(https?://[^"]+)"', page.text)) <= {
+            "https://github.com/sabarishraja/signalops-ai", "https://github.com/sabarishraja/signalops-ai/issues"}
+    security = " ".join(client.get("/security").text.split())
+    assert "SignalOps has no SOC 2 report" in security
+    assert "no outside penetration test" in security
+
+
+def test_the_privacy_page_matches_the_code():
+    from pathlib import Path
+
+    from signalops import accounts
+
+    text = " ".join(Path("web/privacy.html").read_text(encoding="utf-8").split())
+    assert f"{accounts.SESSION_LIFETIME.days} days" in text
+    assert "signalops_session" in text and "signalops_workspace" in text
+    assert "24 hours" in text  # public.cleanup

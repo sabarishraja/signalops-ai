@@ -89,10 +89,10 @@ class Accounts:
     # ---- Sign-in ---------------------------------------------------------------------------
 
     def limit_requests(self, email: str, place: str) -> None:
-        """Count one request against the address and the place it came from. Every address counts, known or not, so
+        """Count one request against the address and the place it came from (a salted hash). Every address counts, known or not, so
         reaching a limit says nothing about who has an account."""
         hour = moment().strftime("%Y-%m-%dT%H")
-        limits = (("signin-place:" + digest(place)[:32], PER_PLACE_HOURLY), ("signin:" + digest(email)[:32], PER_ADDRESS_HOURLY))
+        limits = (("signin-place:" + place[:32], PER_PLACE_HOURLY), ("signin:" + digest(email)[:32], PER_ADDRESS_HOURLY))
         with self.store.connect(write=True) as connection:
             for key, limit in limits:
                 if self.store.usage(connection, hour, key) >= limit:

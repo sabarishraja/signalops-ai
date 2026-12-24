@@ -18,7 +18,7 @@ from .models import (
     ApiKey, ApiKeyInput, AuditEvent, EmailInput, Invitation, InvitationInput, Member, NameInput, NewApiKey, RoleInput,
     SessionInfo, TokenInput, User, Workspace, now,
 )
-from .public import client_ip
+from .public import visitor_hash
 from .store import LastOwner, WorkspaceBusy
 from .workflow import Workflow
 
@@ -52,7 +52,7 @@ def session(request: Request, workflow: Workflow = Depends(current)) -> dict:
 def request_link(payload: EmailInput, request: Request, background_tasks: BackgroundTasks) -> dict[str, bool]:
     """Ask for a sign-in link. The answer is the same whether or not the address may sign in."""
     service = accounts_of(request)
-    service.limit_requests(payload.email, client_ip(request, config_of(request)))
+    service.limit_requests(payload.email, visitor_hash(request, config_of(request)))
     background_tasks.add_task(service.send_link, payload.email)
     return {"requested": True}
 
