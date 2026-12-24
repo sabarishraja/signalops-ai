@@ -1,5 +1,5 @@
 // The lines of a draft: what each one is, what backs it, and how an edited line goes back into the text.
-import { html, when } from './ui.js';
+import { html, when, isReadOnly } from './ui.js';
 
 export const unsourced = review => (review?.lines ?? []).filter(line => line.kind === 'unsupported');
 
@@ -113,6 +113,7 @@ function backing(part, kind, { account, seen, confirmed, editing }) {
 
 /** The draft as a table: label, line, and what backs it. `fix` returns the controls for a line with no source. */
 export function lineTable(account, draft, { heading = 'Draft', edit = null, editing = false, fix = () => '' } = {}) {
+  if (isReadOnly()) editing = false;
   const { parts } = edit ?? partsOf(draft.body, draft.review?.lines);
   const context = { account, editing, seen: new Set(), confirmed: draft.confirmed_lines ?? [] };
   return '<div class="lines-head" aria-hidden="true"><span>Label</span><span>' + html(heading) + '</span><span>What backs it</span></div><ol class="lines' + (editing ? ' editing' : '') + '">' +

@@ -305,9 +305,9 @@ def test_keys_go_when_the_owner_who_made_them_goes(team):
 
 # ---- Daily live runs on the public server ------------------------------------------------------
 
-def test_a_signed_in_workspace_has_its_own_daily_live_runs(tmp_path, monkeypatch):
+def test_a_customer_has_their_own_daily_live_runs(tmp_path, monkeypatch):
     accounts_env(monkeypatch, tmp_path, SIGNALOPS_PUBLIC="1", SIGNALOPS_HASH_SALT="salt", SIGNALOPS_SIGNUPS="open",
-                 SIGNALOPS_WORKSPACE_DAILY_RUNS="2", SIGNALOPS_SITE_DAILY_RUNS="3")
+                 SIGNALOPS_ACCOUNT_DAILY_RUNS="2", SIGNALOPS_SITE_DAILY_RUNS="3")
     monkeypatch.setattr(LiveResearch, "research", lambda self, account: ([], ["No network in tests."]))
     from signalops.main import app
 
@@ -318,7 +318,11 @@ def test_a_signed_in_workspace_has_its_own_daily_live_runs(tmp_path, monkeypatch
     with TestClient(app, base_url=ORIGIN):
         first, second = sign_in("a@one.example"), sign_in("b@two.example")
         assert first.get("/api/public").json()["live_runs_left"] == 2
-        assert [run(first) for _ in range(3)] == [202, 202, 429]
+        assert [run(first) for _ in range(2)] == [202, 202]
+        # Another workspace of the same owner shares the budget, so creating workspaces buys nothing.
+        first.headers.update(ws(first.post("/api/workspaces", json={"name": "Second"}).json()["id"]))
+        assert first.get("/api/public").json()["live_runs_left"] == 0
+        assert run(first) == 429
         assert [run(second) for _ in range(2)] == [202, 429]  # The whole site's limit still holds.
 
 

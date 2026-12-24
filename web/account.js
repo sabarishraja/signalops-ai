@@ -1,7 +1,8 @@
-import { alert, badge, button, count, empty, html, icon, label, list, options, pageHead, panel, safeLink, when } from './ui.js';
+import { alert, badge, button, count, empty, html, icon, label, list, options, pageHead, panel, safeLink, when, isReadOnly } from './ui.js';
 import { draftState, lineTable, needsSource, partsOf, quoteBlock, sourceButton, unsourced } from './lines.js';
 import { activeRun, anchor, channelLabel, path } from './workspace.js';
 import { freshEvidence } from './monitoring.js';
+import { approver } from './team.js';
 
 export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
 
@@ -122,7 +123,7 @@ export function studioActions(state, account, draft) {
     right = '<span class="status warn" role="status">Unsaved edits. Save before you approve.</span>' + button('Discard edits',{action:'discard-edits',value:draft.id}) +
       button('Save and check',{action:'save-draft',value:draft.id,style:'primary',icon:'check',disabled:running});
   } else if (draft.status === 'approved') {
-    right = '<span class="status ok" role="status">Approved ' + html(when(draft.approved_at)) + '</span>' +
+    right = '<span class="status ok" role="status">Approved ' + (approver(state,draft.approved_by) ? 'by ' + html(approver(state,draft.approved_by)) + ' · ' : '') + html(when(draft.approved_at)) + '</span>' +
       (canUndo(state) ? button('Undo approval',{action:'undo-approval',value:draft.id,disabled:running}) : '');
   } else {
     const status = draftState(draft);
@@ -140,7 +141,7 @@ export function studioPage(state, account) {
   const picker = '<label class="picker"><span class="sr-only">Account</span><select id="studio-account">' + options(state.accounts.map(item => [item.id,item.name]),account.id) + '</select></label>';
   const fix = (line, name) => button('Cite a source',{action:'cite-source',value:line,small:true}) +
     (name === 'Subject' ? '' : button('Remove line',{action:'remove-line',value:line,small:true}));
-  return '<div class="studio">' + pageHead(account.name,'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
+  return '<div class="studio">' + pageHead(account.name,isReadOnly() ? 'Each line, beside what backs it.' : 'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
     channelTabs(account,channel) + '<div role="tabpanel" id="studio-tab-panel" aria-labelledby="studio-tab-' + channel + '">' + (draft
       ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
         lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:true,fix}) +

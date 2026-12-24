@@ -73,7 +73,7 @@ Startup refuses to continue when accounts are on and: `SIGNALOPS_BASE_URL` is mi
 
 ## Limits and data
 
-- On the public server a signed-in workspace gets `SIGNALOPS_WORKSPACE_DAILY_RUNS` live runs a day (default 10). They also count towards the site's daily limit, which stays the ceiling on spending.
+- On the public server a customer gets `SIGNALOPS_ACCOUNT_DAILY_RUNS` live runs a day (default 10), shared by every workspace they own, so creating workspaces buys nothing. They also count towards the site's daily limit, which stays the ceiling on spending.
 - The 24-hour cleanup deletes only workspaces with no members.
 - Integrations and live watches stay off on the public server, as the project rules say.
 - A person can see and end their sessions, download a workspace they own as JSON, and delete their account. Workspaces they alone belong to go with it.

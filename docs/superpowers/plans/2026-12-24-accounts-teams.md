@@ -27,11 +27,11 @@ Executed in one session by the agent that wrote it, so signatures live in the co
 
 ## Tasks
 
-- [ ] 1. `access.py`: move scope code out of `main.py`; no behaviour change
-- [ ] 2. Config, mailer, tokens, sessions, sign-in (`tests/test_accounts.py`)
-- [ ] 3. Identity, memberships and roles in scope; workspace routes; cleanup and limits (`tests/test_teams.py`)
-- [ ] 4. Invitations, members, sessions, account deletion
-- [ ] 5. API keys and the MCP server
-- [ ] 6. Audit log and `approved_by` (`tests/test_audit.py`)
-- [ ] 7. Sign-in page, Team page, Audit log page, viewer mode (`tests/test_browser_accounts.py`)
-- [ ] 8. README, ARCHITECTURE, `.env.example`; full checks; review
+- [x] 1. `access.py`: move scope code out of `main.py`; no behaviour change
+- [x] 2. Config, mailer, tokens, sessions, sign-in (`tests/test_accounts.py`)
+- [x] 3. Identity, memberships and roles in scope; workspace routes; cleanup and limits (`tests/test_teams.py`)
+- [x] 4. Invitations, members, sessions, account deletion
+- [x] 5. API keys and the MCP server
+- [x] 6. Audit log and `approved_by` (`tests/test_audit.py`)
+- [x] 7. Sign-in page, Team page, Audit log page, viewer mode (`tests/test_browser_accounts.py`)
+- [x] 8. README, ARCHITECTURE, `.env.example`; full checks; review

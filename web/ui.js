@@ -11,6 +11,8 @@ const drawn = {
   bell: '<path d="M5 13.500V9a5 5 0 0110 0v4.500l1.500 1.500h-13zM8.500 17.500h3"/>',
   company: '<path d="M3 17V7l7-4 7 4v10zM8 17v-5h4v5"/>',
   activity: '<path d="M3 5h1M7 5h10M3 10h1M7 10h10M3 15h1M7 15h10"/>',
+  people: '<circle cx="7.500" cy="7" r="3"/><path d="M2 16.500c.4-3 2.700-4.500 5.500-4.500s5.100 1.500 5.500 4.500M13 4.300a3 3 0 010 5.400M15 12.300c1.700.7 2.800 2.100 3 4.200"/>',
+  log: '<path d="M5 2.500h7l3.500 3.500v11.500H5zM11.500 2.500V6.500h4M7.500 10h5M7.500 13.500h5"/>',
   settings: '<circle cx="10" cy="10" r="2.500"/><path d="M10 2.500v2.500M10 15v2.500M2.500 10H5M15 10h2.500M4.700 4.700l1.800 1.800M13.500 13.500l1.800 1.800M15.300 4.700l-1.800 1.800M6.500 13.500l-1.800 1.800"/>',
   download: '<path d="M10 3v10M6 9.500l4 4 4-4M3.500 17h13"/>',
   plus: '<path d="M10 4v12M4 10h12"/>',
@@ -86,7 +88,18 @@ export function badge(value, text = label(value)) {
   return '<span class="status ' + (tones[String(value).toLowerCase()] ?? 'plain') + '">' + html(text) + '</span>';
 }
 
-export function button(text, { action, icon: glyph, style = 'secondary', value, disabled = false, type = 'button', small = false, name = '' } = {}) {
+// A client who can only view a workspace gets pages without the controls that change it. The server refuses those
+// changes anyway; this keeps the page honest.
+const changes = new Set(['try-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
+  'read-alerts','run-campaign','retry-run','cancel-run','reset-demo','clear-integration','test-webhook','regenerate-draft','sync-crm','review-remove-line','undo-approval',
+  'review-approve','approve-draft','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
+let readOnly = false;
+export const setReadOnly = value => { readOnly = value; };
+export const isReadOnly = () => readOnly;
+
+/** `always` keeps a button that a viewer may use, such as saving their own name. */
+export function button(text, { action, icon: glyph, style = 'secondary', value, disabled = false, type = 'button', small = false, name = '', always = false } = {}) {
+  if (readOnly && !always && (type === 'submit' || changes.has(action))) return '';
   const data = action ? ' data-action="' + html(action) + '"' : '';
   const arg = value !== undefined ? ' data-value="' + html(value) + '"' : '';
   return '<button class="button ' + style + (small ? ' small' : '') + '" type="' + type + '"' + data + arg + (name ? ' name="' + html(name) + '" value="' + html(value) + '"' : '') + (disabled ? ' disabled' : '') + '>' +

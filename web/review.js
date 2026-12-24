@@ -1,4 +1,4 @@
-import { alert, button, html } from './ui.js';
+import { alert, button, html, isReadOnly } from './ui.js';
 import { chip, draftState, lineSummary, lineTable, needsSource, tally } from './lines.js';
 import { activeRun, anchor, channelLabel, path } from './workspace.js';
 
@@ -78,7 +78,7 @@ function draftView(state, { items, index, item }) {
     (running ? alert('This campaign is running. Approve after it finishes.') : '') +
     lineTable(account, draft, { fix }) +
     '<footer class="action-bar"><div class="cluster">' + steps(index, index >= items.length - 1) + '</div><div class="cluster">' +
-    '<span class="send-note">Nothing is sent from SignalOps</span>' + anchor('Edit in Studio', studio) +
+    '<span class="send-note">Nothing is sent from SignalOps</span>' + anchor(isReadOnly() ? 'Open in Studio' : 'Edit in Studio', studio) +
     button(status === 'check' ? 'Review and approve' : 'Approve and next', { action: 'review-approve', value: draft.id, style: 'primary', icon: 'check', disabled: running || status === 'held' }) +
     '</div></footer></article>';
 }

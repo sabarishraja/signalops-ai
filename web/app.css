@@ -40,7 +40,9 @@
   .nav-link:hover {background:#ECECE8}
   .nav-link[aria-current="page"] {background:var(--on); font-weight:700}
   .nav-count {margin-left:auto; font-size:12px; font-weight:700; font-variant-numeric:tabular-nums}
-  .sidebar-foot {margin-top:auto; padding:0 8px; font-size:12px; color:var(--mute)}
+  .sidebar-foot {display:grid; gap:10px; margin-top:auto}
+  .sidebar-foot p {padding:0 8px; font-size:12px; color:var(--mute)}
+  .person {min-height:44px}
   .workspace {min-width:0; display:flex; flex-direction:column}
   .topbar {position:sticky; top:0; z-index:4; display:flex; align-items:center; justify-content:space-between; gap:16px; height:56px; padding:0 32px; background:var(--paper); border-bottom:1px solid var(--line)}
   .breadcrumb {display:flex; align-items:center; min-width:0; white-space:nowrap}
@@ -349,6 +351,22 @@
   .workspace-list li div {display:grid; min-width:0}
   .workspace-list strong {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 
+  .people li {display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:60px; padding:8px 0; border-bottom:1px solid var(--line)}
+  .people li > div:first-child {display:grid; min-width:0}
+  .people strong,.people small {overflow-wrap:anywhere}
+  .people .cluster {flex:none}
+  .role-picker select {min-height:36px; padding:0 8px; border:1px solid var(--control); border-radius:6px; background:var(--paper); font-size:13px}
+  .audit td {vertical-align:top}
+  .audit td:nth-child(1),.audit td:nth-child(2) {width:1%; padding-right:32px; white-space:nowrap}
+  .more-events {padding-top:16px}
+
+  .signin > header {padding:24px}
+  .signin main {display:grid; gap:14px; max-width:400px; margin:min(14vh,120px) auto 48px; padding:0 20px; font-size:16px; line-height:1.5; outline:none}
+  .signin main > p {color:var(--mute)}
+  .signin main strong {color:var(--ink); overflow-wrap:anywhere}
+  .signin form {margin-top:10px}
+  .signin .signin-other {margin-top:10px; padding-top:18px; border-top:1px solid var(--line); font-size:15px}
+
   .run-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px}
   .run-row {border-bottom:1px solid var(--line)}
   .run-row summary {display:grid; grid-template-columns:20px minmax(0,1fr) 64px 110px; gap:10px; align-items:center; min-height:52px; padding:6px 0; list-style:none}
@@ -417,6 +435,14 @@
     .split.wide-gap,.split {gap:36px}
     [data-page="overview"] .split > div:first-child {order:2}
     .filters {display:grid; grid-template-columns:1fr 1fr}
+    .audit thead {display:none}
+    .audit tr {display:grid; grid-template-columns:1fr auto; gap:2px 12px; padding:12px 0; border-bottom:1px solid var(--line)}
+    .audit td {padding:0; border:0}
+    .audit td:nth-child(1) {order:2; font-size:13px; color:var(--mute)}
+    .audit td:nth-child(1),.audit td:nth-child(2) {width:auto; padding:0}
+    .audit td:nth-child(2) {white-space:normal; overflow-wrap:anywhere}
+    .audit td:nth-child(3) {order:3; grid-column:1/-1}
+    .people li {flex-wrap:wrap}
     .filters .search {grid-column:1/-1}
     .accounts thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
     .accounts,.accounts tbody {display:block}

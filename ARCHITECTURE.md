@@ -88,12 +88,25 @@ Core records live in SQLite tables for campaigns, accounts, drafts, runs and ste
 
 A workspace owns campaigns and generated seller profiles. Everything else (accounts, drafts, runs, steps, watches, alerts, CRM syncs) belongs to a campaign and follows it. `campaigns` and `seller_profiles` carry an indexed `workspace_id` column, and `workspaces` holds the local ones. Databases created before workspaces are migrated in place on startup: rows without an owner go to `default`, and a visitor's rows go to that visitor's workspace.
 
-Each request resolves a `Scope` in `main.py`:
+Each request resolves a `Scope` in `access.py`:
 
 - **Locally,** from the `X-SignalOps-Workspace` header (each dashboard tab sends its own), then `?workspace=` (download links), then the `signalops_workspace` cookie (the last choice, for a new tab), then `default`. An unknown id is 404. A campaign whose generated profile is missing from its workspace fails with a clear error instead of researching for another seller.
 - **In public mode,** from the visitor's hash (`visitor-` plus 24 hex characters). The header and cookie are ignored, and the sample stays visible to everyone.
 
-Every read filters by the scope's campaign ids, and every lookup of a single record outside the scope answers 404, so other workspaces' records are indistinguishable from missing ones. Deleting a workspace deletes its campaigns, whose foreign-key cascades remove the rest, and is refused while one of its runs is queued or running. Monitoring stays a single server-wide loop. There are no users or memberships yet: those arrive with sign-in.
+Every read filters by the scope's campaign ids, and every lookup of a single record outside the scope answers 404, so other workspaces' records are indistinguishable from missing ones. Deleting a workspace deletes its campaigns, whose foreign-key cascades remove the rest, and is refused while one of its runs is queued or running. Monitoring stays a single server-wide loop.
+
+### Accounts and access
+
+Off unless `SIGNALOPS_ACCOUNTS=1`. `access.py` is the only place that decides who may do what:
+
+1. `gate`, a dependency of the whole app, runs before any route and before its body is read. On a private server it answers 401 without a session or an API key. For a change, it resolves the scope or checks ownership, so a route added later is covered. A test walks every `/api/` route and checks both.
+2. `identity` turns the session cookie or the `Authorization` header into roles by workspace. A wrong key is an error, never a fallback to the cookie or the public demo.
+3. `scope_of` picks the workspace from those roles and refuses a viewer's changes. A named workspace outside them is 404.
+4. `require_role` guards a workspace's own settings, people, keys and data.
+
+Sign-in links, session ids and API keys are random values stored only as SHA-256 hashes. A link's token sits after the `#`, so servers and proxies never log it, and it is used in the same transaction that creates the session, so two uses cannot both succeed. Whether an address may sign in is checked again at that moment, which makes removing someone final. Asking for a link gives every address the same answer, and the mail goes out after the response.
+
+`audit_events` is append-only as far as the app is concerned: deleting a workspace deletes its log, and deleting an account replaces that person's address in it. Draft changes write their event in the same transaction. Names are looked up when the log is read, so the log keeps no name of its own.
 
 ## Score and uncertainty
 
@@ -177,4 +190,4 @@ Profiles live in the `seller_profiles` table with their workspace (and, in publi
 
 Use environment variables or a project-local gitignored `.env` for credentials. Bind to loopback locally. A hosted deployment uses public mode and an explicit allowed-hosts list. URL validation and fetching block nonpublic destinations and redirects outside the allowed fetch path. Bounded reads and plain-text extraction limit untrusted page input. The UI treats excerpts and draft bodies as text. Local verification checks references, length and risky patterns before approval. A passing result still needs human source and tone review.
 
-A production deployment would add identity, access control, tenant-scoped storage, safe egress and destination policy, a durable queue, secret management, audit history, explicit retention, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.
+Accounts add sign-in, roles, API keys and an audit log (see above). A larger deployment would add single sign-on, safe egress and destination policy, a durable queue, secret management, explicit retention, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.

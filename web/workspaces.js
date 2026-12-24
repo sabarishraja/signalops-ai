@@ -1,4 +1,4 @@
-import { badge, button, html, icon, panel } from './ui.js';
+import { badge, button, html, icon, isReadOnly, panel } from './ui.js';
 
 // Each tab sends its own workspace with every request (a header, or ?workspace= on download links). The cookie only
 // remembers the last choice, so a new tab opens where you left off, and one tab switching never moves another.
@@ -52,15 +52,15 @@ export function workspaceRound(state) {
 export function workspacesDialog(state) {
   return '<ul class="workspace-list">' + state.workspaces.map(item => {
     const selected = item.id === state.workspace;
-    return '<li><div><strong>' + html(item.name) + '</strong><small class="muted">' + count(item.campaigns) + '</small></div>' +
+    return '<li><div><strong>' + html(item.name) + '</strong><small class="muted">' + count(item.campaigns) + (state.session?.user ? ' · ' + html(item.role) : '') + '</small></div>' +
       (selected ? badge('ready','Open')
         : button('Open', { action: 'switch-workspace', value: item.id, small: true })) + '</li>';
   }).join('') + '</ul>' +
-    '<form id="workspace-form" class="workspace-new"><label class="field full"><span>New workspace</span>' +
+    (state.session?.user && state.session.signups !== 'open' && state.workspaces.every(item => item.role === 'viewer') ? '' : '<form id="workspace-form" class="workspace-new"><label class="field full"><span>New workspace</span>' +
     '<input name="name" placeholder="Client name, for example Acme Corp" required maxlength="80" autocomplete="off"></label>' +
     '<p class="form-error" id="workspace-error" role="alert"></p><div class="dialog-actions">' +
-    button('Close', { action: 'close-dialog' }) + button('Create workspace', { type: 'submit', style: 'primary' }) +
-    '</div></form>';
+    button('Close', { action: 'close-dialog' }) + button('Create workspace', { type: 'submit', style: 'primary', always: true }) +
+    '</div></form>');
 }
 
 export function workspacePanel(state) {
@@ -69,11 +69,15 @@ export function workspacePanel(state) {
     return panel('Workspace', '<div class="panel-body"><p class="muted fine">Your campaigns are visible only to you, and the sample is shared. ' +
       'Self-host SignalOps to keep a workspace for each client.</p></div>');
   }
+  if (workspace.role && workspace.role !== 'owner') {
+    return panel('Workspace', '<div class="panel-body"><p class="muted fine">' + count(workspace.campaigns) + '. An owner can rename or delete this workspace and connect its tools.</p></div>');
+  }
   return panel('Workspace', '<div class="panel-body stack"><form id="workspace-rename-form" class="inline-form">' +
     '<label class="field"><span>Name</span><input name="name" value="' + html(workspace.name) + '" required maxlength="80" autocomplete="off"></label>' +
     button('Rename', { type: 'submit' }) + '</form>' +
     '<p class="form-error" id="workspace-rename-error" role="alert"></p>' +
     '<p class="muted fine">' + count(workspace.campaigns) + '. Exports from here are named after this workspace.</p>' +
+    '<div><a class="button secondary" href="' + html(scopedUrl('/api/workspaces/' + encodeURIComponent(workspace.id) + '/download')) + '">Download all data</a></div>' +
     (workspace.deletable
       ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, style: 'danger' }) + '</div>'
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
@@ -99,6 +103,9 @@ export function integrationsPanel(state) {
     return panel('Integrations', '<div class="panel-body"><p class="muted fine">Webhooks and HubSpot are off in the public demo, ' +
       "so visitors can't post into anyone's Slack or CRM. Self-host SignalOps to connect them.</p></div>");
   }
+  if (state.session?.hosted) {
+    return panel('Integrations', '<div class="panel-body"><p class="muted fine">Integrations are off on this server. Self-host SignalOps to send approved drafts to Slack, n8n or HubSpot.</p></div>');
+  }
   const facts = '<dl class="facts-grid"><dt>Webhook</dt><dd>' + integrationState(settings.webhook, 'webhook') +
     '</dd><dt>HubSpot</dt><dd>' + integrationState(settings.crm, 'hubspot') + '</dd></dl>' +
     '<p class="muted fine">Approved drafts, with their sources and line coverage, go to the webhook: Slack, n8n, Zapier, Clay or any HTTPS endpoint. ' +
@@ -107,6 +114,7 @@ export function integrationsPanel(state) {
   const scopeNote = workspace.id === 'default'
     ? "This workspace uses the server's SIGNALOPS_WEBHOOK_URL and HUBSPOT_TOKEN unless you save its own below."
     : "Client workspaces never use the server's own webhook or HubSpot token, so one client's drafts can't reach another's tools.";
+  if (isReadOnly() || (workspace.role && workspace.role !== 'owner')) return panel('Integrations', '<div class="panel-body">' + facts + '</div>');
   const form = settings.integrations_can_store
     ? '<form id="integrations-form" class="stack compact section-space"><p class="muted fine">' + html(scopeNote) + ' Saved tokens are encrypted and never shown again. Leave a field empty to keep it.</p>' +
       '<label class="field"><span>Webhook URL</span><input name="webhook_url" type="url" inputmode="url" autocomplete="off" placeholder="https://hooks.slack.com/services/…" maxlength="500"></label>' +

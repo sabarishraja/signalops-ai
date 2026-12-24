@@ -117,11 +117,37 @@ A workspace keeps its own campaigns, generated seller profiles, watches, alerts 
 - **API clients** choose a workspace with the `X-SignalOps-Workspace` header; the dashboard uses a cookie. A record in another workspace answers 404, as if it did not exist.
 - **In the public demo,** each visitor gets one private workspace. Other visitors can't see your campaigns, accounts, drafts or exports. The sample is shared.
 
-There is no sign-in yet: whoever runs a local install can open every workspace. Sign-in is the next step, and it is waiting on a decision (see `docs/superpowers/specs/2026-12-20-phase3-workspaces-design.md`).
+A local install has no sign-in: whoever runs it can open every workspace. To share one server with a team, turn on accounts.
+
+## Accounts and teams
+
+Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default.
+
+- **Signing in:** SignalOps emails a link that works once, for 15 minutes. There are no passwords.
+- **Joining:** by invitation, unless you set `SIGNALOPS_SIGNUPS=open`. The person in `SIGNALOPS_OWNER_EMAIL` signs in first and invites the rest from the **Team** page.
+- **Scripts and assistants:** an owner can make an API key for one workspace. Send it as `Authorization: Bearer so_…`.
+- **Your data:** an owner can download everything in a workspace as JSON, and anyone can delete their account.
+
+| Role | Can |
+| --- | --- |
+| Viewer | Read and export. For a client who wants to see the work |
+| Member | Also research, edit, approve and watch, and create workspaces |
+| Owner | Also manage people, API keys and integrations, rename or delete the workspace, and read the audit log |
+
+The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
+
+To try accounts on your own computer without a mail server, put these in `.env`. Sign-in links are printed in the server's output.
+
+```
+SIGNALOPS_ACCOUNTS=1
+SIGNALOPS_BASE_URL=http://localhost:8784
+SIGNALOPS_OWNER_EMAIL=you@example.com
+SIGNALOPS_EMAIL_CONSOLE=1
+```
 
 ## Ask an assistant: MCP server
 
-`python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages. Set `SIGNALOPS_WORKSPACE` to a workspace id to read a client workspace instead of the default one.
+`python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages. Set `SIGNALOPS_WORKSPACE` to a workspace id to read a client workspace instead of the default one, and `SIGNALOPS_API_KEY` to a viewer key when the server has accounts.
 
 | Tool | Returns |
 | --- | --- |
@@ -176,6 +202,13 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
 | `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
 | `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
+| `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
+| `SIGNALOPS_BASE_URL` | The server's own https address, used in emailed links. Required |
+| `SIGNALOPS_OWNER_EMAIL` | The first owner. Required unless sign-ups are open |
+| `SIGNALOPS_SIGNUPS` | `invite` (default) or `open` |
+| `SIGNALOPS_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | Any SMTP service. The port is 587 by default, always with TLS. Host and From are required |
+| `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |
+| `SIGNALOPS_ACCOUNT_DAILY_RUNS` | Live runs a day for each customer when accounts and public mode are both on, 10 by default |
 
 ### Send approved drafts to your stack
 
@@ -222,6 +255,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 - **Privacy:** each visitor works in their own workspace. Only its creator can see, run or change a campaign, its accounts, drafts and exports. The sample campaign is shared.
 - **Cleanup:** visitor campaigns are deleted after 24 hours, and a "Public demo" banner shows the live runs left today.
 - **Allowed hosts:** set them with `SIGNALOPS_ALLOWED_HOSTS`.
+- **With accounts on too:** visitors still get the demo, and people who sign in get workspaces that last. Their live runs count towards the site's daily limit. Integrations and live watches stay off for everyone.
 
 ## Deploying to Fly.io
 
@@ -273,6 +307,6 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
 - **Generated profiles:** a profile reflects only what the website says, and it can only use the fifteen known signal types. Review it before running a campaign.
-- **Not built yet:** sign-in and shared workspaces for teams, and sending. Sending is deliberately left to your sequencer.
+- **Not built yet:** Google sign-in, single sign-on, billing, and sending. Sending is deliberately left to your sequencer.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

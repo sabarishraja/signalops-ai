@@ -1,15 +1,24 @@
-import { alert, badge, button, count, empty, html, icon, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
+import { alert, badge, button, count, empty, html, icon, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
 import { integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { needsSource, origin, sourceButton, tally } from './lines.js';
+import { isOwner } from './team.js';
 
 /** The menu: [group, [page, title, icon]...]. */
 export const navigation = [
   ['', ['overview','Overview','overview'], ['review','Review queue','shield'], ['outreach','Outreach Studio','outreach']],
   ['Research', ['campaigns','Campaigns','campaigns'], ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
-  ['Setup', ['company','Your company','company'], ['activity','Agent activity','activity'], ['settings','Settings','settings']]
+  ['Setup', ['company','Your company','company'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
 ];
-export const pages = navigation.flatMap(([, ...items]) => items);
+export const pages = [...navigation.flatMap(([, ...items]) => items), ['me','Your account']];
+
+/** The menu for this person: a team needs accounts, and the audit log is for owners. */
+export function menuFor(state) {
+  const hidden = new Set();
+  if (!state.session?.user) hidden.add('team');
+  if (state.public?.enabled || !isOwner(state)) hidden.add('audit');
+  return navigation.map(([group, ...items]) => [group,...items.filter(([page]) => !hidden.has(page))]);
+}
 
 export const activeRun = run => ['queued', 'running', 'cancelling'].includes(run?.status);
 const failedRun = run => ['failed','partial','cancelled','interrupted','partial_failure'].includes(run.status);
@@ -19,6 +28,7 @@ const duration = ms => ms == null ? '—' : (ms < 1000 ? ms + ' ms' : (ms / 1000
 export const channelLabel = channel => ({ email: 'Email', linkedin: 'LinkedIn', cold_call: 'Cold call', follow_up: 'Follow-up', objections: 'Objection handling', handoff: 'AE handoff' })[channel] ?? label(channel);
 
 export function anchor(text, href, glyph, style = 'secondary') {
+  if (isReadOnly() && href.startsWith('#campaigns/new')) return '';
   // API links (downloads) name this tab's workspace, since a plain link cannot send the header.
   const target = href.startsWith('/api/') ? scopedUrl(href) : href;
   return '<a class="button ' + style + '" href="' + html(target) + '">' + (glyph ? icon(glyph,16) : '') + html(text) + '</a>';
@@ -54,10 +64,10 @@ function hero(state) {
   const running = state.runs.some(activeRun);
   let title, text, action;
   if (total) {
-    title = total === 1 ? '1 draft is waiting for you' : total + ' drafts are waiting for you';
+    title = (total === 1 ? '1 draft is' : total + ' drafts are') + ' waiting for ' + (isReadOnly() ? 'review' : 'you');
     text = [ready && ready + ' passed ' + (ready === 1 ? 'its' : 'their') + ' checks.', check && check + (check === 1 ? ' has a line' : ' have lines') + ' with no source.',
       held && held + (held === 1 ? ' is' : ' are') + ' held until an account has better sources.'].filter(Boolean).join(' ');
-    action = '<a class="button hero-button" href="' + path('review') + '">Start reviewing ' + icon('arrow',18) + '</a>';
+    action = '<a class="button hero-button" href="' + path('review') + '">' + (isReadOnly() ? 'Read them ' : 'Start reviewing ') + icon('arrow',18) + '</a>';
   } else if (running) {
     title = 'Research is running';
     text = 'Drafts are ready to review when the run ends.';
@@ -69,7 +79,7 @@ function hero(state) {
   } else {
     title = 'Find accounts with a reason to talk';
     text = 'Run a campaign to research companies and draft outreach. Each line comes with whatever backs it.';
-    action = '<div class="cluster"><a class="button hero-button" href="' + path('campaigns','new') + '">New campaign ' + icon('arrow',18) + '</a>' + button('Try it with sample companies',{action:'try-sample',style:'hero-quiet'}) + '</div>';
+    action = isReadOnly() ? '' : '<div class="cluster"><a class="button hero-button" href="' + path('campaigns','new') + '">New campaign ' + icon('arrow',18) + '</a>' + button('Try it with sample companies',{action:'try-sample',style:'hero-quiet'}) + '</div>';
   }
   return '<section class="hero"><div><h1>' + title + '</h1><p>' + text + '</p></div>' + action + '</section>';
 }
@@ -327,7 +337,7 @@ export function settingsPage(state) {
     panel('Research limits','<div class="panel-body">' + (limits.length ? '<dl class="facts-grid">' + limits.map(([key,value]) => '<dt>' + html(label(key)) + '</dt><dd>' + html(shortSummary(value) || String(value)) + '</dd>').join('') + '</dl>' : '<p class="muted fine">See the project README for account and provider request limits.</p>') + '</div>') +
     (state.public?.enabled
       ? panel('Demo data','<div class="panel-body"><p class="muted fine">This public demo resets itself daily. Campaigns you create are removed after 24 hours.</p></div>')
-      : panel('Demo data','<div class="panel-body stack"><p class="muted fine">Restore the fictional demo campaign and its original drafts.</p><div>' + button('Reset demo',{action:'reset-demo',style:'danger',disabled:state.runs.some(activeRun)}) + '</div></div>')) +
+      : state.session?.user && (!isOwner(state) || state.workspace !== 'default') ? '' : panel('Demo data','<div class="panel-body stack"><p class="muted fine">Restore the fictional demo campaign and its original drafts.</p><div>' + button('Reset demo',{action:'reset-demo',style:'danger',disabled:state.runs.some(activeRun)}) + '</div></div>')) +
     '</div><div>' +
     sellers.map(seller => panel(seller.name,'<div class="panel-body stack">' +
       (seller.description ? '<p class="muted fine">' + html(seller.description) + '</p>' : '') +

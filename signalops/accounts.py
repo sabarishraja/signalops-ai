@@ -46,7 +46,7 @@ class AccountsConfig:
     base_url: str = ""
     owner_email: str = ""
     open_signups: bool = False
-    workspace_daily: int = 10
+    daily_runs: int = 10
     public: bool = False
     mailer: Mailer | None = field(default=None, repr=False)
 
@@ -77,7 +77,7 @@ class AccountsConfig:
             except ValueError as exc:
                 raise RuntimeError("SIGNALOPS_OWNER_EMAIL is not an email address.") from exc
         return cls(enabled=True, base_url=base, owner_email=owner, open_signups=signups == "open",
-                   workspace_daily=_number("SIGNALOPS_WORKSPACE_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
+                   daily_runs=_number("SIGNALOPS_ACCOUNT_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
                    mailer=Mailer.from_env(local))
 
 

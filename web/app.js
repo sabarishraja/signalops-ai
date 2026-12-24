@@ -1,4 +1,4 @@
-import { button, empty, html, icon, label, options } from './ui.js';
+import { button, empty, html, icon, label, options, setReadOnly } from './ui.js';
 import { accountPage, canUndo, channels, citeDialog, evidenceRecord, studioActions, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
@@ -6,7 +6,8 @@ import { companiesFromCsv } from './csv.js';
 import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
-import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, navigation, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
+import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
+import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
@@ -23,6 +24,7 @@ const liveStarterUrls = [
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
   watches: [], alerts: [], workspaces: [], workspace: storedWorkspace(),
+  session: null, members: [], invitations: [], keys: [], sessions: [], audit: { area: '', events: [], more: false },
   review: [], reviewId: '', reviewIndex: 0, campaignMetrics: {},
   filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
@@ -33,7 +35,7 @@ function route() {
   const value = (location.hash.slice(1) || 'overview').split('?');
   const [page, id] = value[0].split('/');
   return {
-    page: page === 'account' || pages.some(([key]) => key === page) ? page : 'overview',
+    page: page === 'account' || pages.some(([key]) => key === page) && !(['me','team'].includes(page) && !state.session?.user) ? page : 'overview',
     id: id ? decodeSafe(id) : '',
     query: new URLSearchParams(value[1])
   };
@@ -63,6 +65,10 @@ async function api(url, { method = 'GET', body } = {}) {
     });
   } catch {
     throw new Error('SignalOps AI is unavailable. Check that the local server is running and try again.');
+  }
+  if (response.status === 401) {  // Signed out here or elsewhere. Never resolves: the page is leaving.
+    location.replace('/signin');
+    return new Promise(() => {});
   }
   const isJson = response.headers.get('content-type')?.includes('json');
   const data = isJson ? await response.json() : null;
@@ -100,9 +106,9 @@ function dataNote(current, account) {
 function renderShell(current, account) {
   const active = current === 'account' ? 'accounts' : current;
   sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',20) + '</span>SignalOps</a>' +
-    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + navigation.map(([group, ...items]) =>
+    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menuFor(state).map(([group, ...items]) =>
       '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
-    '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><p class="sidebar-foot">Independent portfolio project</p>';
+    '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + '<p>Independent portfolio project</p></div>';
   const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
   const within = current === 'account' && account ? account.name : current === 'campaigns' && route().id === 'new' ? 'New' : '';
   document.title = (within || name) + ' · SignalOps';
@@ -134,6 +140,9 @@ function showDialog(title, text, body, formId = '', wide = false) {
     icon('close',17) + '</button></header><div class="dialog-body">' + (formId ? '<form id="' + formId + '">' + body + '</form>' : body) + '</div>';
   dialog.showModal();
 }
+
+// Leave nothing behind, such as a new API key. A dialog replaced by another is already open again by now.
+dialog.addEventListener('close',() => { if (!dialog.open) dialog.replaceChildren(); });
 
 function field(title, input, { full = false, hint = '' } = {}) {
   return '<label class="field' + (full ? ' full' : '') + '"><span>' + html(title) + '</span>' + input +
@@ -201,8 +210,18 @@ async function fetchWorkspaces() {
   if (!state.workspaces.some(item => item.id === state.workspace)) selectWorkspace(state.workspaces[0]?.id ?? 'default');
 }
 
-async function fetchBase() {
+/** Who is signed in, and what they may do. False when there is no workspace to show. */
+async function fetchSession() {
+  state.session = await api('/api/session');
+  if (state.session.accounts && !state.session.user && !state.session.hosted) return api('/api/workspaces');  // Leaves for the sign-in page.
   await fetchWorkspaces();
+  return state.workspaces.length > 0;
+}
+
+async function fetchBase() {
+  if (!await fetchSession()) return;
+  setReadOnly(isViewer(state));
+  if (state.session.user) state.members = await api(workspaceUrl('/members'));
   const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts,review] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
     api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => []), api('/api/review').catch(() => [])
@@ -219,8 +238,17 @@ async function fetchBase() {
   state.metrics = metrics;
 }
 
+const workspaceUrl = part => '/api/workspaces/' + encodeURIComponent(state.workspace) + part;
+
+const AUDIT_PAGE = 50;
+async function auditEvents(before = '') {
+  const found = await api('/api/audit?limit=' + AUDIT_PAGE + (state.audit.area ? '&area=' + state.audit.area : '') + (before ? '&before=' + before : ''));
+  return { events: found, more: found.length === AUDIT_PAGE };
+}
+
 async function refreshPage() {
   const token = ++navigationVersion;
+  if (state.session?.user && !state.workspaces.length) { showNoWorkspace(); return; }
   try {
     const current = route();
     if (current.page === 'account' || current.page === 'outreach') {
@@ -235,6 +263,18 @@ async function refreshPage() {
       const queue = await api('/api/review');
       if (token !== navigationVersion) return;
       state.review = queue;
+    } else if (current.page === 'team' && isOwner(state) && state.session.user) {
+      const [members,invitations,keys] = await Promise.all(['/members','/invitations','/keys'].map(part => api(workspaceUrl(part))));
+      if (token !== navigationVersion) return;
+      Object.assign(state,{ members, invitations, keys });
+    } else if (current.page === 'audit') {
+      const found = await auditEvents();
+      if (token !== navigationVersion) return;
+      Object.assign(state.audit,found);
+    } else if (current.page === 'me') {
+      const sessions = await api('/api/me/sessions');
+      if (token !== navigationVersion) return;
+      state.sessions = sessions;
     } else if (current.page === 'campaigns') {
       state.campaignMetrics = await campaignMetrics();
       if (token !== navigationVersion) return;
@@ -279,15 +319,25 @@ function render(current = route(), { preserve = false } = {}) {
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
       case 'settings': return settingsPage(state);
+      case 'team': return teamPage(state);
+      case 'audit': return auditPage(state);
+      case 'me': return accountSettingsPage(state);
       default: return overview(state);
     }
   };
-  main.innerHTML = view();
+  main.innerHTML = (current.page === 'overview' ? viewerNote(state) : '') + view();
   main.setAttribute('aria-busy','false');
   for (const details of main.querySelectorAll('[data-run-step]')) {
     if (openSteps.includes(details.dataset.runStep)) details.open = true;
     if (details.dataset.runStep === focused) details.querySelector('summary')?.focus();
   }
+}
+
+function showNoWorkspace() {
+  setReadOnly(false);
+  sidebar.innerHTML = header.innerHTML = '';
+  main.innerHTML = noWorkspacePage(state);
+  main.setAttribute('aria-busy','false');
 }
 
 function showFailure(error) {
@@ -297,7 +347,6 @@ function showFailure(error) {
 
 async function reload() {
   try {
-    renderShell(route().page);
     await fetchBase();
     await refreshPage();
   } catch(error) {
@@ -467,6 +516,68 @@ async function runAction(action, value, trigger) {
         return;
       }
       await switchWorkspace('default','Workspace deleted.');
+      return;
+    case 'withdraw-invitation':
+      await api(workspaceUrl('/invitations/' + encodeURIComponent(value)),{method:'DELETE'});
+      await refreshPage();
+      notify('Invitation withdrawn.');
+      return;
+    case 'remove-member': {
+      const found = state.members.find(item => item.user_id === value);
+      if (!found) return;
+      const me = value === state.session.user.id;
+      actionDialog(me ? 'Leave ' + currentWorkspace(state).name + '?' : 'Remove ' + (found.name || found.email) + '?',
+        me ? 'You lose access at once. An owner can invite you again.' : 'They lose access to ' + currentWorkspace(state).name + ' at once. Their work stays.',me ? 'Leave workspace' : 'Remove person','confirm-remove-member',value);
+      return;
+    }
+    case 'confirm-remove-member':
+      dialog.close();
+      await api(workspaceUrl('/members/' + encodeURIComponent(value)),{method:'DELETE'});
+      await fetchBase();
+      await refreshPage();
+      if (value !== state.session.user.id) notify('Removed from the workspace.');
+      return;
+    case 'revoke-key': {
+      const found = state.keys.find(item => item.id === value);
+      if (found) actionDialog('Revoke ' + found.name + '?','Anything that uses this key stops working at once.','Revoke key','confirm-revoke-key',value);
+      return;
+    }
+    case 'confirm-revoke-key':
+      dialog.close();
+      await api(workspaceUrl('/keys/' + encodeURIComponent(value)),{method:'DELETE'});
+      await refreshPage();
+      notify('Key revoked.');
+      return;
+    case 'copy-key':
+      try {
+        await navigator.clipboard.writeText(document.getElementById('new-key').value);
+        notify('Key copied.');
+      } catch {
+        document.getElementById('new-key').select();
+      }
+      return;
+    case 'more-audit': {
+      const found = await auditEvents(state.audit.events.at(-1).id);
+      state.audit = { ...state.audit, events: [...state.audit.events,...found.events], more: found.more };
+      render(route(),{preserve:true});
+      return;
+    }
+    case 'accept-invitation': {
+      const joined = await post('/api/invitations/' + encodeURIComponent(value) + '/accept');
+      await switchWorkspace(joined.id);
+      return;
+    }
+    case 'end-sessions':
+      await post('/api/me/sessions/end-others');
+      await refreshPage();
+      notify('Signed out everywhere else.');
+      return;
+    case 'sign-out':
+      await post('/api/auth/signout');
+      location.replace('/signin');
+      return;
+    case 'delete-account':
+      showDialog('Delete your account?','This cannot be undone.',deleteAccountForm(),'delete-account-form');
       return;
     case 'studio-tab': studioTab(value); return;
     case 'show-evidence': {
@@ -692,10 +803,10 @@ async function switchWorkspace(id, message = '') {
   if (dialog.open) dialog.close();
   await fetchBase();
   navigate('overview');
-  notify(message || 'Opened ' + currentWorkspace(state).name + '.');
+  if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['remove-member','revoke-key','copy-key','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -780,12 +891,54 @@ document.addEventListener('change',event => {
       document.getElementById('signal-results').innerHTML = signalResults(state);
       break;
     case 'studio-account': navigate('outreach',target.value); break;
+    case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
+  if (target.dataset?.memberRole) void changeRole(target);
 });
+
+async function changeRole(select) {
+  await mutation(async () => {
+    try {
+      await api(workspaceUrl('/members/' + encodeURIComponent(select.dataset.memberRole)),{method:'PATCH',body:{role:select.value}});
+      notify('Role changed to ' + roleNames[select.value].toLowerCase() + '.');
+    } finally {  // Show the saved role again if it was refused.
+      await fetchBase();
+      await refreshPage();
+    }
+  });
+}
 
 document.addEventListener('submit',event => {
   const form = event.target;
-  if (form.id === 'workspace-form') {
+  if (form.id === 'invite-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      const invitation = await post(workspaceUrl('/invitations'),Object.fromEntries(new FormData(form)));
+      await refreshPage();
+      notify('Invitation sent to ' + invitation.email + '.');
+    },event.submitter,document.getElementById('invite-error'));
+  } else if (form.id === 'key-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      const key = await post(workspaceUrl('/keys'),Object.fromEntries(new FormData(form)));
+      await refreshPage();
+      showDialog('Copy your key now','It is shown only this once.',newKeyDialog(key));
+    },event.submitter,document.getElementById('key-error'));
+  } else if (form.id === 'name-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      await api('/api/me',{method:'PATCH',body:{name:new FormData(form).get('name')}});
+      await fetchBase();
+      await refreshPage();
+      notify('Name saved.');
+    },event.submitter,document.getElementById('name-error'));
+  } else if (form.id === 'delete-account-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      await api('/api/me',{method:'DELETE',body:{email:new FormData(form).get('email')}});
+      location.replace('/signin');
+    },event.submitter,document.getElementById('delete-account-error'));
+  } else if (form.id === 'workspace-form') {
     event.preventDefault();
     const name = new FormData(form).get('name');
     void mutation(async () => {

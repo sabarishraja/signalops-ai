@@ -249,7 +249,9 @@ def allowance(request: Request) -> tuple[str, int] | None:
     scope = scope_of(request)
     if scope.visitor:
         return scope.visitor, config.visitor_daily
-    return "workspace:" + scope.workspace_id, accounts_config(request).workspace_daily
+    # Counted against the workspace's first owner, so making more workspaces does not buy more runs.
+    owner = next((item.user_id for item in current(request).store.members(scope.workspace_id) if item.role == "owner"), scope.workspace_id)
+    return "customer:" + owner, accounts_config(request).daily_runs
 
 
 @contextmanager

@@ -61,7 +61,7 @@ def serve(folder, extra):
         "SIGNALOPS_DB": str(folder / "browser.sqlite3"),
         "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", "HUBSPOT_TOKEN": "",
         "SIGNALOPS_WEBHOOK_URL": "", "SIGNALOPS_SECRET_KEY": "P1ykmyJ4bS6rC4O9ZxQ3tWQf0n0b3Jq6l2lH7cGdKqY=",
-        "SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS": "1", **extra,  # No DNS lookups from the test server.
+        "SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS": "1", "SIGNALOPS_ACCOUNTS": "", **(extra(base_url) if callable(extra) else extra),  # No DNS lookups from the test server.
     }
     with (folder / "server.log").open("w+", encoding="utf-8") as log:
         with subprocess.Popen(
