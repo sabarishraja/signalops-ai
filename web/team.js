@@ -72,7 +72,7 @@ const events = {
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
-  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'export.downloaded': 'Exported'
+  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'export.downloaded': 'Exported'
 };
 const areas = [['', 'Everything'], ['draft', 'Drafts and approvals'], ['campaign', 'Campaigns'], ['member', 'People'], ['key', 'API keys'], ['integrations', 'Integrations'],
   ['profile', 'Seller profiles'], ['export', 'Exports'], ['workspace', 'Workspace']];

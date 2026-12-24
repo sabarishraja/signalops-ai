@@ -210,6 +210,10 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |
 | `SIGNALOPS_ACCOUNT_DAILY_RUNS` | Live runs a day for each customer when accounts and public mode are both on, 10 by default |
 
+### Limit what live research spends
+
+**Settings → Live research** shows how many live runs the open workspace has used this month, and lets an owner set the most it may use. A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too, and are skipped once the limit is reached. `0` pauses live research, and sample data is always free. The limit counts runs, not money, so also set a spending limit with each provider.
+
 ### Send approved drafts to your stack
 
 When `SIGNALOPS_WEBHOOK_URL` is set, every newly approved draft is posted as a `draft.approved` event. The event carries:

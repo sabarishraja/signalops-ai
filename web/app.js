@@ -917,6 +917,15 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify('Invitation sent to ' + invitation.email + '.');
     },event.submitter,document.getElementById('invite-error'));
+  } else if (form.id === 'budget-form') {
+    event.preventDefault();
+    const value = new FormData(form).get('live_limit');
+    void mutation(async () => {
+      await api(workspaceUrl('/budget'),{method:'PUT',body:{live_limit:value === '' ? null : Number(value)}});
+      await fetchBase();
+      render();
+      notify('Live run limit saved.');
+    },event.submitter,document.getElementById('budget-error'));
   } else if (form.id === 'key-form') {
     event.preventDefault();
     void mutation(async () => {

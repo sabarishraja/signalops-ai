@@ -53,6 +53,8 @@ class Workspace(WorkspaceInput):
     campaigns: int = 0
     deletable: bool = True
     role: Literal["owner", "member", "viewer"] = "owner"  # What the caller may do here.
+    live_used: int = 0  # Live runs this calendar month.
+    live_limit: int | None = None  # The most it may use in a month. None for no limit.
 
 
 class ImportInput(Record):
@@ -328,6 +330,7 @@ class Watch(WatchInput):
     next_at: str
     last_checked_at: str | None = None
     last_run_id: str | None = None
+    skipped_at: str | None = None  # The last check did not run: the workspace had used its live runs for the month.
 
 
 class CrmSync(Record):
@@ -420,6 +423,10 @@ def normal_email(value: str) -> str:
 
 
 Email = Annotated[str, AfterValidator(normal_email)]
+
+
+class BudgetInput(Record):
+    live_limit: int | None = Field(ge=0, le=10_000)
 
 
 class EmailInput(Record):

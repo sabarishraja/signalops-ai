@@ -74,14 +74,14 @@ def new_watch(campaign_id: str, interval_hours: int, moment: datetime | None = N
 
 def tick(workflow: "Workflow", moment: datetime | None = None) -> list[str]:
     """Queue a run for every due watch. Returns the queued run ids; the caller executes them."""
-    from .workflow import SiteBusy, WorkflowConflict
+    from .workflow import BudgetReached, SiteBusy, WorkflowConflict
 
     moment = moment or datetime.now(UTC)
     stamp = moment.isoformat(timespec="milliseconds")
     started: list[str] = []
     for listed in workflow.store.watches():
         try:
-            run_id = _check(workflow, listed.campaign_id, moment, stamp, SiteBusy, WorkflowConflict)
+            run_id = _check(workflow, listed.campaign_id, moment, stamp, SiteBusy, WorkflowConflict, BudgetReached)
         except Exception as exc:  # One broken watch must not strand the runs this tick already queued.
             LOG.warning("Watched campaign check failed (%s).", type(exc).__name__)
             continue
@@ -91,7 +91,7 @@ def tick(workflow: "Workflow", moment: datetime | None = None) -> list[str]:
 
 
 def _check(workflow: "Workflow", campaign_id: str, moment: datetime, stamp: str,
-           busy: type[Exception], conflict: type[Exception]) -> str | None:
+           busy: type[Exception], conflict: type[Exception], spent: type[Exception]) -> str | None:
     watch = workflow.store.watch(campaign_id)  # Fresh: the person may have stopped watching meanwhile.
     if watch is None or watch.next_at > stamp:
         return None
@@ -99,6 +99,11 @@ def _check(workflow: "Workflow", campaign_id: str, moment: datetime, stamp: str,
         run = workflow.enqueue(campaign_id)
     except busy:
         return None  # Still due: the next tick tries again.
+    except spent:  # Wait for the next interval rather than trying every minute, and say so on the page.
+        watch.next_at = next_check(watch, moment)
+        watch.skipped_at = stamp
+        workflow.store.update_watch(watch)
+        return None
     except (conflict, KeyError):
         # Already running (this check is covered) or the campaign is gone: move to the next interval.
         watch.next_at = next_check(watch, moment)
@@ -107,5 +112,6 @@ def _check(workflow: "Workflow", campaign_id: str, moment: datetime, stamp: str,
     watch.next_at = next_check(watch, moment)
     watch.last_checked_at = stamp
     watch.last_run_id = run.id
+    watch.skipped_at = None
     workflow.store.update_watch(watch)
     return run.id

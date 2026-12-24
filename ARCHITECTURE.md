@@ -162,6 +162,10 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 `signalops/monitor.py` keeps a memory on each account: every evidence id each signal has cited (`signal_history`) and when the first check happened (`baseline_at`). The Buying Signal Detection stage calls `diff`, which returns alerts for new signal types and new sources and updates that memory. Alerts are written in the same transaction as the account, with ids derived from the run, account, signal and kind, so a retried stage cannot duplicate them. A `watches` table holds each watched campaign's interval and next check. The server ticks every minute, queues due watches through the normal `enqueue` path, and runs them in worker threads. A watch whose campaign is already running moves to its next interval. A full site waits for the next tick. Both tables cascade when a campaign is deleted, so public-mode cleanup covers them. After a run, alerts go to the operator's webhook as one `signals.new` event.
 
+## Live run budget
+
+Each workspace has an optional monthly limit on live runs, counted in `live_usage`. `Workflow.enqueue` takes a run in the transaction that queues it, so runs by people, API keys and the monitoring schedule share one check, and two at once cannot both take the last. Imports and profile building take one through `paid_action` and return it if they fail. A scheduled check over the limit moves to its next interval and records `skipped_at`.
+
 ## Generated seller profiles
 
 `signalops/profiles.py` turns a public website into a `SellerProfile`:

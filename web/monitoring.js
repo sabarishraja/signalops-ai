@@ -16,6 +16,7 @@ export function canWatch(campaign, state) {
 /** The schedule as a sentence, with the control that changes it. */
 export function watchLine(campaign, state) {
   const watch = (state.watches ?? []).find(item => item.campaign_id === campaign.id);
+  if (watch?.skipped_at) return '<strong class="warn">Last check skipped: this workspace has used its live runs for the month.</strong> Next try ' + shortDay(watch.next_at) + '. ' + textButton('Stop watching','unwatch-campaign',campaign.id);
   if (watch) return 'Checked ' + intervalName(watch.interval_hours).toLowerCase() + '. Next check ' + shortDay(watch.next_at) + '. ' + textButton('Stop watching','unwatch-campaign',campaign.id);
   return canWatch(campaign, state) ? 'Not checked on a schedule. ' + textButton('Watch','watch-campaign',campaign.id) : '';
 }
@@ -43,7 +44,7 @@ export function monitoringPage(state) {
       const latest = [watch.last_checked_at, ...state.runs.filter(run => run.campaign_id === watch.campaign_id).map(run => run.started_at)]
         .filter(Boolean).sort().at(-1);
       return '<tr><td><strong>' + html(campaign?.name ?? 'Removed campaign') + '</strong></td><td>' + intervalName(watch.interval_hours) + '</td>' +
-        '<td>' + (latest ? when(latest) : 'Not yet') + '</td><td>' + when(watch.next_at) + '</td>' +
+        '<td>' + (latest ? when(latest) : 'Not yet') + (watch.skipped_at ? '<br><span class="warn">Skipped ' + when(watch.skipped_at) + ': monthly limit used</span>' : '') + '</td><td>' + when(watch.next_at) + '</td>' +
         '<td>' + textButton('Stop watching','unwatch-campaign',watch.campaign_id) + '</td></tr>';
     }).join('') + '</tbody></table></div><p class="fine muted">Each check runs the whole campaign again. Live campaigns spend search and model credits on every check.</p>'
     : empty('No watched campaigns', 'Open Campaigns and choose Watch to run one again daily or weekly.');

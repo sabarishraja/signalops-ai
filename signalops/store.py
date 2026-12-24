@@ -17,7 +17,11 @@ Actor = tuple[str, str, str]  # Who did something: kind (user, key or local), id
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, live_limit INTEGER
+);
+CREATE TABLE IF NOT EXISTS live_usage (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, month TEXT NOT NULL, count INTEGER NOT NULL,
+    PRIMARY KEY(workspace_id, month)
 );
 CREATE TABLE IF NOT EXISTS campaigns (
     id TEXT PRIMARY KEY, created_at TEXT NOT NULL, mode TEXT NOT NULL, payload TEXT NOT NULL,
@@ -94,6 +98,10 @@ CREATE TABLE IF NOT EXISTS steps (
 """
 
 
+def month() -> str:
+    return now()[:7]
+
+
 def identifier(*parts: str) -> str:
     return str(uuid5(NAMESPACE_URL, "/".join(parts)))
 
@@ -148,6 +156,8 @@ class Store:
             columns = {row[1] for row in connection.execute("PRAGMA table_info(alerts)")}
             if "delivered" not in columns:  # Databases created before delivery was tracked.
                 connection.execute("ALTER TABLE alerts ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
+            if "live_limit" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
+                connection.execute("ALTER TABLE workspaces ADD COLUMN live_limit INTEGER")
         # One transaction: a failure part way must not leave the new column without the visitor reassignment, or the
         # next start would skip the migration and show visitors' campaigns in the default workspace.
         with self.connect(write=True) as connection:
@@ -180,7 +190,7 @@ class Store:
                     connection.execute("UPDATE campaigns SET payload=json_set(payload, '$.workspace_id', workspace_id)")
             connection.execute(f"CREATE INDEX IF NOT EXISTS {table}_by_workspace ON {table}(workspace_id)")
         connection.execute(
-            "INSERT OR IGNORE INTO workspaces VALUES (?, 'My workspace', ?)", (DEFAULT_WORKSPACE, now()),
+            "INSERT OR IGNORE INTO workspaces(id, name, created_at) VALUES (?, 'My workspace', ?)", (DEFAULT_WORKSPACE, now()),
         )
 
     # ---- Workspaces ------------------------------------------------------------------------
@@ -188,13 +198,14 @@ class Store:
     def workspaces(self) -> list[Workspace]:
         with self.connect() as connection:
             rows = connection.execute(
-                """SELECT workspaces.id, name, workspaces.created_at, COUNT(campaigns.id) FROM workspaces
+                """SELECT workspaces.id, name, workspaces.created_at, COUNT(campaigns.id), live_limit,
+                          (SELECT count FROM live_usage WHERE workspace_id=workspaces.id AND month=?) FROM workspaces
                    LEFT JOIN campaigns ON campaigns.workspace_id=workspaces.id
                    GROUP BY workspaces.id ORDER BY workspaces.id != ?, workspaces.created_at, name""",
-                (DEFAULT_WORKSPACE,),
+                (month(), DEFAULT_WORKSPACE),
             ).fetchall()
         return [Workspace(id=row[0], name=row[1], created_at=row[2], campaigns=row[3],
-                          deletable=row[0] != DEFAULT_WORKSPACE) for row in rows]
+                          deletable=row[0] != DEFAULT_WORKSPACE, live_limit=row[4], live_used=row[5] or 0) for row in rows]
 
     def has_workspace(self, workspace_id: str) -> bool:
         with self.connect() as connection:
@@ -205,7 +216,7 @@ class Store:
 
     @staticmethod
     def add_workspace(connection: sqlite3.Connection, workspace_id: str, name: str, time: str) -> None:
-        connection.execute("INSERT INTO workspaces VALUES (?, ?, ?)", (workspace_id, name, time))
+        connection.execute("INSERT INTO workspaces(id, name, created_at) VALUES (?, ?, ?)", (workspace_id, name, time))
 
     def create_workspace(self, name: str, limit: int, owner_id: str | None = None) -> Workspace | None:
         """A new workspace, or None when there are already `limit` of them (for a person: `limit` they own).
@@ -460,6 +471,31 @@ class Store:
         return [AuditEvent(**dict(row)) for row in rows]
 
     # ---- Integrations ----------------------------------------------------------------------
+
+    # ---- Live runs a month -------------------------------------------------------------------
+
+    def set_live_limit(self, workspace_id: str, limit: int | None) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("UPDATE workspaces SET live_limit=? WHERE id=?", (limit, workspace_id))
+
+    @staticmethod
+    def use_live_run(connection: sqlite3.Connection, workspace_id: str) -> int | None:
+        """Count one live run, or return the limit when it is used up. Needs a write transaction. A demo visitor's
+        workspace has no row, so nothing is counted: they have daily limits instead."""
+        row = connection.execute(
+            "SELECT live_limit, (SELECT count FROM live_usage WHERE workspace_id=workspaces.id AND month=?) FROM workspaces WHERE id=?",
+            (month(), workspace_id)).fetchone()
+        if row is None:
+            return None
+        if row[0] is not None and (row[1] or 0) >= row[0]:
+            return row[0]
+        connection.execute("INSERT INTO live_usage VALUES (?, ?, 1) ON CONFLICT(workspace_id, month) DO UPDATE SET count=count+1",
+                           (workspace_id, month()))
+        return None
+
+    @staticmethod
+    def return_live_run(connection: sqlite3.Connection, workspace_id: str) -> None:
+        connection.execute("UPDATE live_usage SET count=MAX(count-1, 0) WHERE workspace_id=? AND month=?", (workspace_id, month()))
 
     def integration(self, workspace_id: str) -> str | None:
         """A workspace's integration settings, sealed (encrypted) by the caller."""

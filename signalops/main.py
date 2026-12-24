@@ -29,7 +29,7 @@ from .accounts import Accounts, AccountsConfig
 from .export import EXPORT_FIELDS, SEQUENCER_FIELDS, csv_file, sequencer_row, slug
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
+    Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
     IntegrationsInput, ResetResult, ReviewAccount,
     Run,
     SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
@@ -38,7 +38,7 @@ from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResear
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
 from .store import DEFAULT_WORKSPACE, Actor, Store, WorkspaceBusy
-from .workflow import HUMAN, SiteBusy, Workflow, WorkflowConflict
+from .workflow import HUMAN, BudgetReached, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
 ROOT = Path(__file__).resolve().parents[1]
@@ -208,8 +208,9 @@ async def validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse({"detail": issues}, status_code=422)
 
 
+@app.exception_handler(BudgetReached)
 @app.exception_handler(LimitExceeded)
-async def limit_error(request: Request, exc: LimitExceeded):
+async def limit_error(request: Request, exc: LimitExceeded | BudgetReached):
     return JSONResponse({"detail": str(exc)}, status_code=429)
 
 
@@ -248,6 +249,18 @@ def rename_workspace(workspace_id: str, payload: WorkspaceInput, request: Reques
     if not workflow.store.rename_workspace(workspace_id, payload.name):
         raise HTTPException(404, "Workspace was not found.")
     record(request, "workspace.renamed", workspace_id, payload.name, workspace_id)
+    found = workflow.store.workspace(workspace_id)
+    assert found is not None
+    return found
+
+
+@app.put("/api/workspaces/{workspace_id}/budget")
+def set_budget(workspace_id: str, payload: BudgetInput, request: Request, workflow: Workflow = Depends(current)) -> Workspace:
+    """The most live runs this workspace may use in a calendar month. None for no limit, 0 to pause."""
+    require_role(request, workspace_id, "owner")
+    workflow.store.set_live_limit(workspace_id, payload.live_limit)
+    limit = payload.live_limit
+    record(request, "workspace.budget_changed", workspace_id, "No limit" if limit is None else f"{limit} live run{'' if limit == 1 else 's'} a month", workspace_id)
     found = workflow.store.workspace(workspace_id)
     assert found is not None
     return found
@@ -462,7 +475,7 @@ def run_campaign(
     campaign_id: str, background_tasks: BackgroundTasks, request: Request, workflow: Workflow = Depends(current),
 ) -> Run:
     campaign = get_campaign(campaign_id, request, workflow)
-    with paid_action(request, workflow, campaign.mode == "live"):
+    with paid_action(request, workflow, campaign.mode == "live", queued=True):
         try:
             run = workflow.enqueue(campaign_id)
         except KeyError as exc:
@@ -548,7 +561,7 @@ def retry_run(
 ) -> Run:
     prior = get_run(run_id, request, workflow)
     campaign = get_campaign(prior.campaign_id, request, workflow)
-    with paid_action(request, workflow, campaign.mode == "live"):
+    with paid_action(request, workflow, campaign.mode == "live", queued=True):
         run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
     record(request, "campaign.retried", campaign.id, campaign.name)
     background_tasks.add_task(workflow.execute, run.id)

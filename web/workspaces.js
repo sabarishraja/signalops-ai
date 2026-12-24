@@ -84,6 +84,20 @@ export function workspacePanel(state) {
     '</div>');
 }
 
+/** What live research this workspace has used, and the most it may. */
+export function budgetPanel(state) {
+  const workspace = currentWorkspace(state);
+  if (state.public?.enabled) return '';
+  const { live_used: used = 0, live_limit: limit = null } = workspace;
+  const left = limit === null ? 'No monthly limit is set.' : limit === 0 ? 'Live research is paused.' : Math.max(0, limit - used) + ' left this month.';
+  const facts = '<p><strong>' + used + (used === 1 ? ' live run' : ' live runs') + '</strong> this month. ' + html(left) + '</p>' +
+    '<p class="muted fine">A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too. Sample data is free.</p>';
+  if (workspace.role && workspace.role !== 'owner') return panel('Live research', '<div class="panel-body stack">' + facts + '</div>');
+  return panel('Live research', '<div class="panel-body stack">' + facts + '<form id="budget-form" class="inline-form"><label class="field"><span>Most live runs a month</span>' +
+    '<input name="live_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" placeholder="No limit" value="' + html(limit ?? '') + '"></label>' + button('Save limit', { type: 'submit' }) + '</form>' +
+    '<p class="form-error" id="budget-error" role="alert"></p><p class="muted fine">Empty means no limit. 0 pauses live research.</p></div>');
+}
+
 const sourceText = { workspace: 'Saved for this workspace', environment: "From the server's environment" };
 
 function integrationState(item, kind) {

@@ -255,20 +255,27 @@ def allowance(request: Request) -> tuple[str, int] | None:
 
 
 @contextmanager
-def paid_action(request: Request, workflow: Workflow, live: bool = True) -> Iterator[None]:
+def paid_action(request: Request, workflow: Workflow, live: bool = True, queued: bool = False) -> Iterator[None]:
     """Live actions spend search and model credits, so public mode limits them.
 
     A run is reserved atomically before the action and refunded if the action fails, so parallel requests cannot
-    exceed the daily limits.
+    exceed the daily limits. The workspace's monthly limit applies everywhere; for a queued run it is taken in
+    `Workflow.enqueue`, which scheduled checks use too.
     """
+    workspace_id = scope_of(request).workspace_id
     share = allowance(request) if live else None
-    if share:
-        with workflow.store.connect(write=True) as connection:
+    monthly = live and not queued
+    with workflow.store.connect(write=True) as connection:
+        if monthly:
+            workflow.spend(connection, workspace_id)
+        if share:
             public.reserve(connection, config_of(request), *share)
     try:
         yield
     except BaseException:
-        if share:
-            with workflow.store.connect(write=True) as connection:
+        with workflow.store.connect(write=True) as connection:
+            if monthly:
+                workflow.store.return_live_run(connection, workspace_id)
+            if share:
                 public.refund(connection, share[0])
         raise

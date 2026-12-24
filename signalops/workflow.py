@@ -33,6 +33,15 @@ class WorkflowConflict(ValueError):
     """A local operation conflicts with a queued or active campaign run."""
 
 
+class BudgetReached(Exception):
+    """The workspace has used its live runs for the month."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(
+            f"This workspace has used this month's limit of {limit} live run{'' if limit == 1 else 's'}. It starts again next month, "
+            "or an owner can raise it in Settings." if limit else "Live research is paused for this workspace. An owner can turn it on in Settings.")
+
+
 class SiteBusy(WorkflowConflict):
     """The site-wide limit of concurrent runs is reached."""
 
@@ -105,6 +114,8 @@ class Workflow:
                     raise WorkflowConflict("This campaign is already running. Wait or cancel it before starting it again.")
                 if self.store.active_run_count(connection) >= self.max_concurrent:
                     raise SiteBusy("A campaign is already running. Wait or cancel it before starting another.")
+                if campaign.mode == "live":
+                    self.spend(connection, campaign.workspace_id)
                 if retry_id:
                     run = self.store.read_run(connection, retry_id)
                     if run is None:
@@ -121,6 +132,12 @@ class Workflow:
                 return run
         except sqlite3.IntegrityError as exc:
             raise WorkflowConflict("A campaign is already running. Wait or cancel it before starting another.") from exc
+
+    def spend(self, connection: sqlite3.Connection, workspace_id: str) -> None:
+        """Take one live run from the workspace's month. In `enqueue` a failure later rolls it back."""
+        limit = self.store.use_live_run(connection, workspace_id)
+        if limit is not None:
+            raise BudgetReached(limit)
 
     def cancel(self, run_id: str) -> Run:
         with self.store.connect(write=True) as connection:

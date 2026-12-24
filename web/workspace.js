@@ -1,5 +1,5 @@
 import { alert, badge, button, count, empty, html, icon, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
-import { integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
+import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { needsSource, origin, sourceButton, tally } from './lines.js';
 import { isOwner } from './team.js';
@@ -327,7 +327,7 @@ export function settingsPage(state) {
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Research providers, integrations, limits and seller profiles.') +
-    '<div class="split even"><div>' + workspacePanel(state) +
+    '<div class="split even"><div>' + workspacePanel(state) + budgetPanel(state) +
     panel('Research & model','<div class="panel-body"><dl class="facts-grid"><dt>Default mode</dt><dd>' + badge(settings.mode || 'demo',settings.mode === 'live' ? 'Live research' : 'Sample data') +
       '</dd><dt>Live research</dt><dd>Choose Live research on a campaign and provide authorized public URLs or domains.</dd><dt>Search provider</dt><dd>' +
       (settings.search_configured ? badge('ready','Configured') : badge('pending','Not configured')) + '</dd><dt>Model provider</dt><dd>' +

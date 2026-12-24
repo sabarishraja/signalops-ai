@@ -165,6 +165,18 @@ def test_an_approval_names_the_person_and_reaches_the_audit_log(page, team_site)
     screenshot(page, "audit-phone.png")
 
 
+def test_an_owner_limits_live_research(page, team_site):
+    sign_in(page, team_site)
+    page.goto("/app#settings")
+    page.get_by_label("Most live runs a month").fill("40")
+    page.get_by_role("button", name="Save limit").click()
+    expect(page.locator("#main")).to_contain_text("40 left this month")
+    screenshot(page, "budget.png")
+    page.get_by_label("Most live runs a month").fill("")
+    page.get_by_role("button", name="Save limit").click()
+    expect(page.locator("#main")).to_contain_text("No monthly limit is set")
+
+
 def test_an_api_key_is_shown_once(page, team_site):
     sign_in(page, team_site)
     page.goto("/app#team")
