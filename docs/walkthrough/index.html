@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SignalOps walkthrough</title>
+<meta name="claude:search" content="A visual product walkthrough of SignalOps, an outreach research tool. Readers click through a sample sales email to see what backs each line, follow a flow diagram, then step through real app screens with numbered pins. It also has a feature list with availability and accuracy bars. White page with yellow, lilac and red marks. Also: product tour, feature guide, explainer.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400..800&family=Source+Serif+4:opsz,wght@8..60,400..600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191c20);--ink:light-dark(#22262b,#f1f1ee);--mute:light-dark(#5c626a,#aeb3b9);--line:light-dark(#dcdcd8,#3a3f45);--wash:light-dark(#f5f5f2,#22262b);--slab:light-dark(#22262b,#0e1012);--src:#ffe873;--sel:#dcd6ff;--no:#e0483e;--noink:light-dark(#a3271d,#ff9a90)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(40px,5vw,72px) max(5vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
+.band>.lede{padding-right:max(0px,calc(100% - 62ch));max-width:1240px}.wash{background:var(--wash)}
+h1,h2,h3,p,ul,ol,figure,dl,dd{margin:0;padding:0}ul,ol{list-style:none}
+h1{font-size:clamp(34px,4.6vw,52px);line-height:1.05;font-weight:750;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,36px);line-height:1.12;font-weight:750;letter-spacing:-.015em;text-wrap:balance}
+h3{font-size:17px;line-height:1.35}
+.lede{color:var(--mute);font-size:17px;max-width:62ch;margin-top:12px}.small{color:var(--mute);font-size:14px}
+a{color:inherit;text-underline-offset:3px}
+.btn,button{font-family:inherit;font-weight:650;font-size:15px;line-height:1.2;display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);text-decoration:none;cursor:pointer}
+.main{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--no);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:clamp(28px,4vw,64px);align-items:center}
+.hero .row{margin:24px 0 16px}
+.demo{background:var(--slab);padding:clamp(12px,2vw,24px);border-radius:10px}
+.sheet{background:#fff;color:#22262b;border-radius:6px;overflow:hidden;color-scheme:light}
+.sheet header{padding:16px 18px 12px;border-bottom:2px solid #22262b;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font-weight:700}
+.sheet header span{color:#5c626a;font-weight:500;font-size:14px}
+#lines button{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:104px minmax(0,1fr);align-items:baseline;gap:8px;width:100%;min-height:44px;padding:9px 18px;border-bottom:1px solid #e4e4e1}
+#lines button:hover,#lines [aria-pressed=true]{background:#f0f0ec}#lines button:focus-visible{outline:3px solid #22262b;outline-offset:-3px}
+.t{font:17px/1.5 "Source Serif 4",Georgia,serif}.t span{padding:2px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.src .t span{background:var(--src)}.sel .t span{background:var(--sel)}.no .t span{text-decoration:underline wavy var(--no) 1.5px;text-underline-offset:5px}
+.chip{display:inline-block;justify-self:start;font:700 13px/20px "Schibsted Grotesk","Segoe UI",sans-serif;padding:0 7px;border-radius:4px;color:#5c626a;white-space:nowrap}
+#lines button:not([class]) .chip,#lines [class=""] .chip{padding:0}.src .chip,.chip.src{background:var(--src);color:#22262b}.sel .chip,.chip.sel{background:var(--sel);color:#22262b}.no .chip,.chip.no{background:#fff;color:#a3271d;box-shadow:inset 0 0 0 1.5px var(--no)}
+#why{padding:16px 18px;min-height:136px;background:#f5f5f2}#why p{margin-bottom:12px;max-width:62ch}#why b{display:block}
+#why button,.sheet footer button{background:#fff;color:#22262b;border-color:#8a8f96}
+.sheet .main{background:#22262b!important;color:#fff!important}
+/* flow */
+.flow{display:grid;grid-template-columns:1fr 1fr 1fr 1.9fr 1.15fr 1fr;gap:28px;margin-top:32px!important}
+.flow>li{position:relative;border-top:4px solid var(--ink);padding-top:14px}
+.flow>li:not(:last-child)::after{content:"";position:absolute;right:-21px;top:-9px;border:7px solid transparent;border-left:11px solid var(--ink)}
+.flow p{font-size:15px;color:var(--mute);margin-top:4px}
+.flow .you{background:var(--src);color:#22262b;border-color:var(--src);padding:14px 14px 16px;margin-top:-0px;border-radius:0 0 6px 6px}.flow .you p{color:#22262b}
+.pair{display:grid;grid-template-columns:1fr 84px 1fr;gap:8px;align-items:center;margin-top:10px}
+.pair div{border:1.5px solid var(--ink);border-radius:6px;padding:10px;text-align:center;font-weight:700;font-size:15px}
+.pair svg{width:100%;height:auto;overflow:visible}
+/* steps */
+.step{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px clamp(24px,3.5vw,52px);align-items:start}
+.step>header{grid-column:1/-1}
+.shot{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:#fff}
+.shot>div{position:relative}.shot img{display:block;width:100%;height:auto}
+.shot~.shot{margin-top:16px}
+.pin{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:#22262b;color:#fff;border:1px solid #fff;font:700 13px/22px "Schibsted Grotesk",sans-serif;text-align:center}
+.notes li{display:grid;grid-template-columns:28px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.notes li:first-child{border-top:2px solid var(--ink)}
+.notes .n{width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--bg);font-weight:700;font-size:14px;line-height:28px;text-align:center}
+.notes p{color:var(--mute);font-size:15px}
+.try{margin-top:12px;font-weight:650}
+nav{display:flex;gap:20px;overflow-x:auto;padding-bottom:6px;margin-top:20px!important}nav a{flex:none;padding:10px 0;font-weight:600}
+/* features */
+.feat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px clamp(24px,3.5vw,52px);margin-top:32px!important}
+.feat h3{border-bottom:2px solid var(--ink);padding-bottom:8px}
+.feat li{padding:11px 0;border-bottom:1px solid var(--line)}.feat p{font-size:15px;color:var(--mute)}
+.feat em{font-style:normal;font-weight:650;font-size:14px;color:var(--ink);display:block;margin-top:2px}
+.bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px clamp(24px,4vw,64px);margin-top:28px!important}
+.bar{display:grid;grid-template-columns:92px minmax(0,1fr) 48px;gap:12px;align-items:center;font-size:15px;margin-top:8px}
+.bar i{display:block;height:18px;background:var(--mute)}.bar.key i{background:var(--src);outline:1px solid light-dark(#b9a230,transparent)}.bar b{text-align:right}
+.track{background:var(--line)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:24px clamp(24px,4vw,64px)}.two ul{margin-top:14px}.two li{padding:10px 0;border-top:1px solid var(--line)}
+.end{background:var(--slab);color:#fff}.end .small{color:#c4c8cc}
+@media(max-width:1000px){.flow{grid-template-columns:1fr;gap:26px}.flow>li:not(:last-child)::after{right:auto;left:14px;top:auto;bottom:-22px;border:7px solid transparent;border-top:11px solid var(--ink)}.flow .you{border-radius:0 0 6px 6px}.pair{max-width:460px}.step{grid-template-columns:minmax(0,1fr)}.hero{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.feat,.bars,.two{grid-template-columns:minmax(0,1fr)}#lines button{grid-template-columns:minmax(0,1fr);gap:2px}}
+.hint{display:none}@media(max-width:600px){.shot>div{min-width:680px}.shot.n>div{min-width:0}.hint{display:block;margin-top:8px}}
+</style></head><body>
+<section class="band"><div class="hero">
+ <div><h1>How SignalOps works</h1>
+ <p class="lede">It reads public pages about a company, finds a reason to contact it now, and drafts the message. Then it shows you what backs each line.</p>
+ <div class="row"><a class="btn main" href="https://signalops.sabarishraja.com/app">Open the live app</a><a class="btn" href="#tour">See the walkthrough</a></div>
+ <p class="small">Click any line in the draft to see its backing, then try to approve it. Aster Relay is a fictional company.</p></div>
+ <div class="demo"><div class="sheet"><header>Email to Aster Relay<span id="count"></span></header><div id="lines"></div><div id="why" aria-live="polite"></div></div></div>
+</div></section>
+
+<section class="band wash"><h2>You start it and you approve it. Agents do the middle.</h2>
+<p class="lede">Yellow steps are yours. SignalOps never messages a prospect.</p>
+<ol class="flow">
+<li class="you"><h3>Run a campaign</h3><p>Give it companies to research.</p></li>
+<li><h3>Research</h3><p>Reads public pages and stores the exact words, link and date.</p></li>
+<li><h3>Find and rank</h3><p>Looks for 15 kinds of buying signal, matches a product and scores the fit.</p></li>
+<li><h3>Write and check</h3><div class="pair"><div>Writer</div><svg viewBox="0 0 84 60" role="img" aria-label="Drafts go from Writer to Fact-checker, and unbacked lines go back once"><g fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20H76M82 42H8"/></g><path d="M82 20l-9-5v10zM2 42l9-5v10z" fill="currentColor"/><text x="42" y="12" text-anchor="middle" font-size="13" fill="currentColor">drafts</text><text x="42" y="58" text-anchor="middle" font-size="13" fill="currentColor">fix once</text></svg><div>Fact-checker</div></div><p>Six drafts per account. The checker labels every line and returns the unbacked ones.</p></li>
+<li class="you"><h3>Review</h3><p>Read each draft beside its sources. Edit, skip or approve.</p></li>
+<li><h3>Export</h3><p>A file for your own tools, or a report for a client.</p></li>
+</ol></section>
+
+<div id="tour"></div>
+
+<section class="band" id="features"><h2>Everything it does, and where you can use it</h2>
+<p class="lede">The live site has no search or AI model keys yet, and it keeps outside connections off because anyone can visit. Your own install can use everything.</p>
+<div class="feat" id="feat"></div></section>
+
+<section class="band wash" id="accuracy"><h2>It finds about three in four real signals</h2>
+<p class="lede">Measured with rules only, on 35 excerpts written after the rules were tuned. The tuning set has 86 excerpts and scores higher, so the unseen numbers are the fairer ones.</p>
+<div class="bars" id="bars"></div>
+<p class="small" style="margin-top:20px">Separately, 94% of 33 test draft lines got the right label. Misses are why every signal links to its page and a person approves every draft.</p></section>
+
+<section class="band"><div class="two">
+<div><h2>On purpose</h2><ul><li>No send button. Approved text leaves only through exports or connections you set up.</li><li>No “approve all”. Each draft is one decision.</li><li>No guessed contacts. It suggests roles, never names or email addresses.</li><li>The fit score orders your research. It doesn’t predict a purchase.</li></ul></div>
+<div><h2>Not built yet</h2><ul><li>Sign-in. Anyone who can open a local install can open every workspace.</li><li>Pricing and billing.</li><li>Privacy, terms and contact pages.</li></ul></div>
+</div></section>
+
+<section class="band end"><div><h2>Try the review queue first</h2><p class="small" style="margin:10px 0 20px">It’s the quickest way to understand the product, and the sample is already loaded.</p><a class="btn" style="background:#fff;color:#22262b" href="https://signalops.sabarishraja.com/app#review">Open the review queue</a><p class="small" style="margin-top:32px">Screens show simulated data about fictional companies. SignalOps is an independent project, not affiliated with Kong or any vendor in its seller profiles.</p></div></section>
+
+<script>{
+const $=i=>document.getElementById(i),app='https://signalops.sabarishraja.com/app#';
+const launch='<b>“Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.”</b>Product note, Nov 28, 2026. Simulated source.';
+const L=[
+['src','Source','Aster Relay and AI product launch',launch],
+['','Framing','Hi team,','<b>Nothing to back up</b>A greeting makes no claim.'],
+['src','Source','I saw a public update about your AI product launch.',launch],
+['sel','Seller claim','New AI workloads may create model-access, routing, or usage-visibility gaps.','<b>From the seller profile</b>It’s the seller’s hypothesis about the problem. It isn’t a fact about Aster Relay.'],
+['sel','Seller claim','Kong AI Gateway may help if that is an active priority.','<b>From the seller profile</b>It describes the seller’s product, so it’s marked as the seller’s own claim.'],
+['','Question','How do teams control access to models and track usage across providers?','<b>Nothing to back up</b>A question makes no claim.'],
+['no','No source','Congrats on closing your Series C!','<b>Nothing backs this line</b>No stored page mentions a Series C. Remove it, reword it from a stored quote, or confirm it yourself.']];
+let sel=6,removed=false,state='';
+const approve='<button class="main" data-a="approve">Approve</button>',rm='<button data-a="rm">Remove line</button>';
+function draw(){
+ $('lines').innerHTML=L.map((l,i)=>i==6&&removed?'':`<button class="${l[0]}" data-i="${i}" aria-pressed="${!state&&i==sel}"><span class="chip">${l[1]}</span><span class="t"><span>${l[2]}</span></span></button>`).join('');
+ $('count').textContent=state=='done'?'Approved':removed?'Every claim is backed':'1 line has no source';
+ $('why').innerHTML=state=='done'?`<p><b>Approved, not sent</b>${removed?'It’s ready to export.':'The draft records that you confirmed the line with no source.'}</p><div class="row"><button data-a="undo">Start again</button></div>`
+ :state=='ask'?`<p><b>Confirm this exact line?</b>“Congrats on closing your Series C!” has no source. Approving means you’re vouching for it.</p><div class="row"><button class="main" data-a="ok">Confirm and approve</button>${rm}</div>`
+ :`<p>${L[sel][3]}</p><div class="row">${sel==6?rm:''}${approve}</div>`}
+$('lines').onclick=e=>{const b=e.target.closest('button');if(!b)return;sel=+b.dataset.i;state='';draw();$('lines').querySelector(`[data-i="${sel}"]`).focus()};
+$('why').onclick=e=>{const a=e.target.dataset.a;if(!a)return;
+ if(a=='rm'){removed=true;sel=0;state=''}if(a=='approve')state=removed?'done':'ask';if(a=='ok')state='done';if(a=='undo'){removed=false;state='';sel=6}
+ draw();$('why').querySelector('button').focus({preventScroll:true})};
+draw();
+
+// [image, crop box in the 1440px screen, alt, pins], pins: [x, y, title, text]
+const S=[
+['campaign','Start with a list of companies','A campaign is one research job: who to look at, and for which seller.','campaigns/new',[['campaign',[232,76,944,730],'New campaign form',[[900,224,'Name it','Use one campaign per audience or client project.'],[900,330,'Add companies','Paste domains or page links, or import a CSV. Up to 12 accounts per run.'],[900,518,'Choose live or sample','Live reads real public pages. Sample uses fictional companies and costs nothing.'],[312,673,'Run it','The sample takes about a second. Live research takes longer.']]]]],
+['accounts','See who is worth your time','Companies are ranked by fit. The list also shows where it found no reason to write.','accounts',[['accounts',[232,250,1424,720],'Ranked accounts table',[[560,362,'Strongest signal','The best reason to contact this company now.'],[872,362,'Fit score','Out of 100, from six parts you can open on the account page.'],[1150,362,'One to check','A draft here has a line with no source.'],[1150,598,'Held','No signal was found, so its drafts can’t be approved yet.']]]]],
+['account','Read the case for one account','One page has the reasons, the quotes behind them and the drafts.','accounts',[['account',[232,76,1424,880],'Aster Relay account page',[[428,272,'Why now','Each signal has a confidence level and the exact quote that supports it.'],[884,400,'Found since last time','New sources are marked after a repeat check.'],[1064,266,'Six drafts','Email, LinkedIn, cold call, follow-up, objection handling and handoff.'],[1064,616,'How the score adds up','Six parts, with the reason for each.'],[428,843,'Product fit','Marked as a seller claim: something to test in conversation.']]]]],
+['review','Approve one draft at a time','This is the heart of the product. Label on the left, words in the middle, backing on the right.','review',[['review',[216,60,1440,1000],'Review queue with one unsourced line',[[513,281,'The queue','Best accounts first, with problems flagged before you open them.'],[1050,214,'What backs it','The stored quote, page and date for that line.'],[641,656,'No source','The red wavy line means nothing supports it.'],[900,697,'Fix it here','Remove the line, or replace it with a stored quote.'],[1311,940,'Approve','If a line has no source, you must confirm that exact line first. You can undo an approval until a webhook or HubSpot is connected.']]]]],
+['fix','Fix a weak line, or stop','You can only cite pages SignalOps has stored. If there’s no reason to write, it tells you.','outreach',[['cite',[340,211,1100,789],'Cite a source dialog',[[922,396,'Use the stored words','They replace the line. When you save, the checker reads it again. You can’t force a “Source” label.']]],['held',[216,60,1240,520],'Held account',[[518,97,'Held account','All six drafts stop here together, so you don’t review messages with no reason behind them.'],[690,462,'Add a source','Give it a better page and run the research again. The sample companies’ pages are fixed.']]]]],
+['monitoring','Come back when something changes','Watch a campaign daily or weekly, and read only what’s new.','monitoring',[['monitoring',[232,76,1424,630],'Monitoring page',[[1260,231,'New signal','A kind of reason this account didn’t have before.'],[1254,349,'New source','A known reason, now backed by another page.'],[585,571,'Schedule','Each check reruns the whole campaign. Live ones use credits.']]]]],
+['report','Hand over the result','Export approved drafts as CSV, JSON or a sequencer file, or give a client this printable report.','campaigns',[['report',[320,90,1090,700],'Client report header and table',[[348,133,'Your branding','Type your agency name and add a logo. Both stay in your browser.'],[348,390,'The summary','Every company researched, including those with nothing found.']]],['report-draft',[320,1660,1090,2010],'Approved email in the report',[[348,1690,'Approved text only','Labels stay on each line. Drafts still waiting are counted, not shown.']]]]]
+];
+$('tour').innerHTML=S.map(([id,h,p,link,shots],k)=>{let n=0;const notes=[];
+ const pics=shots.map(([f,[x,y,X,Y],alt,pins])=>`<div class="shot${X-x<800?' n':''}" tabindex="0"><div><img src="${f}.png" width="${X-x}" height="${Y-y}" alt="${alt}">${pins.map(q=>{notes.push(q);return`<span class="pin" style="left:${(q[0]-x)/(X-x)*100}%;top:${(q[1]-y)/(Y-y)*100}%">${++n}</span>`}).join('')}</div></div>${X-x<800?'':'<p class="small hint">Swipe the screen sideways to see the rest.</p>'}`).join('');
+ return`<section class="band${k%2?' wash':''}" id="step-${id}">${k?'':`<nav aria-label="Walkthrough steps">${S.map(s=>`<a href="#step-${s[0]}">${s[1]}</a>`).join('')}</nav>`}<div class="step"${k?'':' style="margin-top:28px"'}><header><h2>${h}</h2><p class="lede">${p}</p></header><div>${pics}</div><div><ol class="notes">${notes.map((q,i)=>`<li><span class="n">${i+1}</span><div><h3>${q[2]}</h3><p>${q[3]}</p></div></li>`).join('')}</ol><p class="try"><a href="${app+link}">Try this on the live site</a></p></div></div></section>`}).join('');
+
+const now='Works on the live site',key='Needs a search key',model='Needs an AI model key',own='On your own install';
+$('feat').innerHTML=[
+['Research',[['Sample campaigns','Six fictional companies, free to run.',now],['Pages you choose','Paste public page links and it reads them.',now+', 3 runs a day'],['Company discovery and news','Finds companies from filters like industry and size.',key],['15 signal types','Ten technical and five about timing, such as funding or a new leader.',now]]],
+['Writing and checking',[['Six drafts per account','From email to handoff notes.',now],['A label on every line','Source, seller claim, question, framing or no source.',now],['AI as writer and second checker','The second checker can remove support from a line, never add it.',model],['Edit in place','Edited lines lose their label until they’re checked again.',now]]],
+['Review',[['Review queue','One draft at a time, best account first.',now],['Confirm a line yourself','The draft records which line you confirmed.',now],['Undo an approval','Until a webhook or HubSpot is connected.',now],['Agent activity','See each agent’s work, and retry a failed stage.',now]]],
+['Sharing',[['Exports','CSV, JSON and a sequencer file.',now],['Client report','Printable, with your name and logo.',now],['Slack, n8n, Zapier or Clay','Approved drafts go out by webhook.',own],['HubSpot','Approved live drafts become company notes.',own]]],
+['Clients and sellers',[['Client workspaces','Keep each client’s work separate.',own+'. Live visitors get one private workspace.'],['Your company','Builds a seller profile from a website.',model],['Edit a profile','Correct problems, questions, roles and signals.',model+' to build one first']]],
+['Keeping up',[['Monitoring','Daily or weekly checks that list only changes.',now+', for sample campaigns you create'],['Ask an assistant','A read-only MCP server answers questions about your accounts.',own],['Backups','One command makes a checked copy of the database.',own]]]
+].map(([h,r])=>`<div><h3>${h}</h3><ul>${r.map(([a,b,c])=>`<li><strong>${a}</strong><p>${b}</p><em>${c}</em></li>`).join('')}</ul></div>`).join('');
+$('bars').innerHTML=[['Flagged signals that are real',81,100],['Real signals it finds',74,86]].map(([h,a,b])=>`<div><h3>${h}</h3>${[['Unseen',a,'key'],['Tuning',b,'']].map(([l,v,c])=>`<div class="bar ${c}"><span>${l}</span><div class="track"><i style="width:${v}%"></i></div><b>${v}%</b></div>`).join('')}</div>`).join('');
+}</script></body></html>

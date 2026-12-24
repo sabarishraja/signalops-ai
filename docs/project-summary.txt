@@ -1,0 +1,181 @@
+SIGNALOPS AI: PROJECT SUMMARY
+Last updated: December 23, 2026
+
+HOW TO USE THIS FILE
+Paste or attach this file to Claude or ChatGPT when you want a portfolio page,
+a resume bullet or a LinkedIn post about this project. It holds everything
+needed to write one. Please keep to these rules:
+- Use only the facts and numbers written here.
+- The project has no customers, users or revenue figures to report. Don't
+  invent any, and don't add testimonials.
+- When you quote accuracy, use the unseen-example numbers (81% and 74%), or
+  show both sets. Don't quote 100% on its own.
+- Keep the note that the project isn't affiliated with Kong or any vendor.
+
+
+1. LINKS
+Live site:    https://signalops.sabarishraja.com
+Live app:     https://signalops.sabarishraja.com/app
+Review queue: https://signalops.sabarishraja.com/app#review  (best first look)
+Code:         https://github.com/sabarishraja/signalops-ai
+Case study:   https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md
+LinkedIn:     https://www.linkedin.com/in/sabarishraja03
+
+
+2. IN ONE LINE
+SignalOps researches companies, finds a reason to contact them now, drafts the
+outreach, and shows what backs every line before a person approves it.
+
+Tagline: Know what backs every line before you send it.
+
+
+3. SHORT DESCRIPTION (about 75 words)
+SignalOps is a B2B outreach research tool built by Sabarish Raja. It reads
+public web pages about a company, detects buying signals such as a product
+launch or a funding round, and drafts six kinds of outreach. A separate
+fact-checker labels each line as a source, a seller claim, a question, framing,
+or no source. A person approves every draft, and SignalOps never messages a
+prospect. It is live, tested, and measured against labeled examples.
+
+
+4. THE PROBLEM
+AI sales tools write fluent messages quickly, and some of what they write is
+invented. Congratulating a company on something it never did costs the seller
+trust. Sellers need speed, but they also need to see why each line is there.
+
+
+5. WHO IT IS FOR
+- Founders who still do the selling themselves.
+- Small go-to-market (GTM) agencies that research accounts for several clients.
+Role on the project: designed and built by Sabarish Raja as an independent
+portfolio project aimed at GTM Engineer roles. AI coding tools were used
+during development.
+
+
+6. HOW IT WORKS
+1. Run a campaign: the user gives it companies, page links or a CSV.
+2. Research: it reads public pages and stores the exact words, link and date.
+3. Find and rank: it looks for 15 kinds of buying signal (10 technical, 5 about
+   timing), matches a product, and scores each account out of 100 in six parts.
+4. Write and check: a Writer agent drafts, then a Fact-checker labels every
+   line. Lines with no backing go back to the Writer once.
+5. Review: a person reads each draft beside its sources, then edits, skips or
+   approves it.
+6. Export: approved drafts go to a file, a connected tool or a client report.
+
+
+7. MAIN FEATURES
+- A label on every line, with the stored quote, page and date beside it.
+- Six drafts per account: email, LinkedIn, cold call, follow-up, objection
+  handling and handoff.
+- Review queue that shows one draft at a time. There is no "approve all", on
+  purpose. A line with no source must be confirmed by hand.
+- Accounts with no reason to write are held instead of getting a weak message.
+- Outreach Studio for editing lines in place. Edited lines are checked again.
+- Monitoring: daily or weekly checks that list only what changed.
+- Client report: printable, with the agency's name and logo.
+- Client workspaces that keep each client's work separate.
+- "Your company": builds a seller profile from a company's website.
+- Exports: CSV, JSON and a sequencer file.
+- Integrations: HubSpot, Slack, and signed webhooks for n8n, Zapier or Clay.
+- A read-only MCP server, so an assistant such as Claude can answer questions
+  about the researched accounts.
+- Agent activity log showing what each agent did, with retry for failed stages.
+
+
+8. MEASURED ACCURACY (rules only, no AI model)
+                                        Unseen examples   Tuning examples
+Flagged signals that are real           81%               100%
+Real signals it finds                   74%               86%
+Draft lines labeled correctly           not measured      94%
+
+The unseen set has 35 excerpts and was never used to tune the rules. The tuning
+set has 86 excerpts, plus 33 draft lines. All examples are about fictional
+companies. The automatic checks fail if accuracy drops below a saved baseline.
+
+
+9. DECISIONS WORTH TALKING ABOUT
+- The AI can only take support away. A model may mark a line as unsupported,
+  but it can never mark one as supported.
+- Bounded agents: fixed stages with retries, and at most four model calls per
+  account, so cost and behavior stay predictable.
+- Honest numbers: the lower, unseen accuracy is published on the front page.
+- A safe public demo: daily limits on live runs, a private workspace for each
+  visitor, visitor work deleted after 24 hours, and no stored IP addresses.
+- Web pages are treated as data, never as instructions, to resist prompt
+  injection.
+- A privacy gap found and fixed: the demo checked ownership when a visitor
+  changed a campaign, but not when they read one. Every read now goes through
+  the same workspace check.
+- "Highlighter" design: a black and white interface where the main color shows
+  meaning. Yellow is a source, lilac is a seller claim, and a red wavy underline
+  means no source. A text label always appears too.
+
+
+10. TECHNOLOGY
+Backend:   Python 3.11, FastAPI, Pydantic, SQLite
+Frontend:  plain JavaScript modules, HTML and CSS, with no build step
+AI:        optional OpenAI-compatible model. Rules and templates work without it.
+Search:    Tavily (optional)
+Testing:   269 automated tests with pytest and Playwright (two are skipped on
+           the development computer), ruff, mypy and accuracy checks
+Delivery:  Docker, GitHub Actions and Fly.io
+
+
+11. WHERE IT IS HOSTED
+Site and app:  Fly.io, app name "signalops", US East (iad), one small machine.
+               It sleeps when idle, so the first visit can take a few seconds.
+Database:      SQLite on a 1 GB Fly.io volume.
+Domain:        signalops.sabarishraja.com, with DNS at Namecheap.
+Code:          public GitHub repository, sabarishraja/signalops-ai.
+
+
+12. STATUS
+Done and live:
+- Everything in section 6, on fictional sample companies or on page links the
+  visitor provides (3 live runs per visitor per day).
+- The full redesign of the front page, app and client report, deployed on
+  December 23, 2026.
+Built, but not switched on for the public site:
+- Company search, and building a profile from a website. Both need API keys.
+- HubSpot, Slack and webhooks. These stay off in the public demo by design.
+- Several client workspaces. Public visitors get one private workspace each.
+Not built yet:
+- Sign-in and team accounts.
+- Pricing and billing.
+- Privacy, terms and contact pages.
+
+
+13. NEXT STEPS
+1. Merge the redesign branch into main on GitHub.
+2. Set spending limits, add the search and AI keys, and do one live run.
+3. Measure how much the AI model adds to accuracy.
+4. Record a short demo video.
+5. Decide on pricing and sign-in.
+
+
+14. READY-TO-USE TEXT
+Portfolio card:
+  SignalOps AI. Outreach research where every line shows its source. Built with
+  Python, FastAPI and a two-agent writer and fact-checker. Live demo available.
+
+Resume bullets:
+- Built and deployed SignalOps, a B2B outreach tool that finds buying signals on
+  public web pages and labels what backs every line of a drafted message.
+- Designed a two-agent writer and fact-checker workflow with a hard limit on
+  model calls and required human approval.
+- Created a labeled accuracy test set and published results on unseen examples:
+  81% precision and 74% recall, using rules only.
+- Shipped with 269 automated tests, continuous integration, Docker and Fly.io.
+
+Suggested page order:
+  tagline, live demo link, the problem, a screenshot of the review queue, how it
+  works in six steps, accuracy, key decisions, technology, links.
+
+Screenshots: docs/screenshots/ in the repository. review-queue.png is the best
+main image. A visual walkthrough page is in docs/walkthrough/index.html.
+
+
+15. DISCLAIMER
+SignalOps is an independent project. It is not affiliated with Kong or any
+vendor in its seller profiles. Companies in the sample data are fictional.
