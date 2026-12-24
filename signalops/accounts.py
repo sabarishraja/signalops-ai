@@ -1,0 +1,198 @@
+"""People and sign-in. Off unless SIGNALOPS_ACCOUNTS=1; see docs/superpowers/specs/2026-12-24-accounts-teams-design.md.
+
+Sign-in is a link sent by email. Links, sessions and API keys are random values, and only their SHA-256 hashes are
+stored, so a copied database signs nobody in.
+"""
+
+import hashlib
+import os
+import secrets
+import sqlite3
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from .mailer import Mailer, safe_name
+from .models import ApiKeyInput, Invitation, NewApiKey, Role, User, normal_email
+from .public import LimitExceeded, _flag, _number
+from .store import DEFAULT_WORKSPACE, Store
+
+LINK_LIFETIME = timedelta(minutes=15)
+INVITATION_LIFETIME = timedelta(days=7)
+SESSION_LIFETIME = timedelta(days=30)
+PER_ADDRESS_HOURLY = 5
+PER_PLACE_HOURLY = 30
+MAX_PEOPLE = 50  # Members and open invitations of one workspace.
+INVITATIONS_DAILY = 50
+KEY_PREFIX = "so_"
+
+
+def moment() -> datetime:
+    return datetime.now(UTC)
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+class Refused(Exception):
+    """Something a team rule does not allow, in words for the person."""
+
+
+@dataclass(frozen=True)
+class AccountsConfig:
+    enabled: bool
+    base_url: str = ""
+    owner_email: str = ""
+    open_signups: bool = False
+    workspace_daily: int = 10
+    public: bool = False
+    mailer: Mailer | None = field(default=None, repr=False)
+
+    @property
+    def secure(self) -> bool:
+        return self.base_url.startswith("https://")
+
+    @classmethod
+    def from_env(cls) -> "AccountsConfig":
+        if not _flag("SIGNALOPS_ACCOUNTS"):
+            return cls(enabled=False)
+        base = os.getenv("SIGNALOPS_BASE_URL", "").strip().rstrip("/")
+        parts = urlsplit(base)
+        if not parts.hostname:
+            raise RuntimeError("SIGNALOPS_BASE_URL is required when SIGNALOPS_ACCOUNTS=1: sign-in links point there.")
+        local = parts.hostname in ("localhost", "127.0.0.1", "::1")
+        if parts.scheme != "https" and not (local and parts.scheme == "http"):
+            raise RuntimeError("SIGNALOPS_BASE_URL must be an https address, except on localhost.")
+        signups = os.getenv("SIGNALOPS_SIGNUPS", "").strip().casefold() or "invite"
+        if signups not in ("invite", "open"):
+            raise RuntimeError("SIGNALOPS_SIGNUPS is either invite or open.")
+        owner = os.getenv("SIGNALOPS_OWNER_EMAIL", "").strip()
+        if not owner and signups == "invite":
+            raise RuntimeError("SIGNALOPS_OWNER_EMAIL is required when sign-ups are by invitation: that person invites the rest.")
+        if owner:
+            try:
+                owner = normal_email(owner)
+            except ValueError as exc:
+                raise RuntimeError("SIGNALOPS_OWNER_EMAIL is not an email address.") from exc
+        return cls(enabled=True, base_url=base, owner_email=owner, open_signups=signups == "open",
+                   workspace_daily=_number("SIGNALOPS_WORKSPACE_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
+                   mailer=Mailer.from_env(local))
+
+
+class Accounts:
+    def __init__(self, store: Store, config: AccountsConfig) -> None:
+        self.store = store
+        self.config = config
+
+    # ---- Sign-in ---------------------------------------------------------------------------
+
+    def limit_requests(self, email: str, place: str) -> None:
+        """Count one request against the address and the place it came from. Every address counts, known or not, so
+        reaching a limit says nothing about who has an account."""
+        hour = moment().strftime("%Y-%m-%dT%H")
+        limits = (("signin-place:" + digest(place)[:32], PER_PLACE_HOURLY), ("signin:" + digest(email)[:32], PER_ADDRESS_HOURLY))
+        with self.store.connect(write=True) as connection:
+            for key, limit in limits:
+                if self.store.usage(connection, hour, key) >= limit:
+                    raise LimitExceeded("Too many sign-in emails were requested. Try again in an hour.")
+            for key, _ in limits:
+                self.store.add_usage(connection, hour, key)
+
+    def send_link(self, email: str) -> None:
+        """Email a sign-in link, if this address may sign in. Runs after the response, so timing reveals nothing."""
+        with self.store.connect(write=True) as connection:
+            self.store.purge_expired(connection, moment().isoformat())
+            if not self._may_sign_in(connection, email):
+                return
+            link = self._link(connection, email, LINK_LIFETIME)
+        assert self.config.mailer
+        self.config.mailer.send(email, "Sign in to SignalOps", (
+            f"Open this link to sign in to SignalOps:\n\n{link}\n\n"
+            "It works once, for 15 minutes. If you did not ask for it, ignore this email.\n"))
+
+    def _link(self, connection: sqlite3.Connection, email: str, lifetime: timedelta) -> str:
+        token = secrets.token_urlsafe(32)
+        self.store.add_link(connection, digest(token), email, (moment() + lifetime).isoformat())
+        return f"{self.config.base_url}/signin#token={token}"
+
+    def _may_sign_in(self, connection: sqlite3.Connection, email: str) -> bool:
+        return (self.config.open_signups or email == self.config.owner_email
+                or self.store.has_membership(connection, email)
+                or bool(self.store.open_invitations(connection, moment().isoformat(), email=email)))
+
+    def verify(self, token: str, agent: str) -> str | None:
+        """Use a link once: returns a new session's secret, or None. One transaction, so two uses cannot both win."""
+        time = moment()
+        with self.store.connect(write=True) as connection:
+            email = self.store.take_link(connection, digest(token), time.isoformat())
+            if email is None or not self._may_sign_in(connection, email):
+                return None
+            user = self.store.ensure_user(connection, email, time.isoformat())
+            for invitation in self.store.open_invitations(connection, time.isoformat(), email=email):
+                self._join(connection, user, invitation)
+            if email == self.config.owner_email and not self.config.public:
+                self.store.add_member(connection, DEFAULT_WORKSPACE, user.id, "owner", time.isoformat())
+            if not self.store.roles(connection, user.id):
+                workspace_id = str(uuid4())
+                self.store.add_workspace(connection, workspace_id, "My workspace", time.isoformat())
+                self.store.add_member(connection, workspace_id, user.id, "owner", time.isoformat())
+                self.store.write_event(connection, workspace_id, ("user", user.id, ""), "workspace.created", workspace_id, "My workspace")
+            session = secrets.token_urlsafe(32)
+            self.store.add_session(connection, digest(session), user.id, time.isoformat(),
+                                   (time + SESSION_LIFETIME).isoformat(), agent[:200])
+        return session
+
+    def _join(self, connection: sqlite3.Connection, user: User, invitation: Invitation) -> None:
+        self.store.add_member(connection, invitation.workspace_id, user.id, invitation.role, moment().isoformat())
+        self.store.delete_invitation(connection, invitation.workspace_id, invitation.id)
+        self.store.write_event(connection, invitation.workspace_id, ("user", user.id, ""), "member.joined", user.id,
+                               f"{user.email} as {invitation.role}")
+
+    # ---- Teams -----------------------------------------------------------------------------
+
+    def invite(self, workspace_id: str, email: str, role: Role, inviter: User) -> tuple[Invitation, str]:
+        """Record an invitation and return it with its sign-in link, for `send_invitation`."""
+        time = moment()
+        with self.store.connect(write=True) as connection:
+            people = self.store.members(workspace_id, connection)
+            if any(item.email == email for item in people):
+                raise Refused(f"{email} is already a member. Change their role in the list.")
+            waiting = [item for item in self.store.open_invitations(connection, time.isoformat(), workspace_id) if item.email != email]
+            if len(people) + len(waiting) >= MAX_PEOPLE:
+                raise Refused(f"A workspace has up to {MAX_PEOPLE} people, counting open invitations.")
+            day, key = time.date().isoformat(), "invitations:" + workspace_id
+            if self.store.usage(connection, day, key) >= INVITATIONS_DAILY:
+                raise LimitExceeded(f"This workspace has sent today's {INVITATIONS_DAILY} invitations. Try again tomorrow.")
+            self.store.add_usage(connection, day, key)
+            invitation = self.store.save_invitation(connection, workspace_id, email, role, inviter.id, time.isoformat(),
+                                                    (time + INVITATION_LIFETIME).isoformat())
+            self.store.write_event(connection, workspace_id, ("user", inviter.id, ""), "member.invited", invitation.id, f"{email} as {role}")
+            link = self._link(connection, email, INVITATION_LIFETIME)
+        return invitation, link
+
+    def send_invitation(self, invitation: Invitation, link: str, inviter: User) -> None:
+        assert self.config.mailer
+        name = safe_name(invitation.workspace_name)
+        ability = "You can read everything in it, and change nothing." if invitation.role == "viewer" else "You can work in it with the team."
+        self.config.mailer.send(invitation.email, f"{inviter.email} invited you to {name} on SignalOps", (
+            f"{inviter.email} invited you to {name} on SignalOps. {ability}\n\nOpen this link to join:\n\n{link}\n\n"
+            "It works once, for 7 days. If you do not know the sender, ignore this email.\n"))
+
+    def accept(self, invitation_id: str, user: User) -> str | None:
+        """Join a workspace while already signed in. Only the invited address can."""
+        with self.store.connect(write=True) as connection:
+            for invitation in self.store.open_invitations(connection, moment().isoformat(), email=user.email):
+                if invitation.id == invitation_id:
+                    self._join(connection, user, invitation)
+                    return invitation.workspace_id
+        return None
+
+    def create_key(self, workspace_id: str, payload: ApiKeyInput, user_id: str) -> NewApiKey:
+        key = KEY_PREFIX + secrets.token_urlsafe(32)
+        created = NewApiKey(id=str(uuid4()), created_at=moment().isoformat(), key=key, **payload.model_dump())
+        with self.store.connect(write=True) as connection:
+            self.store.add_key(connection, workspace_id, created, digest(key), user_id)
+            self.store.write_event(connection, workspace_id, ("user", user_id, ""), "key.created", created.id, f"{created.name} ({created.role})")
+        return created

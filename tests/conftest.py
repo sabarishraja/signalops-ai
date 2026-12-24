@@ -42,3 +42,15 @@ def make_client(tmp_path, monkeypatch):
 
         return TestClient(app), app
     return make
+
+
+@pytest.fixture
+def team(tmp_path, monkeypatch):
+    """A private team server: accounts on, by invitation. Yields the running app's own client, signed out."""
+    from tests.people import ORIGIN, accounts_env
+
+    accounts_env(monkeypatch, tmp_path)
+    from signalops.main import app
+
+    with TestClient(app, base_url=ORIGIN) as http:
+        yield http

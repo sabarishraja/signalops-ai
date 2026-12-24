@@ -7,12 +7,13 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
-    Account, AccountSummary, Alert, Campaign, CampaignInput, CrmSync, Draft, Run, SellerProfile, Step, Watch, Workspace,
-    now,
+    Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, CrmSync, Draft, Invitation, Member, Role,
+    Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
 )
 
 DEFAULT_WORKSPACE = "default"
 VISITOR_PREFIX = "visitor-"
+Actor = tuple[str, str, str]  # Who did something: kind (user, key or local), id, and the name of a key.
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -57,6 +58,35 @@ CREATE TABLE IF NOT EXISTS crm_syncs (
 CREATE TABLE IF NOT EXISTS workspace_integrations (
     workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE, sealed TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memberships (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(workspace_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS memberships_by_user ON memberships(user_id);
+CREATE TABLE IF NOT EXISTS signin_links (digest TEXT PRIMARY KEY, email TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (
+    digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL, expires_at TEXT NOT NULL, seen_at TEXT NOT NULL, agent TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS invitations (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, email TEXT NOT NULL,
+    role TEXT NOT NULL, invited_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+    UNIQUE(workspace_id, email)
+);
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, digest TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL, role TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT
+);
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    at TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, actor_name TEXT NOT NULL,
+    action TEXT NOT NULL, target_id TEXT NOT NULL, summary TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_by_workspace ON audit_events(workspace_id, id);
 CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     scheduled INTEGER NOT NULL, payload TEXT NOT NULL
@@ -75,6 +105,10 @@ def visitor_workspace(visitor: str) -> str:
 
 class WorkspaceBusy(Exception):
     """A campaign in the workspace has a queued or running run."""
+
+
+class LastOwner(Exception):
+    """A workspace would be left without an owner."""
 
 
 class Store:
@@ -169,13 +203,23 @@ class Store:
     def workspace(self, workspace_id: str) -> Workspace | None:
         return next((item for item in self.workspaces() if item.id == workspace_id), None)
 
-    def create_workspace(self, name: str, limit: int) -> Workspace | None:
-        """A new workspace, or None when there are already `limit` of them. Counted and inserted atomically."""
+    @staticmethod
+    def add_workspace(connection: sqlite3.Connection, workspace_id: str, name: str, time: str) -> None:
+        connection.execute("INSERT INTO workspaces VALUES (?, ?, ?)", (workspace_id, name, time))
+
+    def create_workspace(self, name: str, limit: int, owner_id: str | None = None) -> Workspace | None:
+        """A new workspace, or None when there are already `limit` of them (for a person: `limit` they own).
+        Counted and inserted atomically."""
         workspace = Workspace(id=str(uuid4()), name=name, created_at=now(), campaigns=0)
         with self.connect(write=True) as connection:
-            if connection.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] >= limit:
+            counted = connection.execute(
+                "SELECT COUNT(*) FROM workspaces WHERE ? IS NULL OR id IN "
+                "(SELECT workspace_id FROM memberships WHERE user_id=? AND role='owner')", (owner_id, owner_id)).fetchone()[0]
+            if counted >= limit:
                 return None
-            connection.execute("INSERT INTO workspaces VALUES (?, ?, ?)", (workspace.id, name, workspace.created_at))
+            self.add_workspace(connection, workspace.id, name, workspace.created_at)
+            if owner_id:
+                self.add_member(connection, workspace.id, owner_id, "owner", workspace.created_at)
         return workspace
 
     def rename_workspace(self, workspace_id: str, name: str) -> bool:
@@ -185,14 +229,237 @@ class Store:
     def delete_workspace(self, workspace_id: str) -> bool:
         """Delete a workspace with its campaigns (and everything under them) and generated profiles."""
         with self.connect(write=True) as connection:
-            if connection.execute(
-                "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
-                "WHERE campaigns.workspace_id=? AND runs.status IN ('queued', 'running')", (workspace_id,),
-            ).fetchone():
-                raise WorkspaceBusy(workspace_id)
-            connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
-            connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
-            return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
+            return self._delete_workspace(connection, workspace_id)
+
+    @staticmethod
+    def _delete_workspace(connection: sqlite3.Connection, workspace_id: str) -> bool:
+        if connection.execute(
+            "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
+            "WHERE campaigns.workspace_id=? AND runs.status IN ('queued', 'running')", (workspace_id,),
+        ).fetchone():
+            raise WorkspaceBusy(workspace_id)
+        connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
+        connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
+        return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
+
+    # ---- People ----------------------------------------------------------------------------
+
+    @staticmethod
+    def purge_expired(connection: sqlite3.Connection, time: str) -> None:
+        for table in ("signin_links", "sessions", "invitations"):
+            connection.execute(f"DELETE FROM {table} WHERE expires_at <= ?", (time,))
+        connection.execute("DELETE FROM usage WHERE visitor LIKE 'signin%' AND day < ?", (time[:10],))
+
+    @staticmethod
+    def add_link(connection: sqlite3.Connection, digest: str, email: str, expires_at: str) -> None:
+        connection.execute("INSERT INTO signin_links VALUES (?, ?, ?)", (digest, email, expires_at))
+
+    @staticmethod
+    def take_link(connection: sqlite3.Connection, digest: str, time: str) -> str | None:
+        """The address a sign-in link belongs to. The link is gone afterwards, so it works once."""
+        row = connection.execute("SELECT email, expires_at FROM signin_links WHERE digest=?", (digest,)).fetchone()
+        connection.execute("DELETE FROM signin_links WHERE digest=?", (digest,))
+        return row["email"] if row and row["expires_at"] > time else None
+
+    @staticmethod
+    def ensure_user(connection: sqlite3.Connection, email: str, time: str) -> User:
+        connection.execute("INSERT OR IGNORE INTO users VALUES (?, ?, '', ?)", (str(uuid4()), email, time))
+        return User(**dict(connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()))
+
+    def rename_user(self, user_id: str, name: str) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("UPDATE users SET name=? WHERE id=?", (name, user_id))
+
+    @staticmethod
+    def add_session(connection: sqlite3.Connection, digest: str, user_id: str, time: str, expires_at: str, agent: str) -> None:
+        connection.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)", (digest, user_id, time, expires_at, time, agent))
+
+    def session_user(self, digest: str, time: str) -> User | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT users.*, sessions.seen_at FROM sessions JOIN users ON users.id=sessions.user_id "
+                "WHERE sessions.digest=? AND sessions.expires_at > ?", (digest, time),
+            ).fetchone()
+        if row is None:
+            return None
+        if row["seen_at"][:13] != time[:13]:  # Once an hour is enough for "last used".
+            with self.connect(write=True) as connection:
+                connection.execute("UPDATE sessions SET seen_at=? WHERE digest=?", (time, digest))
+        return User(**{key: row[key] for key in User.model_fields})
+
+    def sessions(self, user_id: str, current: str, time: str) -> list[SessionInfo]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM sessions WHERE user_id=? AND expires_at > ? ORDER BY seen_at DESC, created_at DESC", (user_id, time)
+            ).fetchall()
+        return [SessionInfo(created_at=row["created_at"], seen_at=row["seen_at"], agent=row["agent"],
+                            current=row["digest"] == current) for row in rows]
+
+    def end_session(self, digest: str) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("DELETE FROM sessions WHERE digest=?", (digest,))
+
+    def end_other_sessions(self, user_id: str, digest: str) -> int:
+        with self.connect(write=True) as connection:
+            return connection.execute("DELETE FROM sessions WHERE user_id=? AND digest != ?", (user_id, digest)).rowcount
+
+    def delete_user(self, user_id: str) -> None:
+        """Delete a person and the workspaces only they belong to. A workspace others use, or the default one, needs
+        another owner first."""
+        with self.connect(write=True) as connection:
+            owned = connection.execute(
+                """SELECT workspaces.id, workspaces.name,
+                          (SELECT COUNT(*) FROM memberships WHERE workspace_id=workspaces.id) AS people,
+                          (SELECT COUNT(*) FROM memberships WHERE workspace_id=workspaces.id AND role='owner') AS owners
+                   FROM memberships JOIN workspaces ON workspaces.id=memberships.workspace_id
+                   WHERE memberships.user_id=? AND memberships.role='owner'""", (user_id,),
+            ).fetchall()
+            stuck = [row["name"] for row in owned if row["owners"] == 1 and (row["people"] > 1 or row["id"] == DEFAULT_WORKSPACE)]
+            if stuck:
+                raise LastOwner(", ".join(stuck))
+            for row in owned:
+                if row["people"] == 1:
+                    self._delete_workspace(connection, row["id"])
+            email = connection.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()[0]
+            connection.execute("UPDATE audit_events SET summary=replace(summary, ?, 'a former member') WHERE instr(summary, ?)", (email, email))
+            connection.execute("DELETE FROM api_keys WHERE created_by=?", (user_id,))
+            connection.execute("DELETE FROM signin_links WHERE email=?", (email,))
+            connection.execute("DELETE FROM invitations WHERE email=?", (email,))
+            connection.execute("DELETE FROM users WHERE id=?", (user_id,))
+
+    # ---- Teams -----------------------------------------------------------------------------
+
+    @staticmethod
+    def has_membership(connection: sqlite3.Connection, email: str) -> bool:
+        return connection.execute(
+            "SELECT 1 FROM memberships JOIN users ON users.id=memberships.user_id WHERE users.email=?", (email,)
+        ).fetchone() is not None
+
+    @staticmethod
+    def roles(connection: sqlite3.Connection, user_id: str) -> dict[str, Role]:
+        """The person's role in each of their workspaces, oldest membership first."""
+        rows = connection.execute("SELECT workspace_id, role FROM memberships WHERE user_id=? ORDER BY created_at, rowid", (user_id,))
+        return {row[0]: row[1] for row in rows}
+
+    @staticmethod
+    def add_member(connection: sqlite3.Connection, workspace_id: str, user_id: str, role: Role, time: str) -> None:
+        connection.execute("INSERT OR IGNORE INTO memberships VALUES (?, ?, ?, ?)", (workspace_id, user_id, role, time))
+
+    def members(self, workspace_id: str, connection: sqlite3.Connection | None = None) -> list[Member]:
+        query = ("SELECT users.id AS user_id, email, name, role, memberships.created_at AS joined_at FROM memberships "
+                 "JOIN users ON users.id=memberships.user_id WHERE workspace_id=? ORDER BY memberships.created_at, memberships.rowid")
+        if connection is None:
+            with self.connect() as opened:
+                rows = opened.execute(query, (workspace_id,)).fetchall()
+        else:
+            rows = connection.execute(query, (workspace_id,)).fetchall()
+        return [Member(**dict(row)) for row in rows]
+
+    def change_member(self, workspace_id: str, user_id: str, role: Role | None, actor: "Actor") -> bool:
+        """Set a member's role, or remove them (None). The last owner stays. Keys they made as owner stop working."""
+        with self.connect(write=True) as connection:
+            row = connection.execute(
+                "SELECT role, email FROM memberships JOIN users ON users.id=memberships.user_id WHERE workspace_id=? AND user_id=?",
+                (workspace_id, user_id)).fetchone()
+            if row is None:
+                return False
+            if row["role"] == role:
+                return True
+            if row["role"] == "owner":
+                owners = connection.execute(
+                    "SELECT COUNT(*) FROM memberships WHERE workspace_id=? AND role='owner'", (workspace_id,)).fetchone()[0]
+                if owners == 1:
+                    raise LastOwner(workspace_id)
+                connection.execute("DELETE FROM api_keys WHERE workspace_id=? AND created_by=?", (workspace_id, user_id))
+            if role is None:
+                connection.execute("DELETE FROM memberships WHERE workspace_id=? AND user_id=?", (workspace_id, user_id))
+                self.write_event(connection, workspace_id, actor, "member.removed", user_id, row["email"])
+            else:
+                connection.execute("UPDATE memberships SET role=? WHERE workspace_id=? AND user_id=?", (role, workspace_id, user_id))
+                self.write_event(connection, workspace_id, actor, "member.changed", user_id, f"{row['email']} from {row['role']} to {role}")
+        return True
+
+    @staticmethod
+    def open_invitations(connection: sqlite3.Connection, time: str, workspace_id: str | None = None,
+                         email: str | None = None) -> list[Invitation]:
+        rows = connection.execute(
+            """SELECT invitations.id, workspace_id, workspaces.name AS workspace_name, email, role, invitations.created_at, expires_at
+               FROM invitations JOIN workspaces ON workspaces.id=workspace_id
+               WHERE expires_at > ? AND (? IS NULL OR workspace_id=?) AND (? IS NULL OR email=?) ORDER BY invitations.created_at""",
+            (time, workspace_id, workspace_id, email, email))
+        return [Invitation(**dict(row)) for row in rows]
+
+    def save_invitation(self, connection: sqlite3.Connection, workspace_id: str, email: str, role: Role, invited_by: str,
+                        time: str, expires_at: str) -> Invitation:
+        connection.execute("DELETE FROM invitations WHERE workspace_id=? AND email=?", (workspace_id, email))
+        connection.execute("INSERT INTO invitations VALUES (?, ?, ?, ?, ?, ?, ?)",
+                           (str(uuid4()), workspace_id, email, role, invited_by, time, expires_at))
+        return self.open_invitations(connection, time, workspace_id, email)[0]
+
+    @staticmethod
+    def delete_invitation(connection: sqlite3.Connection, workspace_id: str, invitation_id: str) -> str | None:
+        """Remove an invitation; returns the address it was for."""
+        row = connection.execute("SELECT email FROM invitations WHERE workspace_id=? AND id=?", (workspace_id, invitation_id)).fetchone()
+        connection.execute("DELETE FROM invitations WHERE workspace_id=? AND id=?", (workspace_id, invitation_id))
+        return row[0] if row else None
+
+    # ---- API keys --------------------------------------------------------------------------
+
+    @staticmethod
+    def add_key(connection: sqlite3.Connection, workspace_id: str, key: ApiKey, digest: str, created_by: str) -> None:
+        connection.execute("INSERT INTO api_keys VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                           (key.id, workspace_id, digest, key.name, key.role, created_by, key.created_at))
+
+    def keys(self, workspace_id: str) -> list[ApiKey]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT id, name, role, created_at, used_at FROM api_keys WHERE workspace_id=? "
+                                      "ORDER BY created_at DESC, rowid DESC", (workspace_id,)).fetchall()
+        return [ApiKey(**dict(row)) for row in rows]
+
+    def key_holder(self, digest: str, time: str) -> tuple[ApiKey, str] | None:
+        """The key with this hash and its workspace."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM api_keys WHERE digest=?", (digest,)).fetchone()
+        if row is None:
+            return None
+        if (row["used_at"] or "")[:13] != time[:13]:
+            with self.connect(write=True) as connection:
+                connection.execute("UPDATE api_keys SET used_at=? WHERE id=?", (time, row["id"]))
+        return ApiKey(**{key: row[key] for key in ApiKey.model_fields}), row["workspace_id"]
+
+    def delete_key(self, workspace_id: str, key_id: str, actor: "Actor") -> bool:
+        with self.connect(write=True) as connection:
+            row = connection.execute("SELECT name FROM api_keys WHERE workspace_id=? AND id=?", (workspace_id, key_id)).fetchone()
+            if row is None:
+                return False
+            connection.execute("DELETE FROM api_keys WHERE id=?", (key_id,))
+            self.write_event(connection, workspace_id, actor, "key.revoked", key_id, row["name"])
+        return True
+
+    # ---- Audit log -------------------------------------------------------------------------
+
+    @staticmethod
+    def write_event(connection: sqlite3.Connection, workspace_id: str, actor: "Actor", action: str, target_id: str,
+                    summary: str) -> None:
+        """Append one event. Nothing in the app changes or deletes one, except deleting its workspace or a person's address."""
+        connection.execute(
+            "INSERT INTO audit_events(workspace_id, at, actor_kind, actor_id, actor_name, action, target_id, summary) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (workspace_id, now(), *actor, action, target_id, summary[:300]))
+
+    def events(self, workspace_id: str, limit: int | None = 50, before: int | None = None, area: str | None = None) -> list[AuditEvent]:
+        """Newest first. A person's name is looked up now, so a deleted account leaves no name behind."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT audit_events.id, at, action, target_id, summary, CASE actor_kind
+                       WHEN 'user' THEN COALESCE(NULLIF(users.name, ''), users.email, 'Former member')
+                       WHEN 'key' THEN 'API key: ' || actor_name ELSE 'Local user' END AS actor
+                   FROM audit_events LEFT JOIN users ON users.id=actor_id
+                   WHERE workspace_id=? AND (? IS NULL OR audit_events.id < ?) AND (? IS NULL OR action LIKE ? || '.%')
+                   ORDER BY audit_events.id DESC LIMIT ?""",
+                (workspace_id, before, before, area, area, -1 if limit is None else limit)).fetchall()
+        return [AuditEvent(**dict(row)) for row in rows]
+
+    # ---- Integrations ----------------------------------------------------------------------
 
     def integration(self, workspace_id: str) -> str | None:
         """A workspace's integration settings, sealed (encrypted) by the caller."""
@@ -291,12 +558,14 @@ class Store:
         Campaigns with a queued or running run are kept until it ends. Returns the number of campaigns deleted."""
         deleted = connection.execute(
             "DELETE FROM campaigns WHERE json_extract(payload, '$.is_sample')=0 AND created_at < ? "
+            "AND workspace_id NOT IN (SELECT workspace_id FROM memberships) "
             "AND id NOT IN (SELECT campaign_id FROM runs WHERE status IN ('queued', 'running'))",
             (created_before,),
         ).rowcount
         connection.execute("DELETE FROM usage WHERE day < ?", (usage_before,))
         connection.execute(
             "DELETE FROM seller_profiles WHERE created_at < ? "
+            "AND workspace_id NOT IN (SELECT workspace_id FROM memberships) "
             "AND id NOT IN (SELECT json_extract(payload, '$.seller_profile') FROM campaigns)",
             (created_before,),
         )

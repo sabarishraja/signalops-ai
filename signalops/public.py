@@ -92,24 +92,25 @@ def _used(connection: sqlite3.Connection, visitor: str) -> int:
     return Store.usage(connection, today(), visitor)
 
 
-def remaining(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> int:
-    mine = config.visitor_daily - _used(connection, visitor)
+def remaining(connection: sqlite3.Connection, config: PublicConfig, visitor: str, limit: int | None = None) -> int:
+    mine = (config.visitor_daily if limit is None else limit) - _used(connection, visitor)
     site = config.site_daily - _used(connection, SITE)
     return max(0, min(mine, site))
 
 
-def check(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> None:
-    if _used(connection, visitor) >= config.visitor_daily:
+def check(connection: sqlite3.Connection, config: PublicConfig, visitor: str, limit: int | None = None) -> None:
+    limit = config.visitor_daily if limit is None else limit
+    if _used(connection, visitor) >= limit:
         raise LimitExceeded(
-            f"You have used today's {config.visitor_daily} live runs. Try the offline demo, or come back tomorrow."
+            f"You have used today's {limit} live runs. Try the offline demo, or come back tomorrow."
         )
     if _used(connection, SITE) >= config.site_daily:
         raise LimitExceeded("The public demo has reached today's live-run limit. Try the offline demo, or come back tomorrow.")
 
 
-def reserve(connection: sqlite3.Connection, config: PublicConfig, visitor: str) -> None:
+def reserve(connection: sqlite3.Connection, config: PublicConfig, visitor: str, limit: int | None = None) -> None:
     """Check and charge in one write transaction, so parallel requests cannot both pass the check."""
-    check(connection, config, visitor)
+    check(connection, config, visitor, limit)
     charge(connection, visitor)
 
 

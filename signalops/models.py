@@ -1,9 +1,10 @@
 ﻿"""Validated API and workflow records."""
 
+import re
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 Mode = Literal["demo", "live"]
 Channel = Literal["email", "linkedin", "cold_call", "follow_up", "objections", "handoff"]
@@ -51,6 +52,7 @@ class Workspace(WorkspaceInput):
     created_at: str
     campaigns: int = 0
     deletable: bool = True
+    role: Literal["owner", "member", "viewer"] = "owner"  # What the caller may do here.
 
 
 class ImportInput(Record):
@@ -228,6 +230,7 @@ class Draft(Record):
     version: int = 1
     updated_at: str
     approved_at: str | None = None
+    approved_by: str | None = None  # A user's id, or "key:<id>". None on a local install, which has no users.
     # Lines with no source that a person confirmed when approving this version.
     confirmed_lines: list[str] = Field(default_factory=list)
 
@@ -400,3 +403,96 @@ class IntegrationsInput(Record):
     webhook_url: str | None = Field(default=None, max_length=500)
     webhook_secret: str | None = Field(default=None, max_length=200)
     hubspot_token: str | None = Field(default=None, max_length=200)
+
+
+# ---- People, teams and the audit log -------------------------------------------------------------
+
+Role = Literal["owner", "member", "viewer"]
+EMAIL = re.compile(r"[^@\s,;<>\"()\\]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", re.IGNORECASE)
+
+
+def normal_email(value: str) -> str:
+    """One spelling for an address, so a person has one account. Raises ValueError when it is not an address."""
+    value = value.strip().casefold()
+    if len(value) > 254 or not EMAIL.fullmatch(value):
+        raise ValueError("Enter an email address, for example name@company.com.")
+    return value
+
+
+Email = Annotated[str, AfterValidator(normal_email)]
+
+
+class EmailInput(Record):
+    email: Email
+
+
+class TokenInput(Record):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class NameInput(Record):
+    name: str = Field(max_length=80)
+
+
+class User(Record):
+    id: str
+    email: str
+    name: str = ""
+    created_at: str
+
+
+class Member(Record):
+    user_id: str
+    email: str
+    name: str
+    role: Role
+    joined_at: str
+
+
+class RoleInput(Record):
+    role: Role
+
+
+class InvitationInput(RoleInput):
+    email: Email
+
+
+class Invitation(Record):
+    id: str
+    workspace_id: str
+    workspace_name: str
+    email: str
+    role: Role
+    created_at: str
+    expires_at: str
+
+
+class SessionInfo(Record):
+    created_at: str
+    seen_at: str
+    agent: str
+    current: bool
+
+
+class ApiKeyInput(Record):
+    name: str = Field(min_length=1, max_length=60)
+    role: Literal["member", "viewer"]
+
+
+class ApiKey(ApiKeyInput):
+    id: str
+    created_at: str
+    used_at: str | None = None
+
+
+class NewApiKey(ApiKey):
+    key: str  # Shown once. Only its hash is stored.
+
+
+class AuditEvent(Record):
+    id: int
+    at: str
+    actor: str
+    action: str
+    target_id: str
+    summary: str

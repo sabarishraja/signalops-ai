@@ -1,7 +1,8 @@
 """A read-only MCP server, so an assistant can ask what SignalOps found, with sources.
 
 Run it next to a SignalOps server:  python -m signalops.mcp_server  (SIGNALOPS_URL, default http://127.0.0.1:8784;
-SIGNALOPS_WORKSPACE, a workspace id, default the default workspace)
+SIGNALOPS_WORKSPACE, a workspace id, default the default workspace; SIGNALOPS_API_KEY, a viewer key from the Team page,
+when the server has accounts)
 
 It speaks MCP over stdio (newline-delimited JSON-RPC 2.0) and calls the SignalOps HTTP API. Every tool reads; none
 approves, edits or sends anything, so approval stays with a person in the app. Answers carry source URLs so the
@@ -96,6 +97,8 @@ class SignalOps:
             response = self.http.get(path, params={key: value for key, value in params.items() if value is not None})
         except httpx.HTTPError as exc:
             raise ToolError("SignalOps is not reachable. Start it, or set SIGNALOPS_URL.") from exc
+        if response.status_code == 401:
+            raise ToolError("SignalOps needs a valid key. Make a viewer key on the Team page and set SIGNALOPS_API_KEY.")
         if response.status_code == 404:
             raise ToolError("Not found.")
         if not response.is_success:
@@ -293,6 +296,9 @@ def main() -> None:
     # SIGNALOPS_WORKSPACE picks a client workspace; without it the assistant reads the default workspace.
     workspace = os.getenv("SIGNALOPS_WORKSPACE", "").strip()
     headers = {"X-SignalOps-Workspace": workspace} if workspace else {}
+    key = os.getenv("SIGNALOPS_API_KEY", "").strip()
+    if key:
+        headers["Authorization"] = "Bearer " + key
     with httpx.Client(base_url=base, timeout=20, trust_env=False, headers=headers) as http:
         serve(Server(SignalOps(http)))
 

@@ -1,16 +1,11 @@
 """HTTP entry point for the SignalOps AI local application."""
 
 import asyncio
-import csv
 import logging
-import io
 import os
-import re
 import sqlite3
 import threading
-from collections.abc import Iterator
-from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -25,23 +20,27 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import agents, crew, crm, monitor, notify, profiles, public, report
+from . import account_routes, agents, crew, crm, monitor, notify, profiles, public, report
+from .access import (
+    actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
+    require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
+)
+from .accounts import Accounts, AccountsConfig
+from .export import EXPORT_FIELDS, SEQUENCER_FIELDS, csv_file, sequencer_row, slug
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, Channel, CrmSync, Draft, DraftEdit, ImportInput,
+    Account, AccountSummary, Alert, AlertsRead, Campaign, CampaignInput, CrmSync, Draft, DraftEdit, ImportInput,
     IntegrationsInput, ResetResult, ReviewAccount,
     Run,
     SellerEdit, SellerProfile, SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
-from .public import LimitExceeded, PublicConfig, allowed_hosts, visitor_hash
+from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
-from .store import DEFAULT_WORKSPACE, Store, WorkspaceBusy, visitor_workspace
+from .store import DEFAULT_WORKSPACE, Actor, Store, WorkspaceBusy
 from .workflow import HUMAN, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
-WORKSPACE_HEADER = "x-signalops-workspace"
-WORKSPACE_COOKIE = "signalops_workspace"
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 load_dotenv(ROOT / ".env")  # Before anything reads the environment, including the allowed-hosts middleware below.
@@ -95,9 +94,11 @@ def seed_demo(workflow: Workflow, replace: bool = False) -> ResetResult:
 async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
+    accounts_config = AccountsConfig.from_env()
     workflow = load_workflow(config.max_concurrent)
     app.state.public = config
     app.state.workflow = workflow
+    app.state.accounts = Accounts(workflow.store, accounts_config)
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
     integrations = Integrations(workflow.store, config.enabled)
     app.state.integrations = integrations
@@ -148,7 +149,9 @@ async def clean_daily(workflow: Workflow) -> None:
         await asyncio.sleep(3600)
 
 
-app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan)
+app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan,
+              dependencies=[Depends(gate)])
+app.include_router(account_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -186,10 +189,6 @@ async def browser_boundary(request: Request, call_next):
     return response
 
 
-def current(request: Request) -> Workflow:
-    return request.app.state.workflow
-
-
 @app.exception_handler(ProviderError)
 async def provider_error(request: Request, exc: ProviderError):
     return JSONResponse({"detail": str(exc)}, status_code=422)
@@ -214,112 +213,41 @@ async def limit_error(request: Request, exc: LimitExceeded):
     return JSONResponse({"detail": str(exc)}, status_code=429)
 
 
-def config_of(request: Request) -> PublicConfig:
-    return request.app.state.public
-
-
-@dataclass(frozen=True)
-class Scope:
-    """The workspace a request works in. In public mode it is the visitor's own, and the sample is shared."""
-
-    workspace_id: str
-    public: bool
-    visitor: str | None = None
-
-    def sees(self, campaign: Campaign) -> bool:
-        return campaign.workspace_id == self.workspace_id or (self.public and campaign.is_sample)
-
-
-def scope_of(request: Request) -> Scope:
-    config = config_of(request)
-    if config.enabled:  # The header and cookie are ignored: a visitor has exactly one workspace.
-        visitor = visitor_hash(request, config)
-        return Scope(visitor_workspace(visitor), True, visitor)
-    # Header first (each dashboard tab sends its own), then ?workspace= (download links), then the cookie (first load).
-    chosen = (request.headers.get(WORKSPACE_HEADER) or request.query_params.get("workspace")
-              or request.cookies.get(WORKSPACE_COOKIE) or DEFAULT_WORKSPACE)
-    if chosen != DEFAULT_WORKSPACE and not current(request).store.has_workspace(chosen):
-        raise HTTPException(404, "Workspace was not found. Choose another workspace.")
-    return Scope(chosen, False)
-
-
-def visible_ids(request: Request, workflow: Workflow) -> set[str]:
-    """Ids of the campaigns this request may see."""
-    scope = scope_of(request)
-    return workflow.store.campaign_ids(scope.workspace_id, include_sample=scope.public)
-
-
-def require_visible_account(request: Request, workflow: Workflow, account_id: str) -> Account:
-    account = workflow.store.account(account_id)
-    if account is None or account.campaign_id not in visible_ids(request, workflow):
-        raise HTTPException(404, "Account was not found.")
-    return account
-
-
-@contextmanager
-def paid_action(request: Request, workflow: Workflow, live: bool = True) -> Iterator[None]:
-    """Live actions spend search and model credits, so public mode limits them.
-
-    A run is reserved atomically before the action and refunded if the action fails, so parallel requests cannot
-    exceed the daily limits.
-    """
-    config = config_of(request)
-    visitor = visitor_hash(request, config) if config.enabled and live else None
-    if visitor:
-        with workflow.store.connect(write=True) as connection:
-            public.reserve(connection, config, visitor)
-    try:
-        yield
-    except BaseException:
-        if visitor:
-            with workflow.store.connect(write=True) as connection:
-                public.refund(connection, visitor)
-        raise
-
-
-def require_visible_draft(request: Request, workflow: Workflow, draft_id: str) -> Draft:
-    """A draft whose campaign this request may see and change; anything else looks absent."""
-    with workflow.store.connect() as connection:
-        draft = workflow.store.read_draft(connection, draft_id)
-        account = workflow.store.read_account(connection, draft.account_id) if draft else None
-    if draft is None or account is None or account.campaign_id not in visible_ids(request, workflow):
-        raise HTTPException(404, "Draft was not found.")
-    return draft
-
-
 # ---- Workspaces --------------------------------------------------------------------------------
-
-def no_public_workspaces(request: Request) -> None:
-    if config_of(request).enabled:
-        raise HTTPException(403, "The public demo gives each visitor one workspace. Self-host SignalOps for client workspaces.")
-
 
 @app.get("/api/workspaces")
 def workspaces(request: Request, workflow: Workflow = Depends(current)) -> list[Workspace]:
-    config = config_of(request)
-    if config.enabled:
+    who = identity(request)
+    if who is not None:
+        found = {item.id: item for item in workflow.store.workspaces()}
+        return [found[key].model_copy(update={"role": role}) for key, role in who.roles.items() if key in found]
+    if config_of(request).enabled:
         scope = scope_of(request)
         count = len(workflow.store.campaigns(scope.workspace_id))
         return [Workspace(id=scope.workspace_id, name="Your demo workspace", created_at=now(), campaigns=count,
-                          deletable=False)]
+                          deletable=False, role=scope.role)]
     return workflow.store.workspaces()
 
 
 @app.post("/api/workspaces", status_code=201)
 def create_workspace(payload: WorkspaceInput, request: Request, workflow: Workflow = Depends(current)) -> Workspace:
-    no_public_workspaces(request)
-    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES)
+    if not may_create_workspace(request):
+        raise HTTPException(403, "The public demo gives each visitor one workspace. Sign in or self-host SignalOps for client workspaces.")
+    who = identity(request)
+    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None)
     if created is None:
         raise HTTPException(409, f"SignalOps keeps up to {MAX_WORKSPACES} workspaces. Delete one you no longer need.")
+    record(request, "workspace.created", created.id, created.name, created.id)
     return created
 
 
 @app.patch("/api/workspaces/{workspace_id}")
 def rename_workspace(workspace_id: str, payload: WorkspaceInput, request: Request,
                      workflow: Workflow = Depends(current)) -> Workspace:
-    no_public_workspaces(request)
+    require_role(request, workspace_id, "owner")
     if not workflow.store.rename_workspace(workspace_id, payload.name):
         raise HTTPException(404, "Workspace was not found.")
+    record(request, "workspace.renamed", workspace_id, payload.name, workspace_id)
     found = workflow.store.workspace(workspace_id)
     assert found is not None
     return found
@@ -329,23 +257,22 @@ def integrations_of(request: Request) -> Integrations:
     return request.app.state.integrations
 
 
-def known_workspace(request: Request, workflow: Workflow, workspace_id: str) -> None:
-    no_public_workspaces(request)
-    if not workflow.store.has_workspace(workspace_id):
-        raise HTTPException(404, "Workspace was not found.")
+def integrations_allowed(request: Request, workspace_id: str, change: bool = False) -> None:
+    require_role(request, workspace_id, "owner" if change else None)
+    if config_of(request).enabled:
+        raise HTTPException(403, "Integrations are off on this server. Self-host SignalOps to connect a webhook or HubSpot.")
 
 
 @app.get("/api/workspaces/{workspace_id}/integrations")
-def workspace_integrations(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> dict:
+def workspace_integrations(workspace_id: str, request: Request) -> dict:
     """Which integrations a workspace uses. Never a token or a secret."""
-    known_workspace(request, workflow, workspace_id)
+    integrations_allowed(request, workspace_id)
     return integrations_of(request).status(workspace_id)
 
 
 @app.put("/api/workspaces/{workspace_id}/integrations")
-def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, request: Request,
-                                workflow: Workflow = Depends(current)) -> dict:
-    known_workspace(request, workflow, workspace_id)
+def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, request: Request) -> dict:
+    integrations_allowed(request, workspace_id, change=True)
     try:
         integrations_of(request).save(workspace_id, payload.model_dump())
     except VaultMissing as exc:
@@ -354,12 +281,16 @@ def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, r
                                  'print(Fernet.generate_key().decode())"') from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    names = {"webhook_url": "webhook URL", "webhook_secret": "signing secret", "hubspot_token": "HubSpot token"}
+    changed = [("removed " if value == "" else "saved ") + names[key] for key, value in payload.model_dump(exclude_none=True).items()]
+    if changed:
+        record(request, "integrations.changed", workspace_id, ", ".join(changed).capitalize().replace("hubspot", "HubSpot").replace("url", "URL"), workspace_id)
     return integrations_of(request).status(workspace_id)
 
 
 @app.delete("/api/workspaces/{workspace_id}", status_code=204)
 def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
-    no_public_workspaces(request)
+    require_role(request, workspace_id, "owner")
     if workspace_id == DEFAULT_WORKSPACE:
         raise HTTPException(409, "The default workspace can be renamed but not deleted.")
     try:
@@ -378,12 +309,15 @@ def health() -> dict[str, str]:
 
 @app.get("/api/public")
 def public_status(request: Request, workflow: Workflow = Depends(current)) -> dict[str, bool | int | None]:
-    config = config_of(request)
-    if not config.enabled:
+    """`enabled` means this caller is an anonymous demo visitor. Signed-in people only see the runs they have left."""
+    config, who = config_of(request), identity(request)
+    if not config.enabled or (who is not None and not who.roles):
         return {"enabled": False, "live_runs_left": None}
+    share = allowance(request)
+    assert share
     with workflow.store.connect() as connection:
-        left = public.remaining(connection, config, visitor_hash(request, config))
-    return {"enabled": True, "live_runs_left": left}
+        left = public.remaining(connection, config, *share)
+    return {"enabled": who is None, "live_runs_left": left}
 
 
 @app.get("/api/settings")
@@ -420,6 +354,7 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         except profiles.ModelUnavailable as exc:
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
+    record(request, "profile.created", profile.id, profile.name)
     return profile
 
 
@@ -441,16 +376,18 @@ def edit_seller(profile_id: str, payload: SellerEdit, request: Request, workflow
     except profiles.EditRejected as exc:
         raise HTTPException(422, str(exc)) from exc
     workflow.store.update_seller_profile(updated)
+    record(request, "profile.changed", profile_id, updated.name)
     return updated
 
 
 @app.delete("/api/sellers/{profile_id}", status_code=204)
 def delete_seller(profile_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
-    own_generated_profile(request, workflow, profile_id)
+    profile = own_generated_profile(request, workflow, profile_id)
     used = workflow.store.profile_usage(profile_id)[0]
     if used:
         raise HTTPException(409, f"{used} campaign(s) use this profile. It can be deleted when they are gone.")
     workflow.store.delete_seller_profile(profile_id)
+    record(request, "profile.deleted", profile_id, profile.name)
     return Response(status_code=204)
 
 
@@ -473,10 +410,13 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
         workflow.live.require_discovery_input(payload)
     config = config_of(request)
     scope = scope_of(request)
-    if scope.visitor:
+    share = allowance(request)
+    if share:
         with workflow.store.connect(write=True) as connection:
-            public.reserve_campaign(connection, config, scope.visitor)
-    return workflow.store.create_campaign(payload, owner=scope.visitor, workspace_id=scope.workspace_id)
+            public.reserve_campaign(connection, config, share[0])
+    created = workflow.store.create_campaign(payload, owner=scope.visitor, workspace_id=scope.workspace_id)
+    record(request, "campaign.created", created.id, created.name)
+    return created
 
 
 @app.get("/api/campaigns/{campaign_id}")
@@ -513,6 +453,7 @@ def import_accounts(
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
         workflow.persist_candidates(connection, campaign, candidates)
         workflow.store.write_campaign(connection, campaign)
+    record(request, "campaign.sources_added", campaign_id, campaign.name)
     return workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
 
 
@@ -526,6 +467,7 @@ def run_campaign(
             run = workflow.enqueue(campaign_id)
         except KeyError as exc:
             raise HTTPException(404, "Campaign was not found.") from exc
+    record(request, "campaign.run", campaign_id, campaign.name)
     background_tasks.add_task(workflow.execute, run.id)
     return run
 
@@ -541,11 +483,11 @@ def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, work
     campaign = get_campaign(campaign_id, request, workflow)
     if config_of(request).enabled and (campaign.is_sample or campaign.mode == "live"):
         raise HTTPException(
-            403, "The public demo can watch your own offline demo campaigns. Self-host SignalOps to watch live research."
+            403, "This server can watch your own offline demo campaigns. Self-host SignalOps to watch live research."
         )
     if payload.interval_hours == 1 and campaign.mode != "demo":
         raise HTTPException(422, "Hourly checks are for offline demo campaigns. Watch live research daily or weekly.")
-    if config_of(request).enabled and payload.interval_hours != 1:
+    if scope_of(request).public and payload.interval_hours != 1:
         raise HTTPException(422, "Public demo campaigns last a day, so they are checked hourly.")
     watch = monitor.new_watch(campaign_id, payload.interval_hours)
     existing = workflow.store.watch(campaign_id)
@@ -555,13 +497,15 @@ def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, work
             "last_run_id": existing.last_run_id,
         })
     workflow.store.save_watch(watch)
+    record(request, "campaign.watched", campaign_id, f"{campaign.name}, every {payload.interval_hours} hour(s)")
     return watch
 
 
 @app.delete("/api/campaigns/{campaign_id}/watch", status_code=204)
 def unwatch_campaign(campaign_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
-    get_campaign(campaign_id, request, workflow)
-    workflow.store.delete_watch(campaign_id)
+    campaign = get_campaign(campaign_id, request, workflow)
+    if workflow.store.delete_watch(campaign_id):
+        record(request, "campaign.unwatched", campaign_id, campaign.name)
     return Response(status_code=204)
 
 
@@ -606,17 +550,20 @@ def retry_run(
     campaign = get_campaign(prior.campaign_id, request, workflow)
     with paid_action(request, workflow, campaign.mode == "live"):
         run = workflow.enqueue(prior.campaign_id, retry_id=run_id)
+    record(request, "campaign.retried", campaign.id, campaign.name)
     background_tasks.add_task(workflow.execute, run.id)
     return run
 
 
 @app.post("/api/runs/{run_id}/cancel")
 def cancel_run(run_id: str, request: Request, workflow: Workflow = Depends(current)) -> Run:
-    get_run(run_id, request, workflow)  # Another workspace's run looks absent.
+    campaign = get_campaign(get_run(run_id, request, workflow).campaign_id, request, workflow)
     try:
-        return workflow.cancel(run_id)
+        cancelled = workflow.cancel(run_id)
     except KeyError as exc:
         raise HTTPException(404, "Run was not found.") from exc
+    record(request, "campaign.cancelled", campaign.id, campaign.name)
+    return cancelled
 
 
 @app.get("/api/accounts")
@@ -671,7 +618,7 @@ def campaign_report(campaign_id: str, request: Request, workflow: Workflow = Dep
 
 
 def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve", "unapprove"], body: str | None = None,
-                 accept_unsourced: bool = False) -> Draft:
+                 accept_unsourced: bool = False, actor: Actor | None = None) -> Draft:
     store = workflow.store
     with store.connect(write=True) as connection:
         draft = store.read_draft(connection, draft_id)
@@ -700,15 +647,24 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
                 raise HTTPException(409, "These lines have no source: " + " ".join(unsourced) + " Edit them, or accept them to approve.")
             draft.status = "approved"
             draft.approved_at = now()
+            draft.approved_by = None if actor is None or actor[0] == "local" else ("key:" if actor[0] == "key" else "") + actor[1]
             draft.confirmed_lines = unsourced
         else:
             draft.status = "pending"
-            draft.approved_at = None
+            draft.approved_at = draft.approved_by = None
             draft.confirmed_lines = []
             if operation != "unapprove":  # Undoing an approval leaves the text, and so the version, as it was.
                 draft.version += 1
         draft.updated_at = now()
         store.write_draft(connection, draft)
+        campaign = store.read_campaign(connection, account.campaign_id)
+        if actor and campaign:  # In the same transaction: an approval is never saved without its record.
+            confirmed = len(draft.confirmed_lines)
+            store.write_event(
+                connection, campaign.workspace_id, actor,
+                "draft." + {"edit": "edited", "regenerate": "rewritten", "approve": "approved", "unapprove": "unapproved"}[operation], draft.id,
+                f"{draft.channel.replace('_', ' ').capitalize()} to {account.name}, version {draft.version}"
+                + (f", {confirmed} line{'s' if confirmed > 1 else ''} confirmed without a source" if confirmed else ""))
         latest = store.latest_run_id(connection, account.campaign_id)
         run = store.read_run(connection, latest) if latest else None
         step = next((item for item in run.steps if item.name == HUMAN and item.account_id == account.id), None) if run else None
@@ -725,7 +681,7 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
 @app.patch("/api/drafts/{draft_id}")
 def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Workflow = Depends(current)) -> Draft:
     require_visible_draft(request, workflow, draft_id)
-    return revise_draft(draft_id, workflow, "edit", payload.body)
+    return revise_draft(draft_id, workflow, "edit", payload.body, actor=actor_of(request))
 
 
 @app.post("/api/drafts/{draft_id}/approve")
@@ -734,7 +690,7 @@ def approve_draft(
     workflow: Workflow = Depends(current),
 ) -> Draft:
     prior = require_visible_draft(request, workflow, draft_id)
-    draft = revise_draft(draft_id, workflow, "approve", accept_unsourced=accept_unsourced)
+    draft = revise_draft(draft_id, workflow, "approve", accept_unsourced=accept_unsourced, actor=actor_of(request))
     workspace_id = scope_of(request).workspace_id
     hook = integrations_of(request).webhook(workspace_id)
     if hook and prior and prior.status != "approved" and draft.status == "approved":
@@ -755,7 +711,7 @@ def approve_draft(
 def unapprove_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
     """Put an approved draft back in the review queue. Anything already sent to a webhook or CRM stays there."""
     require_visible_draft(request, workflow, draft_id)
-    return revise_draft(draft_id, workflow, "unapprove")
+    return revise_draft(draft_id, workflow, "unapprove", actor=actor_of(request))
 
 
 CRM_LOCKS: dict[str, threading.Lock] = {}
@@ -804,9 +760,11 @@ def sync_draft(draft_id: str, request: Request, workflow: Workflow = Depends(cur
     if account is None:
         raise HTTPException(404, "Draft was not found.")
     try:
-        return send_to_crm(hubspot, workflow, account, draft, hubspot is integrations_of(request).env_hubspot)
+        sync = send_to_crm(hubspot, workflow, account, draft, hubspot is integrations_of(request).env_hubspot)
     except crm.CrmError as exc:
         raise HTTPException(409 if account.mode != "live" or draft.status != "approved" else 502, str(exc)) from exc
+    record(request, "draft.sent_to_hubspot", draft.id, f"{draft.channel.replace('_', ' ').capitalize()} to {account.name}")
+    return sync
 
 
 @app.get("/api/crm/syncs")
@@ -826,69 +784,13 @@ def test_webhook(request: Request) -> dict[str, bool]:
 @app.post("/api/drafts/{draft_id}/regenerate")
 def regenerate_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
     require_visible_draft(request, workflow, draft_id)
-    return revise_draft(draft_id, workflow, "regenerate")
-
-
-EXPORT_FIELDS = (
-    "campaign_id", "account_id", "account", "domain", "mode", "score", "priority", "channel",
-    "status", "approved_at", "body", "evidence_ids", "evidence_urls",
-)
-
-
-SEQUENCER_FIELDS = (
-    "email", "first_name", "last_name", "company_name", "website", "suggested_role", "fit_score", "email_subject",
-    "email_body", "follow_up_subject", "follow_up_body", "linkedin_message", "source_urls", "mode",
-)
-
-
-SEQUENCER_CHANNELS: tuple[Channel, ...] = ("email", "follow_up", "linkedin")
-
-
-def split_subject(body: str) -> tuple[str, str]:
-    first, _, rest = body.partition("\n")
-    return (first[8:].strip(), rest.strip()) if first.startswith("Subject:") else ("", body)
-
-
-def sequencer_row(account: Account) -> dict[str, str | int | None] | None:
-    """One row per account, as sequencers import it. Contact fields stay empty: SignalOps never guesses a person."""
-    approved = {draft.channel: draft for draft in account.drafts if draft.status == "approved"}
-    used = [approved[key] for key in SEQUENCER_CHANNELS if key in approved]
-    if not used:
-        return None
-    subject, body = split_subject(approved["email"].body) if "email" in approved else ("", "")
-    next_subject, next_body = split_subject(approved["follow_up"].body) if "follow_up" in approved else ("", "")
-    cited = {item for draft in used for item in draft.evidence_ids}
-    return {
-        "email": "", "first_name": "", "last_name": "", "company_name": account.name, "website": account.domain,
-        "suggested_role": account.action.persona if account.action else None, "fit_score": account.score,
-        "email_subject": subject, "email_body": body, "follow_up_subject": next_subject, "follow_up_body": next_body,
-        "linkedin_message": approved["linkedin"].body if "linkedin" in approved else "",
-        "source_urls": " | ".join(item.url for item in account.evidence if item.id in cited), "mode": account.mode,
-    }
-
-
-def csv_file(fields: tuple[str, ...], rows: list[dict[str, str | int | None]], headers: dict[str, str]) -> Response:
-    output = io.StringIO(newline="")
-    writer = csv.DictWriter(output, fieldnames=fields)
-    writer.writeheader()
-    writer.writerows({key: csv_value(value) for key, value in row.items()} for row in rows)
-    return Response(output.getvalue(), media_type="text/csv; charset=utf-8", headers=headers)
-
-
-def csv_value(value: str | int | None) -> str | int | None:
-    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
-        return "'" + value
-    if isinstance(value, str) and value.startswith(("\t", "\r", "\n")):
-        return "'" + value
-    return value
+    return revise_draft(draft_id, workflow, "regenerate", actor=actor_of(request))
 
 
 def export_slug(request: Request, workflow: Workflow) -> str:
-    """The workspace's name as a file-name part, so exports for different clients don't collide."""
     scope = scope_of(request)
     found = None if scope.public else workflow.store.workspace(scope.workspace_id)
-    name = found.name if found else "demo"
-    return re.sub(r"[^a-z0-9]+", "-", name.casefold()).strip("-")[:40] or "workspace"
+    return slug(found.name if found else "demo")
 
 
 @app.get("/api/export")
@@ -899,8 +801,9 @@ def export(
     store = workflow.store
     visible = visible_ids(request, workflow)
     with store.snapshot() as connection:
-        records = [record for item in store.account_ids(connection, campaign_id, account_id)
-                   if (record := store.read_account(connection, item)) is not None and record.campaign_id in visible]
+        records = [found for item in store.account_ids(connection, campaign_id, account_id)
+                   if (found := store.read_account(connection, item)) is not None and found.campaign_id in visible]
+    record(request, "export.downloaded", campaign_id or "", f"{format.upper()}, {'approved drafts' if approved_only or format == 'sequencer' else 'all drafts'}")
     if format == "sequencer":
         name = f"signalops-{export_slug(request, workflow)}-sequencer.csv"
         return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account))],
@@ -936,12 +839,14 @@ def export(
 def reset_demo(request: Request, workflow: Workflow = Depends(current)) -> ResetResult:
     if config_of(request).enabled:
         raise HTTPException(403, "The public demo resets itself daily.")
+    if identity(request) is not None:  # The sample lives in the default workspace.
+        require_role(request, DEFAULT_WORKSPACE, "owner")
     return seed_demo(workflow, replace=True)
 
 
 @app.get("/api/demo/evidence/{evidence_id}", response_class=HTMLResponse)
-def fixture_evidence(evidence_id: str, workflow: Workflow = Depends(current)) -> HTMLResponse:
-    for summary in workflow.store.accounts():
+def fixture_evidence(evidence_id: str, request: Request, workflow: Workflow = Depends(current)) -> HTMLResponse:
+    for summary in workflow.store.accounts(within=visible_ids(request, workflow)):
         if summary.mode != "demo":
             continue
         account = workflow.store.account(summary.id)
@@ -970,6 +875,11 @@ def home() -> FileResponse:
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon() -> FileResponse:
     return FileResponse(WEB / "favicon.ico", media_type="image/x-icon")
+
+
+@app.get("/signin", include_in_schema=False)
+def sign_in() -> FileResponse:
+    return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/app", include_in_schema=False)

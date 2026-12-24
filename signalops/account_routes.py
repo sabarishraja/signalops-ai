@@ -1,0 +1,259 @@
+"""Routes for signing in, teams, API keys and the audit log."""
+
+import csv
+import io
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+from . import accounts
+from .access import (
+    SESSION_COOKIE, accounts_config, accounts_of, actor_of, config_of, current, identity, owned_scope, person, record,
+    require_role,
+)
+from .accounts import Refused
+from .export import csv_value, slug
+from .models import (
+    ApiKey, ApiKeyInput, AuditEvent, EmailInput, Invitation, InvitationInput, Member, NameInput, NewApiKey, RoleInput,
+    SessionInfo, TokenInput, User, Workspace, now,
+)
+from .public import client_ip
+from .store import LastOwner, WorkspaceBusy
+from .workflow import Workflow
+
+router = APIRouter()
+Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export"]
+
+
+def accounts_on(request: Request) -> None:
+    if not accounts_config(request).enabled:
+        raise HTTPException(404, "This server has no accounts. Set SIGNALOPS_ACCOUNTS=1 to turn them on.")
+
+
+# ---- Signing in ----------------------------------------------------------------------------------
+
+@router.get("/api/session")
+def session(request: Request, workflow: Workflow = Depends(current)) -> dict:
+    """What the page needs to know before anything else: is there sign-in here, and who is this?"""
+    config, who = accounts_config(request), identity(request)
+    waiting: list[Invitation] = []
+    if who and who.user:
+        with workflow.store.connect() as connection:
+            waiting = workflow.store.open_invitations(connection, accounts.moment().isoformat(), email=who.user.email)
+    return {
+        "accounts": config.enabled, "hosted": config_of(request).enabled,  # Integrations and live watches are off.
+        "signups": "open" if config.open_signups else "invite", "user": who.user if who else None,
+        "invitations": [{key: getattr(item, key) for key in ("id", "workspace_name", "role")} for item in waiting],
+    }
+
+
+@router.post("/api/auth/request", status_code=202, dependencies=[Depends(accounts_on)])
+def request_link(payload: EmailInput, request: Request, background_tasks: BackgroundTasks) -> dict[str, bool]:
+    """Ask for a sign-in link. The answer is the same whether or not the address may sign in."""
+    service = accounts_of(request)
+    service.limit_requests(payload.email, client_ip(request, config_of(request)))
+    background_tasks.add_task(service.send_link, payload.email)
+    return {"requested": True}
+
+
+@router.post("/api/auth/verify", dependencies=[Depends(accounts_on)])
+def verify_link(payload: TokenInput, request: Request) -> JSONResponse:
+    secret = accounts_of(request).verify(payload.token, request.headers.get("user-agent", ""))
+    if secret is None:
+        raise HTTPException(400, "This link was already used or has expired. Ask for a new one.")
+    response = JSONResponse({"signed_in": True})
+    response.set_cookie(SESSION_COOKIE, secret, max_age=int(accounts.SESSION_LIFETIME.total_seconds()), httponly=True,
+                        samesite="lax", secure=accounts_config(request).secure, path="/")
+    return response
+
+
+@router.post("/api/auth/signout", status_code=204, dependencies=[Depends(accounts_on)])
+def sign_out(request: Request, workflow: Workflow = Depends(current)) -> Response:
+    cookie = request.cookies.get(SESSION_COOKIE)
+    if cookie:
+        workflow.store.end_session(accounts.digest(cookie))
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax", secure=accounts_config(request).secure)
+    return response
+
+
+# ---- The signed-in person --------------------------------------------------------------------------
+
+@router.patch("/api/me")
+def rename_me(payload: NameInput, workflow: Workflow = Depends(current), user: User = Depends(person)) -> User:
+    name = " ".join(payload.name.split())
+    workflow.store.rename_user(user.id, name)
+    return user.model_copy(update={"name": name})
+
+
+@router.get("/api/me/sessions")
+def my_sessions(request: Request, workflow: Workflow = Depends(current), user: User = Depends(person)) -> list[SessionInfo]:
+    who = identity(request)
+    assert who
+    return workflow.store.sessions(user.id, who.session, accounts.moment().isoformat())
+
+
+@router.post("/api/me/sessions/end-others")
+def end_other_sessions(request: Request, workflow: Workflow = Depends(current), user: User = Depends(person)) -> dict[str, int]:
+    who = identity(request)
+    assert who
+    return {"ended": workflow.store.end_other_sessions(user.id, who.session)}
+
+
+@router.delete("/api/me", status_code=204)
+def delete_me(payload: EmailInput, workflow: Workflow = Depends(current), user: User = Depends(person)) -> Response:
+    """Delete the account and the workspaces only this person uses. They type their address to confirm."""
+    if payload.email != user.email:
+        raise HTTPException(422, "Type the email address of your account to delete it.")
+    try:
+        workflow.store.delete_user(user.id)
+    except LastOwner as exc:
+        raise HTTPException(409, f"You are the only owner of: {exc}. Make someone else an owner first.") from exc
+    except WorkspaceBusy as exc:
+        raise HTTPException(409, "A campaign in one of your workspaces is running. Try again when it finishes.") from exc
+    response = Response(status_code=204)
+    response.delete_cookie(SESSION_COOKIE, path="/")
+    return response
+
+
+@router.post("/api/invitations/{invitation_id}/accept")
+def accept_invitation(invitation_id: str, request: Request, workflow: Workflow = Depends(current), user: User = Depends(person)) -> Workspace:
+    workspace_id = accounts_of(request).accept(invitation_id, user)
+    found = workflow.store.workspace(workspace_id) if workspace_id else None
+    if found is None:
+        raise HTTPException(404, "This invitation has expired or was withdrawn.")
+    return found
+
+
+# ---- Teams -----------------------------------------------------------------------------------------
+
+@router.get("/api/workspaces/{workspace_id}/members")
+def members(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> list[Member]:
+    require_role(request, workspace_id)
+    return workflow.store.members(workspace_id)
+
+
+def change(request: Request, workspace_id: str, user_id: str, payload: RoleInput | None) -> None:
+    actor = actor_of(request)
+    assert actor
+    try:
+        found = current(request).store.change_member(workspace_id, user_id, payload.role if payload else None, actor)
+    except LastOwner as exc:
+        raise HTTPException(409, "A workspace needs an owner. Make someone else an owner first.") from exc
+    if not found:
+        raise HTTPException(404, "That person is not a member of this workspace.")
+
+
+@router.patch("/api/workspaces/{workspace_id}/members/{user_id}", dependencies=[Depends(accounts_on)])
+def change_member(workspace_id: str, user_id: str, payload: RoleInput, request: Request, workflow: Workflow = Depends(current)) -> list[Member]:
+    require_role(request, workspace_id, "owner")
+    change(request, workspace_id, user_id, payload)
+    return workflow.store.members(workspace_id)
+
+
+@router.delete("/api/workspaces/{workspace_id}/members/{user_id}", status_code=204, dependencies=[Depends(accounts_on)])
+def remove_member(workspace_id: str, user_id: str, request: Request) -> Response:
+    """An owner removes someone, or anyone leaves."""
+    require_role(request, workspace_id, None if person(request).id == user_id else "owner")
+    change(request, workspace_id, user_id, None)
+    return Response(status_code=204)
+
+
+@router.get("/api/workspaces/{workspace_id}/invitations", dependencies=[Depends(accounts_on)])
+def invitations(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> list[Invitation]:
+    require_role(request, workspace_id, "owner")
+    with workflow.store.connect() as connection:
+        return workflow.store.open_invitations(connection, accounts.moment().isoformat(), workspace_id)
+
+
+@router.post("/api/workspaces/{workspace_id}/invitations", status_code=201, dependencies=[Depends(accounts_on)])
+def invite(workspace_id: str, payload: InvitationInput, request: Request, background_tasks: BackgroundTasks) -> Invitation:
+    require_role(request, workspace_id, "owner")
+    service, inviter = accounts_of(request), person(request)
+    try:
+        invitation, link = service.invite(workspace_id, payload.email, payload.role, inviter)
+    except Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    background_tasks.add_task(service.send_invitation, invitation, link, inviter)
+    return invitation
+
+
+@router.delete("/api/workspaces/{workspace_id}/invitations/{invitation_id}", status_code=204, dependencies=[Depends(accounts_on)])
+def revoke_invitation(workspace_id: str, invitation_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
+    require_role(request, workspace_id, "owner")
+    actor = actor_of(request)
+    assert actor
+    with workflow.store.connect(write=True) as connection:
+        email = workflow.store.delete_invitation(connection, workspace_id, invitation_id)
+        if email is None:
+            raise HTTPException(404, "That invitation was already used or withdrawn.")
+        workflow.store.write_event(connection, workspace_id, actor, "member.uninvited", invitation_id, email)
+    return Response(status_code=204)
+
+
+@router.get("/api/workspaces/{workspace_id}/keys", dependencies=[Depends(accounts_on)])
+def keys(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> list[ApiKey]:
+    require_role(request, workspace_id, "owner")
+    return workflow.store.keys(workspace_id)
+
+
+@router.post("/api/workspaces/{workspace_id}/keys", status_code=201, dependencies=[Depends(accounts_on)])
+def create_key(workspace_id: str, payload: ApiKeyInput, request: Request) -> NewApiKey:
+    """Make a key for one workspace. The answer holds the only copy of it."""
+    require_role(request, workspace_id, "owner")
+    return accounts_of(request).create_key(workspace_id, payload, person(request).id)
+
+
+@router.delete("/api/workspaces/{workspace_id}/keys/{key_id}", status_code=204, dependencies=[Depends(accounts_on)])
+def revoke_key(workspace_id: str, key_id: str, request: Request, workflow: Workflow = Depends(current)) -> Response:
+    require_role(request, workspace_id, "owner")
+    actor = actor_of(request)
+    assert actor
+    if not workflow.store.delete_key(workspace_id, key_id, actor):
+        raise HTTPException(404, "That key was already revoked.")
+    return Response(status_code=204)
+
+
+# ---- Audit log and data ----------------------------------------------------------------------------
+
+@router.get("/api/audit")
+def audit(request: Request, limit: int = Query(50, ge=1, le=200), before: int | None = None, area: Area | None = None,
+          workflow: Workflow = Depends(current)) -> list[AuditEvent]:
+    return workflow.store.events(owned_scope(request).workspace_id, limit, before, area)
+
+
+@router.get("/api/audit/export")
+def audit_export(request: Request, workflow: Workflow = Depends(current)) -> Response:
+    scope = owned_scope(request)
+    output = io.StringIO(newline="")
+    writer = csv.writer(output)
+    fields = ("at", "actor", "action", "target_id", "summary")
+    writer.writerow(fields)
+    for event in workflow.store.events(scope.workspace_id, None):
+        writer.writerow([csv_value(getattr(event, name)) for name in fields])
+    return Response(output.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="signalops-audit-log.csv"'})
+
+
+@router.get("/api/workspaces/{workspace_id}/download")
+def download(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> JSONResponse:
+    """Everything a workspace holds, except saved tokens, for its owner to keep or take elsewhere."""
+    require_role(request, workspace_id, "owner")
+    store = workflow.store
+    workspace = store.workspace(workspace_id)
+    if workspace is None:
+        raise HTTPException(404, "Workspace was not found.")
+    ids = store.campaign_ids(workspace_id)
+    found = [account for item in store.accounts(within=ids) if (account := store.account(item.id))]
+    record(request, "export.downloaded", workspace_id, "All workspace data", workspace_id)
+    parts = {
+        "members": store.members(workspace_id), "campaigns": store.campaigns(workspace_id), "accounts": found,
+        "runs": store.runs(within=ids), "seller_profiles": store.seller_profiles(workspace_id),
+        "watches": [item for item in store.watches() if item.campaign_id in ids],
+        "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
+        "audit": store.events(workspace_id, None),
+    }
+    body = {"workspace": workspace.model_dump(), "exported_at": now()} | {
+        key: [item.model_dump() for item in items] for key, items in parts.items()}  # type: ignore[attr-defined]
+    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="signalops-{slug(workspace.name)}-data.json"'})
