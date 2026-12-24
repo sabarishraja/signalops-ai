@@ -4,20 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>SignalOps: outreach where every line traces to a source</title>
-  <meta name="description" content="SignalOps researches target accounts, finds buying signals and drafts outreach. A fact-checker agent checks every line and cuts what it can't back up.">
+  <title>SignalOps: know what backs every line before you send it</title>
+  <meta name="description" content="SignalOps reads public pages, finds a reason to contact a company now, and drafts the message with the source beside each line.">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32x32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
   <link rel="canonical" href="https://signalops.sabarishraja.com/">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://signalops.sabarishraja.com/">
-  <meta property="og:title" content="SignalOps: outreach where every line traces to a source">
-  <meta property="og:description" content="Account research, buying signals and outreach drafts. A fact-checker agent checks every line and cuts what it can't back up.">
+  <meta property="og:title" content="Know what backs every line before you send it">
+  <meta property="og:description" content="SignalOps reads public pages, finds a reason to contact a company now, and drafts the message with the source beside each line.">
   <meta property="og:image" content="https://signalops.sabarishraja.com/static/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Every line in your outreach traces to a source. An example line is highlighted with its source.">
+  <meta property="og:image:alt" content="Know what backs every line before you send it. Three draft lines labelled Source, Seller claim and No source.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preload" href="/static/fonts/schibstedgrotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/home.css">
@@ -26,105 +26,106 @@
 <body>
   <a class="skip" href="#top">Skip to content</a>
   <header class="nav">
-    <a class="logo" href="/">SignalOps</a>
-    <nav aria-label="Sections">
-      <a href="#how">How it works</a>
-      <a href="#accuracy">Accuracy</a>
-      <a href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Case study</a>
-      <a href="https://github.com/sabarishraja/signalops-ai">GitHub</a>
-    </nav>
-    <a class="btn primary small" href="/app">Open the live demo</a>
+    <div class="wrap">
+      <a class="logo" href="/"><span class="logo-mark"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 6h11M4.5 10h7M4.5 14h9"/></svg></span>SignalOps</a>
+      <nav aria-label="Main">
+        <a href="#how">How it works</a>
+        <a href="#accuracy">Accuracy</a>
+        <a href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Case study</a>
+        <a href="https://github.com/sabarishraja/signalops-ai">GitHub</a>
+      </nav>
+    </div>
   </header>
 
   <main id="top">
     <section class="hero">
-      <div class="wrap hero-grid">
+      <div class="wrap">
         <div>
-          <h1>Every line in your outreach traces to a source.</h1>
-          <p class="lede">SignalOps researches target accounts, finds buying signals and drafts outreach. A fact-checker agent checks every line and cuts what it can't back up.</p>
+          <h1>Know what backs every line before you send it</h1>
+          <p class="lede">SignalOps reads public pages, finds a reason to contact a company now, and drafts the message. You see the source beside each line and approve every draft yourself.</p>
           <div class="actions">
             <a class="btn primary" href="/app">Open the live demo</a>
-            <a class="btn" href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Read the case study</a>
+            <a class="btn" href="/app#company">Start from your website</a>
           </div>
-          <p class="try">Selling something yourself? <a href="/app#company">Build a profile from your own website</a> and see which accounts it finds.</p>
+          <p class="try">The demo starts with fictional companies. SignalOps never sends a message.</p>
         </div>
-        <figure class="draft">
-          <figcaption>Email to Maya Chen, VP Platform at Aster Relay. Select a highlighted line to see where it came from.</figcaption>
-          <p class="letter">Hi Maya,
-            <mark class="mark-src" tabindex="0">I saw Aster Relay opened three platform engineering roles this month.<span class="note" role="tooltip">From a source: Aster Relay careers page, retrieved Dec 12. “We’re hiring three platform engineers to scale our inference layer.”</span></mark>
-            <mark class="mark-sel" tabindex="0">Kong AI Gateway routes and governs model traffic across providers.<span class="note" role="tooltip">Seller claim, from the seller profile. A statement about the product, not about Aster Relay.</span></mark>
-            <mark class="mark-no" tabindex="0">Congrats on the Series C!<span class="note" role="tooltip">No source. The fact-checker flagged this line, and the writer removed it in its revision.</span></mark>
-            How are you routing requests across model providers today?</p>
-          <ul class="legend" aria-label="Legend">
-            <li><span class="swatch src"></span>From a source</li>
-            <li><span class="swatch sel"></span>Seller claim</li>
-            <li><span class="swatch no"></span>No source</li>
+        <div class="draft">
+          <h2>Draft lines for Aster Relay</h2>
+          <ul>
+            <li><span><span class="chip chip-src">Source</span></span><div><p class="line"><mark class="mark-src">Hi, I’m reaching out about Aster Relay’s AI product launch.</mark></p><p class="note">“Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.”<br>Product note, Nov 28, 2026</p></div></li>
+            <li><span><span class="chip chip-sel">Seller claim</span></span><div><p class="line"><mark class="mark-sel">New AI workloads may create model-access, routing, or usage-visibility gaps.</mark></p><p class="note">From your seller profile. A hypothesis, not a fact.</p></div></li>
+            <li><span><span class="chip chip-no">No source</span></span><div><p class="line"><mark class="mark-no">Congrats on closing your Series C!</mark></p><p class="note">Nothing backs it. Fix it, or confirm it yourself.</p></div></li>
           </ul>
-        </figure>
-      </div>
-    </section>
-
-    <section id="how">
-      <div class="wrap">
-        <h2>How it works</h2>
-        <p class="lede">One campaign, five stages, then a watch. Every stage is saved, can be retried, and shows its work.</p>
-        <ol class="steps">
-          <li><strong>Find accounts</strong>From filters, a list of names or URLs. Your competitors and the press are left out.</li>
-          <li><strong>Research</strong>Public pages, saved with dates and excerpts.</li>
-          <li><strong>Spot signals</strong>Launches, hiring and migrations, plus timing events like funding or a new leader. Fifteen kinds, each linked to its page.</li>
-          <li><strong>Write and check</strong>Two agents draft and fact-check outreach for six channels.</li>
-          <li><strong>You approve</strong>Edit and approve, then send to HubSpot, Slack, n8n or Clay.</li>
-          <li><strong>Keep watching</strong>Rerun a campaign daily or weekly and see only what changed: a new signal, or a new source for an old one.</li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="agents">
-      <div class="wrap">
-        <h2>Two agents, one budget</h2>
-        <p class="lede">A writer drafts. A separate fact-checker labels every line. Lines without a source go back for one revision.</p>
-        <div class="loop">
-          <div class="agent"><strong>Writer</strong>Drafts from the account’s evidence and your seller profile. It may only cite sources it was given.</div>
-          <div class="handoff" aria-hidden="true"><span>draft</span><span>flagged lines</span><span>revision</span></div>
-          <div class="agent"><strong>Fact-checker</strong>Labels each line as from a source, a seller claim, a question, or no source. It can take support away, never add it.</div>
         </div>
-        <p class="aside">At most two rounds and four model calls per account. Every turn is saved and shown in the activity log.</p>
       </div>
     </section>
 
-    <section id="accuracy">
+    <section id="how" class="wash">
+      <div class="wrap">
+        <h2>From a list of companies to messages you can defend</h2>
+        <p class="lede">One loop, repeated for each client or campaign.</p>
+        <div class="three">
+          <div><h3>Run a campaign</h3><p>Add company domains or import a CSV. SignalOps reads their public pages and keeps the date and the exact words it found.</p></div>
+          <div><h3>Review beside the source</h3><p>Each line is labeled as a source, a seller claim, a question or unbacked. You approve one draft at a time.</p></div>
+          <div><h3>Export or report</h3><p>Take approved text to your own tools, or give the client a report with every source listed.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Built for work you put your name on</h2>
+        <p class="lede">For founders who still sell, and for small agencies with several clients.</p>
+        <div class="three">
+          <div><h3>Clients stay separate</h3><p>Each client has its own workspace for campaigns, profiles, watches and approvals.</p></div>
+          <div><h3>See only what changed</h3><p>Rerun a campaign weekly. New signals and new sources are listed first, with the quote.</p></div>
+          <div><h3>Weak evidence stays visible</h3><p>If nothing supports a reason to write, SignalOps says so and holds the drafts.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="accuracy" class="wash">
       <div class="wrap">
         <h2>Measured, including where it misses</h2>
+        <p class="lede">The unseen set was written after tuning and never used to adjust the rules.</p>
         <div class="table-wrap">
           <table>
-            <thead><tr><th scope="col"><span class="sr-only">Measure</span></th><th scope="col">Tuning set</th><th scope="col">Unseen set</th></tr></thead>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Unseen examples</th><th scope="col">Tuning examples</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Signals it flags that are real (precision)</th><td>100%</td><td>81%</td></tr>
-              <tr><th scope="row">Real signals it finds (recall)</th><td>86%</td><td>74%</td></tr>
-              <tr><th scope="row">Draft lines labelled correctly</th><td>94%</td><td class="na">Not measured</td></tr>
+              <tr><th scope="row">Flagged signals that are real (precision)</th><td>81%</td><td>100%</td></tr>
+              <tr><th scope="row">Real signals it finds (recall)</th><td>74%</td><td>86%</td></tr>
+              <tr><th scope="row">Draft lines labeled correctly</th><td class="na">Not measured yet</td><td>94%</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="aside wide">The unseen set was written after tuning and never used to adjust the rules. The rules miss sentences that skip the usual verbs, and another company’s news can fool them. That’s why every signal links to its page and a person approves every draft.</p>
+        <p class="aside">It can miss signals and get some wrong. That is why every signal links to its page and a person approves every draft.</p>
       </div>
     </section>
 
     <section id="about">
-      <div class="wrap about">
-        <div>
-          <h2>Built by Sabarish Raja</h2>
-          <p class="lede">I build research and outreach systems that sales teams can check before they send. SignalOps is open source: the code, the tests and the accuracy evals are all on GitHub.</p>
-        </div>
+      <div class="wrap">
+        <h2>Open source, built by Sabarish Raja</h2>
+        <p class="lede">The code, the tests and the accuracy checks are all public. Read how it was built, or run it yourself.</p>
         <div class="actions">
-          <a class="btn primary" href="https://www.linkedin.com/in/sabarishraja03">Connect on LinkedIn</a>
+          <a class="btn" href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Read the case study</a>
           <a class="btn" href="https://github.com/sabarishraja/signalops-ai">View on GitHub</a>
+          <a class="btn" href="https://www.linkedin.com/in/sabarishraja03">Connect on LinkedIn</a>
         </div>
+      </div>
+    </section>
+
+    <section class="closing">
+      <div class="wrap">
+        <h2>Review a sample draft yourself</h2>
+        <a class="btn light" href="/app#review">Open the review queue <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
   </main>
 
   <footer class="foot">
-    <p>SignalOps is an independent project. Not affiliated with Kong or any vendor in its seller profiles.</p>
+    <div class="wrap">
+      <p>SignalOps is an independent project. Not affiliated with Kong or any vendor in its seller profiles.</p>
+    </div>
   </footer>
 </body>
 </html>

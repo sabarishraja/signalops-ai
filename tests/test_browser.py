@@ -133,13 +133,35 @@ def screenshot(page, name):
         page.screenshot(path=target, full_page=False, animations="disabled", style="#toast { visibility: hidden }")
 
 
-def test_front_page_hero_marks_reveal_sources(page):
+def demo_account(website, name):
+    """A finished one-account demo campaign, and that account in full."""
+    with httpx.Client(base_url=website[0], trust_env=False, timeout=10) as api:
+        campaign = api.post("/api/campaigns", json={"name": name, "mode": "demo", "account_limit": 1}).json()
+        run = api.post(f"/api/campaigns/{campaign['id']}/run").json()
+        for _ in range(100):
+            if api.get(f"/api/runs/{run['id']}").json()["status"] == "completed":
+                break
+            time.sleep(0.1)
+        row = api.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()[0]
+        return api.get(f"/api/accounts/{row['id']}").json()
+
+
+def saved_draft(website, account_id, channel):
+    detail = httpx.get(f"{website[0]}/api/accounts/{account_id}", trust_env=False).json()
+    return next(item for item in detail["drafts"] if item["channel"] == channel)
+
+
+def add_unsourced_line(website, account, channel):
+    draft = next(item for item in account["drafts"] if item["channel"] == channel)
+    body = draft["body"] + "\n\nCongrats on closing your Series C!"
+    httpx.patch(f"{website[0]}/api/drafts/{draft['id']}", json={"body": body}, trust_env=False).raise_for_status()
+    return draft
+
+
+def test_front_page_shows_what_backs_each_line(page):
     page.goto("/")
-    expect(page.get_by_role("heading", level=1)).to_have_text("Every line in your outreach traces to a source.")
-    first = page.locator("mark").first
-    first.focus()
-    expect(first.locator(".note")).to_be_visible()
-    expect(first.locator(".note")).to_contain_text("careers page")
+    expect(page.get_by_role("heading", level=1)).to_have_text("Know what backs every line before you send it")
+    expect(page.locator(".draft .chip")).to_have_text(["Source", "Seller claim", "No source"])
     page.get_by_role("link", name="Open the live demo").first.click()
     expect(page).to_have_url(re.compile(r"/app$"))
     expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
@@ -160,10 +182,11 @@ def test_old_hash_links_reach_the_dashboard(page):
 
 def test_offline_demo_workflow(page):
     page.goto("/app")
+    expect(page.get_by_role("heading", name=re.compile("waiting for you"))).to_be_visible()
     expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
     screenshot(page, "overview.png")
     page.locator('nav a[href="#campaigns"]').click()
-    page.get_by_role("button", name=re.compile("run campaign", re.I)).first.click()
+    page.get_by_test_id("campaign").first.get_by_role("button", name="Run again").click()
     page.locator('nav a[href="#activity"]').click()
     expect(page.get_by_test_id("agent-step").first).to_be_visible(timeout=12000)
     expect(page.get_by_test_id("run-status")).to_have_count(2)
@@ -171,38 +194,35 @@ def test_offline_demo_workflow(page):
     screenshot(page, "activity.png")
 
     page.locator('nav a[href="#accounts"]').click()
-    search = page.get_by_role("searchbox").first
-    search.fill("Aster")
+    page.get_by_role("searchbox").first.fill("Aster")
     expect(page.get_by_test_id("account-row")).to_have_count(1)
-    expect(page.get_by_role("link", name=re.compile("^Aster Relay"))).to_be_visible()
     page.get_by_role("link", name=re.compile("^Aster Relay")).click()
     expect(page.get_by_test_id("score-dimension")).to_have_count(6)
-    expect(page.get_by_text("Kong AI Gateway", exact=True).first).to_be_visible()
-    expect(page.get_by_role("heading", name="Buying signals", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Kong AI Gateway", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="Why now", exact=True)).to_be_visible()
     page.locator('button[data-action="show-evidence"]').first.click()
     source = page.get_by_role("dialog")
-    expect(source).to_be_visible()
     expect(source.get_by_text("Simulated source", exact=True)).to_be_visible()
     expect(source.get_by_text(re.compile("announced the launch", re.I))).to_be_visible()
     page.keyboard.press("Escape")
     expect(source).not_to_be_visible()
     screenshot(page, "account.png")
 
-    page.get_by_role("link", name=re.compile("edit outreach|open studio", re.I)).first.click()
-    editor = page.locator("textarea").first
-    expect(editor).to_be_visible()
-    editor.fill(editor.input_value() + "\nThanks for considering.")
-    page.get_by_role("button", name=re.compile("save draft", re.I)).click()
-    approve = page.get_by_role("button", name=re.compile("approve draft", re.I))
-    expect(approve).to_be_enabled()
-    approve.click()
-    expect(page.get_by_text("Approved", exact=True).first).to_be_visible()
+    page.locator("#main").get_by_role("link", name="Email", exact=True).click()
+    page.get_by_role("button", name="Add a line").click()
+    page.keyboard.type("Thanks for considering.")
+    expect(page.get_by_role("button", name="Approve draft")).to_have_count(0)  # Unsaved text cannot be approved.
+    page.get_by_role("button", name="Save and check").click()
+    page.get_by_role("button", name="Approve draft").click()
+    actions = page.locator("#studio-actions")
+    expect(actions).to_contain_text("Approved")
     screenshot(page, "outreach.png")
     page.reload()
-    expect(page.get_by_text("Approved", exact=True).first).to_be_visible()
+    expect(actions).to_contain_text("Approved")
 
+    page.locator('#header [data-action="export"]').click()
     with page.expect_download() as download_info:
-        page.get_by_text("Export approved CSV", exact=True).first.click()
+        page.get_by_role("link", name="Export approved CSV").click()
     download = download_info.value
     reader = csv.reader(io.StringIO(Path(download.path()).read_text(encoding="utf-8-sig")))
     assert any("Thanks for considering." in field for row in reader for field in row)
@@ -210,38 +230,39 @@ def test_offline_demo_workflow(page):
 
 def test_create_campaign_and_distinguish_modes(page):
     page.goto("/app#campaigns")
-    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
-    page.get_by_label(re.compile("campaign name", re.I)).fill("Browser validation campaign")
-    mode = page.get_by_label(re.compile("research mode", re.I))
-    expect(mode.locator("option")).to_have_count(2)
-    mode.select_option("live")
-    expect(mode).to_have_value("live")
-    page.get_by_role("button", name="Create campaign").click()
-    expect(page.get_by_role("alert")).to_contain_text("company domain or public research URL")
-    page.get_by_role("button", name="Use suggested public URLs").click()
-    expect(page.get_by_label("Public research URLs")).to_have_value(re.compile(r"^https://"))
-    mode.select_option("demo")
-    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
-    expect(page.get_by_text("Browser validation campaign", exact=True).first).to_be_visible()
+    page.get_by_role("link", name="New campaign").click()
+    page.get_by_label("Campaign name").fill("Browser validation campaign")
+    expect(page.get_by_role("radio")).to_have_count(2)
+    expect(page.get_by_role("radio", name=re.compile("Live public pages"))).to_be_checked()
+    page.get_by_role("button", name="Save for later").click()
+    expect(page.locator("#campaign-error")).to_contain_text("company domain or public research URL")
+    page.get_by_role("button", name="Use two example pages").click()
+    companies = page.get_by_label("Companies to research")
+    expect(companies).to_have_value(re.compile(r"^https://"))
+    companies.fill("")
+    page.get_by_role("radio", name=re.compile("Sample companies")).check()
+    page.get_by_role("button", name="Save for later").click()
+    saved = page.get_by_test_id("campaign").filter(has_text="Browser validation campaign")
+    expect(saved).to_contain_text("Not run yet")  # Saved, not started.
+    expect(saved).to_contain_text("Sample data")
     page.locator('nav a[href="#settings"]').click()
-    expect(page.get_by_text(re.compile("demo|fixture", re.I)).first).to_be_visible()
+    expect(page.get_by_text("Sample data", exact=True).first).to_be_visible()
 
 
 def test_draft_lines_use_source_marks(page):
     page.goto("/app#outreach")
-    sourced = page.locator(".draft-line.line-evidence").first
-    expect(sourced.locator(".line-text mark.mark-src")).to_be_visible()
-    expect(sourced.locator(".source-number")).to_have_text(re.compile(r"^\d+$"))
-    seller = page.locator(".draft-line.line-seller .line-text mark.mark-sel")
-    if seller.count():
-        expect(seller.first).to_be_visible()
+    sourced = page.locator(".line-evidence").first
+    expect(sourced.locator("mark.mark-src")).to_be_visible()
+    expect(sourced.locator(".chip")).to_have_text("Source")
+    expect(sourced.locator(".line-quote")).to_contain_text("“")
+    seller = page.locator(".line-seller").first
+    expect(seller.locator("mark.mark-sel")).to_be_visible()
+    expect(seller.locator(".chip")).to_have_text("Seller claim")
 
 
 def test_line_by_line_sources_and_agent_trace(page):
     page.goto("/app#outreach")
     lines = page.get_by_test_id("draft-line")
-    expect(page.get_by_role("heading", name="Line by line", exact=True)).to_be_visible()
-    expect(page.get_by_text(re.compile(r"claim lines traced"))).to_be_visible()
     expect(lines.filter(has_text="Source").first).to_be_visible()
     lines.filter(has_text="Source").first.locator('button[data-action="show-evidence"]').click()
     expect(page.get_by_role("dialog")).to_be_visible()
@@ -259,8 +280,9 @@ def test_line_by_line_sources_and_agent_trace(page):
 
 def test_campaign_uses_selected_seller_profile(page):
     page.goto("/app#campaigns")
-    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
+    page.get_by_role("link", name="New campaign").first.click()
     page.get_by_label(re.compile("campaign name", re.I)).fill("Lumen prospects")
+    page.get_by_text("Narrow the search").click()
     seller = page.get_by_label("Seller profile")
     expect(seller).to_have_value("kong")
     focus = page.get_by_label("Product focus")
@@ -268,8 +290,9 @@ def test_campaign_uses_selected_seller_profile(page):
     seller.select_option("lumen")
     expect(focus.locator("option", has_text="Lumen Traces")).to_have_count(1)
     expect(focus.locator("option", has_text="Kong Gateway")).to_have_count(0)
-    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
-    card = page.locator("article.campaign-card", has_text="Lumen prospects")
+    page.get_by_role("radio", name=re.compile("Sample companies")).check()
+    page.get_by_role("button", name="Save for later").click()
+    card = page.get_by_test_id("campaign").filter(has_text="Lumen prospects")
     expect(card).to_contain_text("Lumen Telemetry (fictional example)")
     page.locator('nav a[href="#settings"]').click()
     expect(page.get_by_role("heading", name="Kong", exact=True)).to_be_visible()
@@ -280,7 +303,7 @@ def test_campaign_uses_selected_seller_profile(page):
 def test_public_banner_shows_runs_left(public_page):
     public_page.goto("/app")
     expect(public_page.get_by_role("status").filter(has_text="Public demo")).to_have_text(
-        "Public demo · data resets daily · live runs left today: 3"
+        "Public demo · resets daily · live runs left today: 3"
     )
     public_page.locator('nav a[href="#settings"]').click()
     expect(public_page.get_by_role("heading", name="Settings", exact=True)).to_be_visible()
@@ -298,30 +321,34 @@ def test_settings_shows_integrations(page):
 def test_mobile_navigation_stays_in_viewport(page):
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto("/app")
-    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name=re.compile("waiting for you"))).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    page.get_by_role("button", name="Toggle navigation").click()
+    menu = page.get_by_role("button", name="Toggle navigation")
+    menu.click()
+    expect(menu).to_have_attribute("aria-expanded", "true")
+    page.locator("#main").click(position={"x": 380, "y": 400})  # A tap outside closes it.
+    expect(menu).to_have_attribute("aria-expanded", "false")
+    menu.click()
     page.locator('nav a[href="#accounts"]').click()
     expect(page.get_by_role("heading", name="Accounts", exact=True)).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_live_shortcut_launches_a_fresh_run_and_opens_scoped_results(page):
-    page.goto("/app")
-    page.get_by_role("button", name="Run live research", exact=True).click()
-    source_urls = page.get_by_label("Public research URLs")
-    expect(source_urls).to_have_value(re.compile(r"^https://"))
-    source_urls.fill("https://live-probe.example/announcement")
+def test_live_campaign_runs_from_a_pasted_page_and_opens_its_results(page):
+    page.goto("/app#campaigns/new")
+    page.get_by_label("Campaign name").fill("Live probe")
+    page.get_by_label("Companies to research").fill("https://live-probe.example/announcement")
     with page.expect_request(lambda request: request.url.endswith("/api/campaigns") and request.method == "POST") as submitted:
-        page.get_by_role("button", name="Start live run").click()
+        page.get_by_role("button", name="Run campaign").click()
     payload = submitted.value.post_data_json
     assert payload["mode"] == "live"
-    assert payload["urls"] == ["https://live-probe.example/announcement"]
+    assert payload["urls"] == ["https://live-probe.example/announcement"] and payload["companies"] == []
 
-    expect(page.get_by_role("heading", name="Agent Activity")).to_be_visible()
-    expect(page.get_by_text("Fetching public sources", exact=False).first).to_be_visible()
-    expect(page.get_by_test_id("run-status").first).to_have_text("Completed", timeout=12000)
-    page.get_by_role("link", name="View researched accounts").first.click()
+    campaign = page.get_by_test_id("campaign").filter(has_text="Live probe")
+    expect(campaign.get_by_role("progressbar")).to_be_visible()
+    screenshot(page, "running.png")
+    expect(campaign.get_by_test_id("run-status")).to_have_text("Completed", timeout=12000)
+    campaign.get_by_role("link", name="1 account").click()
     expect(page.get_by_test_id("account-row")).to_have_count(1)
     page.get_by_role("link", name=re.compile(r"live-probe\.example")).click()
     page.locator('button[data-action="show-evidence"]').first.click()
@@ -380,9 +407,9 @@ def test_generated_profile_shows_sources_and_starts_a_campaign(page, website):
     expect(card).to_contain_text("Generated from 3 public pages of acme.example.com")
     expect(card).to_contain_text("Microservices migration")
     card.get_by_role("button", name="Find accounts for this profile").click()
-    dialog = page.get_by_role("dialog")
-    expect(dialog.locator("#campaign-seller")).to_have_value("site-acme-example-com-beef")
-    expect(dialog.locator("#campaign-mode")).to_have_value("live")
+    expect(page).to_have_url(re.compile("#campaigns/new"))
+    expect(page.locator("#campaign-seller")).to_have_value("site-acme-example-com-beef")
+    expect(page.get_by_role("radio", name=re.compile("Live public pages"))).to_be_checked()
 
 
 def test_generated_profile_can_be_edited_and_deleted(page, website):
@@ -432,12 +459,12 @@ def test_watch_a_campaign_and_review_changes(page, website):
                 time.sleep(0.1)
 
     page.goto("/app#campaigns")
-    card = page.locator("article.campaign-card").filter(has_text="Watched demo")
+    card = page.get_by_test_id("campaign").filter(has_text="Watched demo")
     card.get_by_role("button", name="Watch").click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("How often").select_option("24")
     dialog.get_by_role("button", name="Start watching").click()
-    expect(card).to_contain_text("Daily watch")
+    expect(card).to_contain_text("Checked daily")
 
     page.get_by_role("link", name=re.compile("Monitoring")).click()
     expect(page.get_by_role("heading", name="Monitoring", exact=True)).to_be_visible()
@@ -449,8 +476,7 @@ def test_watch_a_campaign_and_review_changes(page, website):
     page.get_by_role("dialog").get_by_role("button", name="Close dialog").click()
 
     harbor.first.get_by_role("link", name="Harbor Ledger").click()
-    changes = page.locator("section, .panel").filter(has=page.get_by_role("heading", name="What changed"))
-    expect(changes.first).to_contain_text("Compliance program")
+    expect(page.locator(".fact-row").filter(has_text="Compliance program")).to_contain_text("New")
     page.go_back()
 
     page.get_by_role("button", name="Mark all read").click()
@@ -460,53 +486,53 @@ def test_watch_a_campaign_and_review_changes(page, website):
 
 def test_campaign_imports_companies_from_a_crm_csv(page):
     page.goto("/app#campaigns")
-    page.get_by_role("button", name="New campaign").first.click()
-    dialog = page.get_by_role("dialog")
+    page.get_by_role("link", name="New campaign").first.click()
     rows = ['Record ID,Company name,"Company Domain Name"', '1,"Aster Relay, Inc.",https://www.aster-relay.example/about',
             '2,Harbor Ledger,harbor-ledger.example', '3,Harbor again,harbor-ledger.example']
     rows += [f"{n},Filler {n},filler{n}.example" for n in range(4, 20)]
-    dialog.get_by_label("Import companies from a CSV").set_input_files(
+    page.get_by_label("Import a CSV").set_input_files(
         files=[{"name": "hubspot.csv", "mimeType": "text/csv", "buffer": "\n".join(rows).encode()}])
-    expect(dialog.get_by_role("status")).to_contain_text("Imported 12 of 18 companies from the “Company Domain Name” column")
-    lines = dialog.get_by_label("Companies or domains").input_value().splitlines()
+    expect(page.locator("#campaign-csv-status")).to_contain_text("Imported 12 of 18 companies from the “Company Domain Name” column")
+    lines = page.get_by_label("Companies to research").input_value().splitlines()
     assert lines[:2] == ["aster-relay.example", "harbor-ledger.example"] and len(lines) == 12
-    expect(dialog.get_by_label("Account limit")).to_have_value("12")
+    expect(page.get_by_label("Account limit")).to_have_value("12")
 
 
 def test_client_workspaces_keep_campaigns_apart(page):
     page.goto("/app#campaigns")
-    switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+    switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch client"))
     expect(switch).to_contain_text("My workspace")
-    expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+    expect(page.get_by_test_id("campaign").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
 
     switch.click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("New workspace").fill("Acme Corp")
     dialog.get_by_role("button", name="Create workspace").click()
     expect(switch).to_contain_text("Acme Corp")
-    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    expect(page).to_have_url(re.compile("#overview$"))
     page.locator('nav a[href="#campaigns"]').click()
-    expect(page.locator("article.campaign-card")).to_have_count(0)
+    expect(page.get_by_test_id("campaign")).to_have_count(0)
 
-    page.get_by_role("button", name=re.compile("new campaign", re.I)).first.click()
+    page.get_by_role("link", name="New campaign").first.click()
     page.get_by_label(re.compile("campaign name", re.I)).fill("Acme prospects")
-    page.get_by_role("button", name=re.compile("create campaign", re.I)).last.click()
-    expect(page.locator("article.campaign-card").filter(has_text="Acme prospects")).to_have_count(1)
+    page.get_by_role("radio", name=re.compile("Sample companies")).check()
+    page.get_by_role("button", name="Save for later").click()
+    expect(page.get_by_test_id("campaign").filter(has_text="Acme prospects")).to_have_count(1)
     screenshot(page, "workspaces.png")
 
     switch.click()
     page.get_by_role("dialog").get_by_role("listitem").filter(has_text="My workspace").get_by_role("button", name="Open").click()
     expect(switch).to_contain_text("My workspace")
-    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    expect(page).to_have_url(re.compile("#overview$"))
     page.locator('nav a[href="#campaigns"]').click()
-    expect(page.locator("article.campaign-card").filter(has_text="Acme prospects")).to_have_count(0)
-    expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+    expect(page.get_by_test_id("campaign").filter(has_text="Acme prospects")).to_have_count(0)
+    expect(page.get_by_test_id("campaign").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
 
     # Rename and delete from Settings, in the client workspace.
     switch.click()
     page.get_by_role("dialog").get_by_role("listitem").filter(has_text="Acme Corp").get_by_role("button", name="Open").click()
     expect(switch).to_contain_text("Acme Corp")
-    expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+    expect(page).to_have_url(re.compile("#overview$"))
     page.locator('nav a[href="#settings"]').click()
     rename = page.locator("#workspace-rename-form")
     rename.get_by_label("Name").fill("Acme Corporation")
@@ -526,20 +552,20 @@ def test_two_tabs_stay_in_their_own_workspaces(page, website):
         api.post("/api/campaigns", json={"name": "Tab client campaign"}, headers={"X-SignalOps-Workspace": client["id"]})
     try:
         page.goto("/app#campaigns")
-        expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+        expect(page.get_by_test_id("campaign").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
         with page.expect_popup() as opened:  # A second tab in the same browser, sharing its cookies.
             page.evaluate("window.open('/app#campaigns')")
         other = opened.value
-        switch = other.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+        switch = other.locator("#sidebar").get_by_role("button", name=re.compile("Switch client"))
         switch.click()
         other.get_by_role("dialog").get_by_role("listitem").filter(has_text="Tab client").get_by_role("button", name="Open").click()
         expect(switch).to_contain_text("Tab client")
         # The first tab still works in My workspace after the second tab switched.
         page.locator('nav a[href="#accounts"]').click()
         page.locator('nav a[href="#campaigns"]').click()
-        expect(page.locator("article.campaign-card").filter(has_text="Tab client campaign")).to_have_count(0)
-        expect(page.locator("article.campaign-card").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
-        page.locator("button[data-action=export]").click()
+        expect(page.get_by_test_id("campaign").filter(has_text="Tab client campaign")).to_have_count(0)
+        expect(page.get_by_test_id("campaign").filter(has_text="API & AI infrastructure signals")).to_have_count(1)
+        page.locator('#header [data-action="export"]').click()
         link = page.get_by_role("dialog").get_by_role("link", name="Export approved CSV")
         expect(link).to_have_attribute("href", re.compile(r"workspace=default"))
         other.close()
@@ -554,11 +580,11 @@ def test_client_workspace_saves_its_own_integrations(page, website):
         client = api.post("/api/workspaces", json={"name": "Integrations client"}).json()
     try:
         page.goto("/app#settings")
-        switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch workspace"))
+        switch = page.locator("#sidebar").get_by_role("button", name=re.compile("Switch client"))
         switch.click()
         page.get_by_role("dialog").get_by_role("listitem").filter(has_text="Integrations client").get_by_role("button", name="Open").click()
         expect(switch).to_contain_text("Integrations client")
-        expect(page.get_by_role("heading", name="Overview", exact=True)).to_be_visible()
+        expect(page).to_have_url(re.compile("#overview$"))
         page.locator('nav a[href="#settings"]').click()
         form = page.locator("#integrations-form")
         expect(form).to_contain_text("Client workspaces never use the server")
@@ -581,7 +607,6 @@ def test_client_workspace_saves_its_own_integrations(page, website):
 def test_review_queue_approves_and_moves_on(page):
     page.goto("/app#review")
     card = page.get_by_test_id("review-draft")
-    expect(card).to_be_visible()
     expect(card.get_by_test_id("draft-line").first).to_be_visible()
     expect(card.locator(".line-quote").first).to_contain_text("“")  # What the source says, without a click.
     screenshot(page, "review-queue.png")
@@ -590,17 +615,123 @@ def test_review_queue_approves_and_moves_on(page):
     expect(card).not_to_have_attribute("data-draft-id", first)
     page.get_by_role("button", name="Back", exact=True).click()
     expect(card).to_have_attribute("data-draft-id", first)
-    page.get_by_label("Checks").select_option("ready")
-    current = card.get_attribute("data-draft-id")
+
     page.get_by_role("button", name="Approve and next", exact=True).click()
-    expect(card).not_to_have_attribute("data-draft-id", current)
+    expect(card).not_to_have_attribute("data-draft-id", first)
     expect(page.locator("#review-title")).to_be_focused()
+    page.locator("#toast").get_by_role("button", name="Undo").click()
+    expect(card).to_have_attribute("data-draft-id", first)  # Back on the draft that was just approved.
+
     card.locator('button[data-action="show-evidence"]').first.click()
     expect(page.get_by_role("dialog")).to_be_visible()
     page.keyboard.press("Escape")
     channel = card.get_attribute("data-channel")
     page.get_by_role("link", name="Edit in Studio").click()
     expect(page.locator(f"#studio-tab-{channel}")).to_have_attribute("aria-selected", "true")
+
+
+def test_review_queue_steps_through_an_account_that_needs_a_source(page):
+    page.goto("/app#review")
+    held = page.get_by_test_id("review-held")
+    skip = page.get_by_role("button", name="Skip", exact=True)
+    expect(skip).to_be_visible()
+    for _ in range(60):  # Good drafts come first, so keep skipping.
+        if held.count():
+            break
+        skip.click()
+    expect(held.get_by_role("heading", level=1)).to_contain_text("needs a source first")
+    expect(page.get_by_role("button", name=re.compile("^Approve|^Review and approve"))).to_have_count(0)
+    name = held.get_by_role("heading", level=1).inner_text()
+    skip.click()
+    expect(held.get_by_role("heading", level=1)).not_to_have_text(name)
+    page.get_by_role("button", name="Back", exact=True).click()
+    expect(held.get_by_role("heading", level=1)).to_have_text(name)
+    held.get_by_role("button", name="Add a source").click()
+    expect(page.get_by_role("dialog")).to_contain_text("fictional")
+
+
+def test_review_queue_removes_a_line_and_can_put_it_back(page, website):
+    account = demo_account(website, "Remove a line")
+    draft = add_unsourced_line(website, account, "linkedin")
+    page.goto(f"/app#account/{account['id']}")
+    page.get_by_role("button", name=re.compile("^Review 6 drafts")).click()
+    page.locator(".queue-row.inner").filter(has_text="LinkedIn").click()
+    card = page.get_by_test_id("review-draft")
+    expect(card).to_have_attribute("data-draft-id", draft["id"])
+    expect(card.locator(".line-unsupported")).to_have_count(1)
+    card.get_by_role("button", name="Remove line").click()
+    expect(card.locator(".line-unsupported")).to_have_count(0)
+    assert saved_draft(website, account["id"], "linkedin")["body"] == draft["body"]
+    page.locator("#toast").get_by_role("button", name="Undo").click()
+    expect(card.locator(".line-unsupported")).to_have_count(1)
+
+
+def test_studio_edits_lines_in_place(page, website):
+    account = demo_account(website, "Edit lines")
+    draft = next(item for item in account["drafts"] if item["channel"] == "email")
+    page.goto(f"/app#outreach/{account['id']}?channel=email")
+    line = page.locator(".line-evidence [data-line]").last
+    index = line.get_attribute("data-line")
+    line = page.locator(f'[data-line="{index}"]')
+    row = page.get_by_test_id("draft-line").nth(int(index))
+    before = line.inner_text()
+    line.click()
+    page.keyboard.press("Control+A")
+    page.keyboard.type("Rewritten by hand")
+    expect(row.locator(".chip")).to_have_text("Not checked")
+    decoration = line.evaluate("""node => [node, ...node.querySelectorAll('*')].map(item => getComputedStyle(item))
+        .filter(style => style.textDecorationLine !== 'none' || !['rgba(0, 0, 0, 0)', 'transparent'].includes(style.backgroundColor)).length""")
+    assert decoration == 0  # The old label's mark must not stay on new words.
+    screenshot(page, "studio-edited.png")
+    page.get_by_role("button", name="Discard edits").click()
+    expect(line).to_have_text(before)
+    expect(row.locator(".chip")).to_have_text("Source")
+
+    line.click()
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")  # Starts a new line under this one.
+    page.keyboard.type("Is this on your list for next quarter?")
+    page.get_by_role("button", name="Save and check").click()
+    expect(row).to_contain_text(before)
+    expect(page.get_by_test_id("draft-line").nth(int(index) + 1).locator(".chip")).to_have_text("Question")
+    saved = saved_draft(website, account["id"], "email")["body"]
+    assert "Is this on your list for next quarter?" in saved and len(saved) > len(draft["body"])
+
+
+def test_studio_cites_a_stored_source_for_an_unbacked_line(page, website):
+    account = demo_account(website, "Cite a source")
+    add_unsourced_line(website, account, "linkedin")
+    page.goto(f"/app#outreach/{account['id']}?channel=linkedin")
+    missing = page.locator(".line-unsupported")
+    missing.get_by_role("button", name="Cite a source").click()
+    page.get_by_role("dialog").get_by_role("button", name="Use these words").first.click()
+    expect(page.locator(".line-edited")).to_have_count(1)
+    page.get_by_role("button", name="Save and check").click()
+    expect(page.locator(".line-edited")).to_have_count(0)
+    expect(missing).to_have_count(0)
+    expect(page.locator(".line-evidence").last.locator(".chip")).to_have_text("Source")
+
+
+def test_drafts_survive_being_split_into_lines(page, website):
+    """Opening a draft in the studio must never change text that nobody edited."""
+    page.goto("/app")
+    broken = page.evaluate("""async () => {
+        const { partsOf, bodyOf, withoutPart } = await import('/static/lines.js');
+        const rows = await (await fetch('/api/accounts')).json();
+        const failures = [];
+        let checked = 0;
+        for (const row of rows) for (const draft of (await (await fetch('/api/accounts/' + row.id)).json()).drafts) {
+            const split = partsOf(draft.body, draft.review.lines);
+            checked += 1;
+            if (bodyOf(split) !== draft.body) failures.push(draft.id);
+            split.parts.forEach((part, index) => {
+                const left = bodyOf(withoutPart(split, index));
+                if (left.length >= draft.body.length || /\\n{3}|^\\s|\\s$/.test(left)) failures.push(draft.id + ' without ' + index);
+            });
+        }
+        return checked ? failures : ['no drafts'];
+    }""")
+    assert broken == []
 
 
 def test_review_queue_fits_a_phone(page):
@@ -611,32 +742,42 @@ def test_review_queue_fits_a_phone(page):
     screenshot(page, "review-queue-mobile.png")
 
 
-def test_client_report_opens_from_a_campaign(page):
+def test_client_report_carries_the_agency_name_and_logo(page):
     page.goto("/app#campaigns")
     page.get_by_role("link", name="Client report").first.click()
     expect(page.get_by_role("heading", level=1)).to_be_visible()
     expect(page.get_by_role("button", name="Print or save as PDF")).to_be_visible()
+    page.get_by_label("Your agency name").fill("Northline Partners")
+    expect(page.locator("footer")).to_contain_text("Prepared by Northline Partners with SignalOps")
+    logo = Path(__file__).parent.parent / "web" / "favicon-32x32.png"
+    page.get_by_label("Your logo").set_input_files(logo)
+    expect(page.locator("#logo img")).to_be_visible()
+    page.reload()  # Kept in this browser.
+    expect(page.get_by_label("Your agency name")).to_have_value("Northline Partners")
+    expect(page.locator("#logo img")).to_be_visible()
+    assert page.locator("#logo img").evaluate("image => image.decode().then(() => image.naturalWidth)") == 32
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     screenshot(page, "client-report.png")
+    page.get_by_role("button", name="Remove logo").click()
+    expect(page.locator("#logo img")).to_have_count(0)
 
 
 def test_approving_an_unsourced_line_asks_first(page, website):
-    with httpx.Client(base_url=website[0], trust_env=False, timeout=10) as api:
-        campaign = api.post("/api/campaigns", json={"name": "Unsourced line", "mode": "demo", "account_limit": 1}).json()
-        api.post(f"/api/campaigns/{campaign['id']}/run")
-        for _ in range(100):
-            if api.get("/api/runs", params={"campaign_id": campaign["id"]}).json()[0]["status"] == "completed":
-                break
-            time.sleep(0.1)
-        row = api.get("/api/accounts", params={"campaign_id": campaign["id"]}).json()[0]
-        draft = next(item for item in api.get(f"/api/accounts/{row['id']}").json()["drafts"] if item["channel"] == "linkedin")
-        api.patch(f"/api/drafts/{draft['id']}", json={"body": draft["body"] + " Congrats on closing your Series C!"})
-    page.goto(f"/app#outreach/{row['id']}?channel=linkedin")
-    expect(page.get_by_text("1 line without a source").first).to_be_visible()
-    page.get_by_role("button", name="Approve draft").click()
+    account = demo_account(website, "Unsourced line")
+    add_unsourced_line(website, account, "linkedin")
+    page.goto(f"/app#outreach/{account['id']}?channel=linkedin")
+    expect(page.get_by_role("tab", name=re.compile("LinkedIn"))).to_contain_text("1 no source")
+    page.get_by_role("button", name="Review and approve").click()
     dialog = page.get_by_role("dialog")
     expect(dialog).to_contain_text("Congrats on closing your Series C!")
+    approve = dialog.get_by_role("button", name="Approve draft")
+    expect(approve).to_be_disabled()
     dialog.get_by_role("button", name="Go back").click()
-    page.get_by_role("button", name="Approve draft").click()
-    dialog.get_by_role("button", name="Approve anyway").click()
-    expect(page.locator(".studio-head")).to_contain_text("Approved")
+    page.get_by_role("button", name="Review and approve").click()
+    dialog.get_by_role("checkbox").check()
+    approve.click()
+    expect(page.locator("#studio-actions")).to_contain_text("Approved")
+    expect(page.locator(".line-unsupported")).to_contain_text("Confirmed by a person")
+    assert saved_draft(website, account["id"], "linkedin")["confirmed_lines"] == ["Congrats on closing your Series C!"]
+    page.get_by_role("button", name="Undo approval").click()
+    expect(page.get_by_role("button", name="Review and approve")).to_be_visible()

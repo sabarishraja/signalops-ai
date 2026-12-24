@@ -1,44 +1,36 @@
+// The design's icons, drawn on a 20-unit grid. Everything below them uses 24.
+const drawn = {
+  logo: '<path d="M4.500 6h11M4.500 10h7M4.500 14h9" stroke-width="2"/>',
+  updown: '<path d="M7 8l3-3 3 3M7 12l3 3 3-3"/>',
+  overview: '<path d="M3 9l7-6 7 6v8H3z"/>',
+  shield: '<path d="M10 2.500l6.500 2.500v5c0 4-3 6.500-6.500 7.500C6.500 16.500 3.500 14 3.500 10V5z"/><path d="M7.200 10l2 2 3.600-4"/>',
+  outreach: '<path d="M12.500 4l3.500 3.500L7.500 16H4v-3.500z"/>',
+  campaigns: '<circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="2.500"/>',
+  accounts: '<path d="M4 17V4h8v13M12 8h4v9M2.500 17h15M7 7.500h2M7 11h2"/>',
+  signals: '<path d="M2.500 10h3.500l2-5 3.500 10 2-5h4"/>',
+  bell: '<path d="M5 13.500V9a5 5 0 0110 0v4.500l1.500 1.500h-13zM8.500 17.500h3"/>',
+  company: '<path d="M3 17V7l7-4 7 4v10zM8 17v-5h4v5"/>',
+  activity: '<path d="M3 5h1M7 5h10M3 10h1M7 10h10M3 15h1M7 15h10"/>',
+  settings: '<circle cx="10" cy="10" r="2.500"/><path d="M10 2.500v2.500M10 15v2.500M2.500 10H5M15 10h2.500M4.700 4.700l1.800 1.800M13.500 13.500l1.800 1.800M15.300 4.700l-1.800 1.800M6.500 13.500l-1.800 1.800"/>',
+  download: '<path d="M10 3v10M6 9.500l4 4 4-4M3.500 17h13"/>',
+  plus: '<path d="M10 4v12M4 10h12"/>',
+  alert: '<path d="M10 3l8 14H2zM10 8.500v3.500M10 14.500v.1"/>',
+  arrow: '<path d="M4 10h12M11 5l5 5-5 5"/>',
+  check: '<path d="M4 10.500l4 4 8-9"/>',
+  menu: '<path d="M3 5.500h14M3 10h14M3 14.500h14"/>'
+};
 const paths = {
-  company: '<path d="M4 20V6l7-3v17M11 20V9l9 3v8M2 20h20M7 8v.01M7 12v.01M7 16v.01M15 14v.01M15 17v.01"/>',
-  logo: '<path d="M6 6.5h12M6 17.5h8" stroke-width="2.6"/><path d="M4.5 12h15" stroke="#FFE873" stroke-width="3.6"/>',
-  overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
-  campaigns: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
-  accounts: '<rect x="4" y="3" width="13" height="18" rx="2"/><path d="M17 9h3v10a2 2 0 0 1-2 2H9M8 8h5m-5 4h5m-5 4h1"/>',
-  signals: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
-  outreach: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
-  activity: '<path d="M3 5h4m-4 7h4m-4 7h4m3-14h11m-11 7h11m-11 7h11"/>',
-  settings: '<circle cx="12" cy="12" r="3"/><path d="M9 3h6l.7 3 2 .9 2.9-.8 3 5.2-2.1 2.1-.2 2.2 2 2.2-3 5.2-2.8-.8-2 .9-.7 3h-6l-.7-3-2-.9-2.8.8-3-5.2 2-2.2-.2-2.2-2.1-2.1 3-5.2 2.9.8 2-.9Z" transform="translate(2 1) scale(.82)"/>',
-  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
-  back: '<path d="M20 12H5m6 6-6-6 6-6"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  play: '<path d="m8 5 12 7-12 7V5Z"/>',
-  download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
-  check: '<path d="m5 12 4 4L19 6"/>',
-  alert: '<path d="M10.5 4.5 3 18a1 1 0 0 0 .9 1.5h16.2A1 1 0 0 0 21 18L13.5 4.5a1.7 1.7 0 0 0-3 0ZM12 9v4m0 3h.01"/>',
-  chevron: '<path d="m8 10 4 4 4-4"/>',
   expand: '<path d="m9 18 6-6-6-6"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   link: '<path d="M13 5h6v6m0-6-9 9m7-1v6H5V7h6"/>',
-  source: '<path d="M5 3h10l4 4v14H5zM9 11h6m-6 4h6"/>',
-  layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',
-  user: '<circle cx="12" cy="8" r="3"/><path d="M5 20v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2Z"/>',
-  branch: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="9" r="2"/><path d="M6 7v10m0-3h7a5 5 0 0 0 5-3"/>',
-  shield: '<path d="M12 22S4 18 4 11V5l8-3 8 3v6c0 7-8 11-8 11Z"/><path d="m9 12 2 2 4-4"/>',
-  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
-  filter: '<path d="M4 7h16M7 12h10m-7 5h4"/>',
   refresh: '<path d="M20 8a8 8 0 0 0-13-3L4 8m0-4v4h4m-4 8a8 8 0 0 0 13 3l3-3m0 4v-4h-4"/>',
-  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 4H6a2 2 0 0 0-2 2v10"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  cloud: '<path d="M6 18h12a4 4 0 0 0 .8-7.9A7 7 0 0 0 5.5 9 4.5 4.5 0 0 0 6 18Z"/>',
-  stop: '<rect x="6" y="6" width="12" height="12" rx="1"/>',
-  bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4"/>',
-  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4Zm9-13 4 4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'
 };
 
 export function icon(name, size = 18) {
-  return '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">' + (paths[name] ?? paths.info) + '</svg>';
+  const [box, width, body] = drawn[name] ? [20, 1.6, drawn[name]] : [24, 1.9, paths[name] ?? paths.info];
+  return '<svg aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 ' + box + ' ' + box + '" fill="none" stroke="currentColor" stroke-width="' + width +
+    '" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
 }
 
 export function html(value = '') {
@@ -69,44 +61,58 @@ export function when(value) {
   }).format(date);
 }
 
-const stateStyles = {
-  high: 'positive', medium: 'warm', low: 'neutral', approved: 'positive',
-  completed: 'positive', succeeded: 'positive', success: 'positive', done: 'positive',
-  researched: 'positive', ready: 'positive', passed: 'positive', pass: 'positive', verified: 'positive',
-  running: 'info', queued: 'info', pending: 'neutral', draft: 'neutral',
-  awaiting_review: 'warm', review: 'warm', needs_review: 'warm', partial: 'warm',
-  failed: 'danger', blocked: 'danger', cancelled: 'neutral', simulated: 'info',
-  demo: 'info', live: 'positive'
+const day = (value, format) => {
+  const text = String(value);
+  const date = new Date(text.includes('T') ? text : text.slice(0, 10) + 'T00:00:00');  // A time is shown in the reader's own day.
+  return Number.isNaN(+date) ? html(value) : new Intl.DateTimeFormat(undefined, format).format(date);
 };
 
-export function badge(value, text = label(value)) {
-  return '<span class="badge ' + (stateStyles[String(value).toLowerCase()] ?? 'neutral') + '">' + html(text) + '</span>';
+/** "Dec 6", with the year only when it is not this year. */
+export function shortDay(value) {
+  if (!value) return 'No date';
+  const thisYear = String(value).startsWith(String(new Date().getFullYear()));
+  return day(value, { month: 'short', day: 'numeric', ...(thisYear ? {} : { year: 'numeric' }) });
 }
 
-export function button(text, { action, icon: glyph, style = 'secondary', value, disabled = false, type = 'button' } = {}) {
+export const count = (number, one, many = one + 's') => number + ' ' + (number === 1 ? one : many);
+
+const tones = {
+  approved: 'ok', completed: 'ok', researched: 'ok', ready: 'ok', pass: 'ok',
+  awaiting_review: 'warn', needs_review: 'warn', partial: 'warn', failed: 'bad', blocked: 'bad', running: 'strong', queued: 'strong'
+};
+
+/** A status in words. The colour only repeats what the word says. */
+export function badge(value, text = label(value)) {
+  return '<span class="status ' + (tones[String(value).toLowerCase()] ?? 'plain') + '">' + html(text) + '</span>';
+}
+
+export function button(text, { action, icon: glyph, style = 'secondary', value, disabled = false, type = 'button', small = false, name = '' } = {}) {
   const data = action ? ' data-action="' + html(action) + '"' : '';
   const arg = value !== undefined ? ' data-value="' + html(value) + '"' : '';
-  return '<button class="button ' + style + '" type="' + type + '"' + data + arg + (disabled ? ' disabled' : '') + '>' +
+  return '<button class="button ' + style + (small ? ' small' : '') + '" type="' + type + '"' + data + arg + (name ? ' name="' + html(name) + '" value="' + html(value) + '"' : '') + (disabled ? ' disabled' : '') + '>' +
     (glyph ? icon(glyph, 16) : '') + html(text) + '</button>';
 }
 
-export function empty(title, description, glyph = 'inbox', action = '') {
-  return '<div class="empty"><span class="empty-icon">' + icon(glyph === 'inbox' ? 'accounts' : glyph, 23) + '</span><h3>' + html(title) + '</h3><p>' + html(description) + '</p>' + action + '</div>';
+/** A button that reads as a link, for actions inside a sentence. */
+export const textButton = (text, action, value) => button(text, { action, value, style: 'text' });
+
+export function empty(title, description, action = '') {
+  return '<div class="empty"><h3>' + html(title) + '</h3><p>' + html(description) + '</p>' + action + '</div>';
 }
 
 export function alert(message, kind = 'info') {
-  return '<div class="notice ' + (kind === 'info' ? 'info' : 'warning') + '">' + icon(kind === 'info' ? 'info' : 'alert', 17) + '<span>' + html(message) + '</span></div>';
+  return '<div class="notice ' + (kind === 'info' ? 'info' : 'warning') + '">' + icon(kind === 'info' ? 'info' : 'alert', 18) + '<span>' + html(message) + '</span></div>';
 }
 
 export function pageHead(title, description, actions = '') {
-  return '<div class="page-head"><div><h1>' + html(title) + '</h1><p>' + html(description) + '</p></div>' +
+  return '<div class="page-head"><div><h1>' + html(title) + '</h1>' + (description ? '<p>' + html(description) + '</p>' : '') + '</div>' +
     (actions ? '<div class="page-actions">' + actions + '</div>' : '') + '</div>';
 }
 
-export function panel(title, body, { text = '', action = '', className = '', glyph = '' } = {}) {
-  return '<section class="panel ' + className + '"><header class="panel-head"><div>' +
-    '<h2>' + (glyph ? icon(glyph, 17) : '') + html(title) + '</h2>' + (text ? '<p>' + html(text) + '</p>' : '') +
-    '</div>' + action + '</header>' + body + '</section>';
+/** A flat section: a heading over a rule, then its content. */
+export function panel(title, body, { text = '', action = '', className = '' } = {}) {
+  return '<section class="panel ' + className + '"><header class="panel-head"><h2>' + html(title) + '</h2>' +
+    (text ? '<p>' + html(text) + '</p>' : '') + action + '</header>' + body + '</section>';
 }
 
 export function options(entries, current) {

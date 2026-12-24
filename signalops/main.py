@@ -667,7 +667,7 @@ def campaign_report(campaign_id: str, request: Request, workflow: Workflow = Dep
     found = [account for item in workflow.store.accounts(campaign_id) if (account := workflow.store.account(item.id))]
     workspace = None if scope.public else workflow.store.workspace(scope.workspace_id)
     seller = next((item.name for item in visible_sellers(request, workflow) if item.id == campaign.seller_profile), "Unknown seller")
-    return HTMLResponse(report.render(campaign, found, workspace.name if workspace else "Account research", seller, now()))
+    return HTMLResponse(report.render(campaign, found, workspace.name if workspace and workspace.name != "My workspace" else "", seller, now()))
 
 
 def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve", "unapprove"], body: str | None = None,

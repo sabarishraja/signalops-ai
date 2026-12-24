@@ -17,6 +17,9 @@
   --line: #E4E4E1;
   --paper: #FFFFFF;
   --wash: #F5F5F2;
+  --on: #E4E4E1;       /* selected row */
+  --control: #C9CBC8;  /* button and filter borders */
+  --field: #8A8F96;    /* form field borders */
   --src: #FFE873;   /* from a source */
   --sel: #DCD6FF;   /* seller claim */
   --no: #E0483E;    /* no source */
@@ -28,6 +31,14 @@
   --sans: "Schibsted Grotesk", "Segoe UI", system-ui, sans-serif;
   --serif: "Source Serif 4", Georgia, serif;
 }
-.mark-src { background: linear-gradient(transparent 12%, var(--src) 12%, var(--src) 88%, transparent 88%); }
-.mark-sel { background: linear-gradient(transparent 12%, var(--sel) 12%, var(--sel) 88%, transparent 88%); }
-.mark-no { text-decoration: underline wavy var(--no); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
+mark { background: none; color: inherit; }
+.mark-src, .mark-sel { padding: 1px 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.mark-src { background: var(--src); }
+.mark-sel { background: var(--sel); }
+.mark-no { text-decoration: underline wavy var(--no) 1.5px; text-underline-offset: 5px; }
+/* The label beside a line. Colour never carries the meaning alone: the word is always there. */
+.chip { display: inline-block; font: 700 12px/20px var(--sans); border-radius: 4px; padding: 0 7px; white-space: nowrap; color: var(--ink); }
+.chip-src { background: var(--src); }
+.chip-sel { background: var(--sel); }
+.chip-no { background: var(--paper); color: var(--no-ink); box-shadow: inset 0 0 0 1.5px var(--no); }
+.chip-plain { color: var(--mute); padding-left: 0; }

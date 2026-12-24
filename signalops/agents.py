@@ -209,7 +209,7 @@ def score_account(account: Account, campaign: Campaign) -> list[ScorePart]:
     profile = sum(weight for label, _, _, weight in profile_checks if label in matched)
     quality = min(10, 3 * len(account.evidence))
     return [
-        ScorePart(label="ICP alignment", points=profile, max=25,
+        ScorePart(label="Target match", points=profile, max=25,
                   reason="Known and in scope: " + ", ".join(matched) if matched else "No known profile fields match."),
         ScorePart(label="Buying-signal strength", points=min(25, sum(rule_for(signal).points for signal in valid)),
                   max=25, reason=f"{len(valid)} distinct evidence-backed signal categories."),

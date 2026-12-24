@@ -5,7 +5,7 @@ import re
 def test_front_page_and_app_routes(client):
     home = client.get("/")
     assert home.status_code == 200
-    assert "Every line in your outreach traces to a source" in home.text
+    assert "Know what backs every line before you send it" in home.text
     assert 'href="/app"' in home.text
     app = client.get("/app")
     assert app.status_code == 200 and 'id="main"' in app.text
@@ -29,7 +29,7 @@ def test_front_page_numbers_match_the_evals(client):
     row = re.compile(r"<td>(\d+)%</td>")
     shown = [int(value) for value in row.findall(text)]
     expected = [round(100 * value) for value in (
-        dev.overall.precision, holdout.overall.precision, dev.overall.recall, holdout.overall.recall, lines.accuracy,
+        holdout.overall.precision, dev.overall.precision, holdout.overall.recall, dev.overall.recall, lines.accuracy,
     )]
     assert shown == expected, (shown, expected)
 

@@ -32,14 +32,21 @@ export function currentWorkspace(state) {
 
 const count = value => value + ' campaign' + (value === 1 ? '' : 's');
 
+export const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+
 export function workspaceSwitch(state) {
   const workspace = currentWorkspace(state);
-  if (state.public?.enabled) {
-    return '<p class="workspace-switch static"><small>Workspace</small><strong>' + html(workspace.name) + '</strong></p>';
-  }
-  return '<button type="button" class="workspace-switch" data-action="workspaces" aria-haspopup="dialog" aria-label="Workspace: ' +
-    html(workspace.name) + '. Switch workspace"><small>Workspace</small><strong>' + html(workspace.name) + '</strong>' +
-    icon('expand', 14) + '</button>';
+  const body = '<span class="initials" aria-hidden="true">' + html(initials(workspace.name)) + '</span><span class="client-name"><small>Client</small><strong>' + html(workspace.name) + '</strong></span>';
+  if (state.public?.enabled) return '<p class="client-switch static">' + body + '</p>';
+  return '<button type="button" class="client-switch" data-action="workspaces" aria-haspopup="dialog" aria-label="Switch client. Current client: ' + html(workspace.name) + '">' + body + icon('updown', 18) + '</button>';
+}
+
+/** The round button that replaces the switcher in the phone header. */
+export function workspaceRound(state) {
+  const name = html(currentWorkspace(state).name);
+  const mark = html(initials(currentWorkspace(state).name));
+  if (state.public?.enabled) return '<span class="initials phone-only" aria-hidden="true">' + mark + '</span>';
+  return '<button type="button" class="round phone-only" data-action="workspaces" aria-haspopup="dialog" aria-label="Switch client. Current client: ' + name + '"><span class="initials" aria-hidden="true">' + mark + '</span></button>';
 }
 
 export function workspacesDialog(state) {
@@ -47,13 +54,12 @@ export function workspacesDialog(state) {
     const selected = item.id === state.workspace;
     return '<li><div><strong>' + html(item.name) + '</strong><small class="muted">' + count(item.campaigns) + '</small></div>' +
       (selected ? badge('ready','Open')
-        : button('Open', { action: 'switch-workspace', value: item.id, icon: 'arrow' })) + '</li>';
+        : button('Open', { action: 'switch-workspace', value: item.id, small: true })) + '</li>';
   }).join('') + '</ul>' +
     '<form id="workspace-form" class="workspace-new"><label class="field full"><span>New workspace</span>' +
     '<input name="name" placeholder="Client name, for example Acme Corp" required maxlength="80" autocomplete="off"></label>' +
-    '<p class="fine muted">A workspace keeps its own campaigns, seller profiles, watches and approvals. Use one per client.</p>' +
     '<p class="form-error" id="workspace-error" role="alert"></p><div class="dialog-actions">' +
-    button('Close', { action: 'close-dialog' }) + button('Create workspace', { type: 'submit', style: 'primary', icon: 'plus' }) +
+    button('Close', { action: 'close-dialog' }) + button('Create workspace', { type: 'submit', style: 'primary' }) +
     '</div></form>';
 }
 
@@ -61,17 +67,17 @@ export function workspacePanel(state) {
   const workspace = currentWorkspace(state);
   if (state.public?.enabled) {
     return panel('Workspace', '<div class="panel-body"><p class="muted fine">Your campaigns are visible only to you, and the sample is shared. ' +
-      'Self-host SignalOps to keep a workspace for each client.</p></div>', { glyph: 'layers' });
+      'Self-host SignalOps to keep a workspace for each client.</p></div>');
   }
-  return panel('Workspace', '<div class="panel-body stack compact"><form id="workspace-rename-form" class="inline-form">' +
+  return panel('Workspace', '<div class="panel-body stack"><form id="workspace-rename-form" class="inline-form">' +
     '<label class="field"><span>Name</span><input name="name" value="' + html(workspace.name) + '" required maxlength="80" autocomplete="off"></label>' +
-    button('Rename', { type: 'submit', icon: 'check' }) + '</form>' +
+    button('Rename', { type: 'submit' }) + '</form>' +
     '<p class="form-error" id="workspace-rename-error" role="alert"></p>' +
     '<p class="muted fine">' + count(workspace.campaigns) + '. Exports from here are named after this workspace.</p>' +
     (workspace.deletable
-      ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, icon: 'close', style: 'danger' }) + '</div>'
+      ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, style: 'danger' }) + '</div>'
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
-    '</div>', { glyph: 'layers' });
+    '</div>');
 }
 
 const sourceText = { workspace: 'Saved for this workspace', environment: "From the server's environment" };
@@ -83,7 +89,7 @@ function integrationState(item, kind) {
     : '';
   const last = item.last_status ? ' · last ' + (kind === 'webhook' ? 'delivery ' : 'sync ') + html(item.last_status) +
     (item.last_error ? ': ' + html(item.last_error) : '') : '';
-  return badge('ready', 'Connected') + ' <span class="fine muted">' + [detail, html(sourceText[item.source] ?? '')].filter(Boolean).join(' · ') + last + '</span>';
+  return badge('ready', 'Connected') + ' <span class="muted">' + [detail, html(sourceText[item.source] ?? '')].filter(Boolean).join(' · ') + last + '</span>';
 }
 
 export function integrationsPanel(state) {
@@ -91,13 +97,13 @@ export function integrationsPanel(state) {
   const workspace = currentWorkspace(state);
   if (state.public?.enabled) {
     return panel('Integrations', '<div class="panel-body"><p class="muted fine">Webhooks and HubSpot are off in the public demo, ' +
-      "so visitors can't post into anyone's Slack or CRM. Self-host SignalOps to connect them.</p></div>", { glyph: 'link' });
+      "so visitors can't post into anyone's Slack or CRM. Self-host SignalOps to connect them.</p></div>");
   }
   const facts = '<dl class="facts-grid"><dt>Webhook</dt><dd>' + integrationState(settings.webhook, 'webhook') +
     '</dd><dt>HubSpot</dt><dd>' + integrationState(settings.crm, 'hubspot') + '</dd></dl>' +
     '<p class="muted fine">Approved drafts, with their sources and line coverage, go to the webhook: Slack, n8n, Zapier, Clay or any HTTPS endpoint. ' +
     'Approved drafts from live research become notes on the matching HubSpot company. Monitoring changes go to the webhook too.</p>' +
-    (settings.webhook?.configured ? '<div>' + button('Send test', { action: 'test-webhook', icon: 'refresh' }) + '</div>' : '');
+    (settings.webhook?.configured ? '<div>' + button('Send test', { action: 'test-webhook' }) + '</div>' : '');
   const scopeNote = workspace.id === 'default'
     ? "This workspace uses the server's SIGNALOPS_WEBHOOK_URL and HUBSPOT_TOKEN unless you save its own below."
     : "Client workspaces never use the server's own webhook or HubSpot token, so one client's drafts can't reach another's tools.";
@@ -107,13 +113,13 @@ export function integrationsPanel(state) {
       '<label class="field"><span>Webhook signing secret</span><input name="webhook_secret" type="password" autocomplete="new-password" maxlength="200"></label>' +
       '<label class="field"><span>HubSpot private-app token</span><input name="hubspot_token" type="password" autocomplete="new-password" maxlength="200" placeholder="pat-…"></label>' +
       '<p class="form-error" id="integrations-error" role="alert"></p><div class="cluster">' +
-      button('Save integrations', { type: 'submit', style: 'primary', icon: 'check' }) +
-      (settings.webhook?.source === 'workspace' ? button('Remove webhook', { action: 'clear-integration', value: 'webhook', icon: 'close' }) : '') +
-      (settings.webhook?.source !== 'workspace' && settings.webhook?.secret_source === 'workspace' ? button('Remove signing secret', { action: 'clear-integration', value: 'secret', icon: 'close' }) : '') +
-      (settings.crm?.source === 'workspace' ? button('Remove HubSpot token', { action: 'clear-integration', value: 'hubspot', icon: 'close' }) : '') +
+      button('Save integrations', { type: 'submit', style: 'primary' }) +
+      (settings.webhook?.source === 'workspace' ? button('Remove webhook', { action: 'clear-integration', value: 'webhook' }) : '') +
+      (settings.webhook?.source !== 'workspace' && settings.webhook?.secret_source === 'workspace' ? button('Remove signing secret', { action: 'clear-integration', value: 'secret' }) : '') +
+      (settings.crm?.source === 'workspace' ? button('Remove HubSpot token', { action: 'clear-integration', value: 'hubspot' }) : '') +
       '</div></form>'
     : '<p class="muted fine section-space">' + html(scopeNote) + ' To save a webhook or HubSpot token for each workspace, set SIGNALOPS_SECRET_KEY (a Fernet key) and restart.</p>';
   const reentry = settings.integrations_need_reentry
     ? '<p class="form-error" role="alert">Saved integrations for this workspace were encrypted with a different SIGNALOPS_SECRET_KEY, so they are off. Enter them again.</p>' : '';
-  return panel('Integrations', '<div class="panel-body">' + reentry + facts + form + '</div>', { glyph: 'link' });
+  return panel('Integrations', '<div class="panel-body">' + reentry + facts + form + '</div>');
 }

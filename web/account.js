@@ -1,247 +1,169 @@
-import { alert, badge, button, empty, html, icon, label, list, options, pageHead, panel, safeLink, when } from './ui.js';
-import { accountHeader, activeRun, anchor, channelLabel, path, scoreMark } from './workspace.js';
-import { alertRecord } from './monitoring.js';
+import { alert, badge, button, count, empty, html, icon, label, list, options, pageHead, panel, safeLink, when } from './ui.js';
+import { draftState, lineTable, needsSource, partsOf, quoteBlock, sourceButton, unsourced } from './lines.js';
+import { activeRun, anchor, channelLabel, path } from './workspace.js';
+import { freshEvidence } from './monitoring.js';
 
-const accountTabs = [['summary','Summary'],['evidence','Evidence'],['signals','Buying signals'],['products','Products & personas'],['outreach','Outreach & review']];
-const studioTabs = ['email','linkedin','cold_call','follow_up','objections','handoff'].map(channel => [channel,channelLabel(channel)]);
-const text = value => html(value || 'Unknown');
-const level = value => {
-  if (value == null || value === '') return 'Unknown';
-  return typeof value === 'number' && value <= 1 ? Math.round(value * 100) + '%' : label(value);
-};
-const formatted = value => Array.isArray(value) ? value.join(' · ') : value;
-const formatText = value => {
-  if (typeof value === 'string') return value;
-  return [value?.message ?? value?.text ?? value?.reason ?? value?.code, value?.critical ? '(critical)' : '', value?.severity ? '(' + value.severity + ')' : ''].filter(Boolean).join(' ');
-};
+export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
 
-function tabs(entries, selected, scope) {
-  return '<div class="' + (scope === 'detail' ? 'detail-tabs' : 'studio-tabs') + '" role="tablist" aria-label="' + (scope === 'detail' ? 'Account details' : 'Outreach channels') + '">' +
-    entries.map(([key,title]) => '<button type="button" class="tab" role="tab" id="' + scope + '-tab-' + key + '" aria-controls="' + scope + '-tab-panel" aria-selected="' + (selected === key) +
-      '" tabindex="' + (selected === key ? '0' : '-1') + '" data-action="' + scope + '-tab" data-value="' + key + '">' + html(title) + '</button>').join('') + '</div>';
-}
-
-export function evidenceLinks(account, ids = []) {
-  if (!ids.length) return '';
-  return '<div class="evidence-links">' + ids.map(id => {
-    const item = account.evidence.find(record => String(record.id) === String(id));
-    if (!item) return '<span class="muted fine">Unknown evidence reference</span>';
-    return '<button type="button" class="evidence-link" data-action="show-evidence" data-value="' + html(account.id + '~' + id) + '">' + icon('source',13) + html(item.title) + '</button>';
-  }).join('') + '</div>';
-}
-
+/** The dialog body for one stored page: everything known about it. */
 export function evidenceRecord(record, account) {
   const simulated = record.simulated ?? account.mode === 'demo';
   const url = safeLink(record.url);
-  const sourceBadge = simulated ? badge('demo','Simulated source') : badge('live','Public source');
-  return '<article class="record"><div class="record-head"><h3>' + html(record.title || 'Source') + '</h3>' + sourceBadge + '</div>' +
-    '<p class="muted">' + html(label(record.source_type || 'Source type unknown')) + ' · Published ' + when(record.published_at) + ' · Retrieved ' + when(record.retrieved_at) + '</p>' +
-    '<blockquote>' + html(record.excerpt) + '</blockquote>' +
-    (url && !simulated ? '<p><a class="link-small" href="' + html(url) + '" target="_blank" rel="noopener noreferrer">Open public source ' + icon('link',13) + '</a></p>'
+  return '<article class="source-record"><h3>' + html(record.title || 'Source') + '</h3><blockquote>“' + html(record.excerpt) + '”</blockquote>' +
+    '<dl class="facts-grid"><dt>Kind</dt><dd>' + (simulated ? 'Simulated source' : 'Public source') + '</dd><dt>Type</dt><dd>' + html(label(record.source_type || 'Unknown')) +
+    '</dd><dt>Published</dt><dd>' + when(record.published_at) + '</dd><dt>Retrieved</dt><dd>' + when(record.retrieved_at) + '</dd></dl>' +
+    (url && !simulated ? '<p><a class="link" href="' + html(url) + '" target="_blank" rel="noopener noreferrer">Open public source ' + icon('link',14) + '</a></p>'
       : record.url && simulated ? '<p class="muted break">' + html(record.url) + '</p>' : '') + '</article>';
 }
 
-function evidencePanel(account) {
-  const notes = account.research_notes ?? [];
-  return panel('Source evidence','<div class="panel-body card-list">' +
-    (account.evidence.length ? account.evidence.map(record => evidenceRecord(record, account)).join('') :
-      empty('No evidence collected','Add a research source or rerun this account when evidence becomes available.','source')) +
-    (notes.length ? '<div class="record"><h3>Research notes</h3>' + list(notes) + '</div>' : '') +
-    '</div>',{text:account.mode === 'demo' ? 'Simulated records from fictional company fixtures' : 'Source excerpts for the account and its buying signals',glyph:'source'});
+const row = (name, aside, body) => '<div class="fact-row"><div><h3>' + html(name) + '</h3>' + (aside ? '<p>' + html(aside) + '</p>' : '') + '</div><div>' + body + '</div></div>';
+const confidence = value => value == null || value === '' ? 'Confidence unknown'
+  : (typeof value === 'number' ? Math.round(value * 100) + '%' : label(value)) + ' confidence';
+
+function whyNow(state, account) {
+  if (!account.signals.length) {
+    return panel('Why now','<div class="none-found"><h3>No signal traces to a source, so none is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
+      ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p></div>');
+  }
+  const fresh = freshEvidence(state);
+  const used = new Set(account.signals.flatMap(signal => signal.evidence_ids.map(String)));
+  return panel('Why now',account.signals.map(signal => row(signal.category,confidence(signal.confidence),
+    account.evidence.filter(item => signal.evidence_ids.map(String).includes(String(item.id))).map(item => quoteBlock(account,item,{fresh:fresh.has(String(item.id))})).join('') +
+    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : ''))).join(''),
+    {text:count(account.signals.length,'signal') + ' from ' + count(used.size,'source') + '. Buying intent is unknown.'});
 }
 
-function signalPanel(account, limit) {
-  const signals = account.signals.slice(0,limit ?? account.signals.length);
-  return panel('Buying signals','<div class="panel-body card-list">' +
-    (signals.length ? signals.map(signal => '<article class="record"><div class="record-head"><h3>' + html(label(signal.category)) + '</h3><span class="cluster">' + (signal.relevance === 'Timing trigger' ? badge('review','Timing') : '') + badge('pending','Inference') + '</span></div>' +
-      '<p>' + html(signal.explanation) + '</p>' + (signal.implication ? '<p><strong>Potential implication</strong> ' + html(signal.implication) + '</p>' : '') +
-      '<p class="muted">Relevance ' + html(level(signal.relevance)) + ' · Confidence ' + html(level(signal.confidence)) + ' · Recency ' + text(signal.recency) + '</p>' +
-      evidenceLinks(account,signal.evidence_ids) + '</article>').join('') :
-      empty('No substantiated signals','Available sources offer too little evidence for a buying-signal hypothesis.','signals')) +
-    '</div>',{text:'Observed changes can inform discovery questions. Buying intent remains unknown.',glyph:'signals'});
+const lowerFirst = text => /^[A-Z][a-z]/.test(text) ? text[0].toLowerCase() + text.slice(1) : text;
+
+function productFit(account) {
+  if (!account.recommendations.length) return panel('Where the product may fit','<p class="section-text">Unknown. Collect stronger evidence before suggesting a product.</p>');
+  return panel('Where the product may fit',account.recommendations.map(item => {
+    const docs = safeLink(item.url);
+    return row(item.product,'','<span class="chip chip-sel">Seller claim</span><p class="fit-text">' + html(item.problem) + ' ' + html(item.value) + '</p>' +
+      (item.disqualifiers?.length ? '<p><strong>Weak fit if:</strong> ' + html(lowerFirst(item.disqualifiers.join(' '))) + '</p>' : '') +
+      (item.questions?.length ? '<p><strong>Worth asking:</strong> ' + html(item.questions.join(' ')) + '</p>' : '') +
+      (docs ? '<p><a class="link" href="' + html(docs) + '" target="_blank" rel="noopener noreferrer">Product page</a></p>' : ''));
+  }).join(''),{text:'Hypothesis to test in conversation'});
+}
+
+/** Pages that back no signal. They are stored, so they are shown. */
+function otherPages(account) {
+  const used = new Set(account.signals.flatMap(signal => signal.evidence_ids.map(String)));
+  const rest = account.evidence.filter(item => !used.has(String(item.id)));
+  if (!rest.length) return '';
+  return panel(account.signals.length ? 'Other stored pages' : 'Stored pages','<div class="section-text">' + rest.map(item => quoteBlock(account,item)).join('') + '</div>');
+}
+
+const statusText = {
+  approved: () => '<span class="status ok">Approved</span>', ready: () => '<span class="status strong">Ready</span>', held: () => '<span class="status warn">Held</span>',
+  check: draft => '<span class="status bad">' + count(unsourced(draft.review).length,'line') + ', no source</span>'
+};
+const statusOf = draft => statusText[draft.status === 'approved' ? 'approved' : draftState(draft)](draft);
+
+function draftList(account) {
+  if (!account.drafts.length) return panel('Drafts','<p class="section-text muted">Drafts appear when research finds enough to write from.</p>');
+  if (needsSource(account)) {
+    return panel('Drafts','<p class="section-text"><strong class="warn">' + account.drafts.length + ' held.</strong> None passed the checks, so none can be approved. <a class="link" href="' + path('outreach',account.id) + '">Open in Studio</a></p>');
+  }
+  return panel('Drafts','<ul class="draft-list">' + account.drafts.map(draft => '<li><a href="' + path('outreach',account.id) + '?channel=' + encodeURIComponent(draft.channel) + '">' +
+    html(channelLabel(draft.channel)) + '</a>' + statusOf(draft) + '</li>').join('') + '</ul>');
 }
 
 function scorePanel(account) {
-  return panel('Fit score breakdown','<div class="score-box">' + scoreMark(account.score) + ' ' + (account.priority ? badge(account.priority) : '') + '</div>' +
-    '<div class="panel-body">' + (account.score_breakdown.length ? account.score_breakdown.map(row => {
-      const percent = Math.max(0, Math.min(100, Math.round((Number(row.points) / Number(row.max)) * 100))) || 0;
-      return '<div class="score-row" data-testid="score-dimension"><span class="strong fine">' + html(row.label) + '</span><strong class="fine">' + html(row.points) + ' / ' + html(row.max) + '</strong>' +
-        '<div class="bar" aria-hidden="true"><span style="width:' + percent + '%"></span></div><p class="fine muted">' + html(row.reason) + '</p></div>';
-    }).join('') : '<p class="fine muted">Score dimensions appear after prioritization.</p>') + '</div>' +
-    '<p class="detail-note">The score is a prioritization heuristic. Purchase likelihood remains unvalidated.</p>', {glyph:'campaigns'});
+  const rows = account.score_breakdown;
+  return panel('Fit score',rows.length ? '<div class="scores">' + rows.map(item => {
+    const percent = Math.max(0,Math.min(100,Math.round(Number(item.points) / Number(item.max) * 100))) || 0;
+    return '<div class="score-row" data-testid="score-dimension"><span>' + html(item.label) + '</span><span class="bar" aria-hidden="true"><span style="width:' + percent + '%"></span></span><strong>' +
+      html(item.points) + ' / ' + html(item.max) + '</strong></div>';
+  }).join('') + '</div><p class="fine muted">A guide to what to research first. It does not predict a purchase.</p><details class="reasons"><summary>Why these points</summary>' +
+    list(rows.map(item => item.label + ': ' + item.reason)) + '</details>' : '<p class="section-text muted">Scored after research finishes.</p>',
+    {action:'<p class="score-total"><strong>' + html(account.score) + '</strong> of 100</p>'});
 }
 
-function actionPanel(account) {
-  const action = account.action;
-  return panel('Recommended next action','<div class="panel-body stack compact">' +
-    (action?.next_step ? '<h3>' + html(action.next_step) + '</h3>' : '<p class="fine muted">Run account prioritization to get a next action.</p>') +
-    (action?.reason ? '<p class="fine">' + html(action.reason) + '</p>' : '') +
-    (action?.persona || action?.product ? '<dl class="facts-grid">' + (action.persona ? '<dt>Persona</dt><dd>' + html(action.persona) + '</dd>' : '') +
-      (action.product ? '<dt>Product</dt><dd>' + html(action.product) + '</dd>' : '') + '</dl>' : '') +
-    (action?.gaps?.length ? '<div class="fine"><strong>Research gaps</strong>' + list(action.gaps) + '</div>' : '') +
-    '</div>',{glyph:'arrow'});
-}
-
-function productsPanel(account) {
-  return panel('Product recommendations','<div class="panel-body card-list">' +
-    (account.recommendations.length ? account.recommendations.map(rec => {
-      const related = account.signals.filter(signal => (rec.signal_ids ?? []).map(String).includes(String(signal.id)));
-      const ids = [...new Set(related.flatMap(signal => signal.evidence_ids || []))];
-      const docs = safeLink(rec.url);
-      return '<article class="record"><div class="record-head"><h3>' + text(rec.product) + '</h3>' + badge('pending','Hypothesis') + '</div>' +
-        '<h4>Hypothesized problem</h4><p>' + html(rec.problem) + '</p><h4>Potential value</h4><p>' + html(rec.value) + '</p><p class="muted">Confidence ' + html(level(rec.confidence)) + '</p>' +
-        (related.length ? '<h4>Supporting signals</h4>' + list(related.map(signal => label(signal.category))) : '') +
-        evidenceLinks(account,ids) +
-        (rec.questions?.length ? '<h4>Discovery questions</h4>' + list(rec.questions) : '') +
-        (rec.disqualifiers?.length ? '<h4>When fit may be weak</h4>' + list(rec.disqualifiers) : '') +
-        (docs ? '<p><a class="link-small" href="' + html(docs) + '" target="_blank" rel="noopener noreferrer">Product documentation ' + icon('link',13) + '</a></p>' : '') + '</article>';
-    }).join('') : empty('Product fit is unknown','Collect stronger evidence before recommending a product.','layers')) + '</div>',{glyph:'layers'});
-}
-
-function personasPanel(account) {
-  return panel('Target personas','<div class="panel-body card-list">' +
-    (account.personas.length ? account.personas.map(persona => '<article class="record"><div class="record-head"><h3>' + text(persona.role) + '</h3>' + badge('pending','Role-based') + '</div>' +
-      '<dl class="facts-grid"><dt>Responsibilities</dt><dd>' + text(formatted(persona.responsibilities)) + '</dd><dt>Priorities</dt><dd>' + text(formatted(persona.priorities)) +
-      '</dd><dt>Concerns</dt><dd>' + text(formatted(persona.concerns)) + '</dd><dt>Conversation angle</dt><dd>' + text(persona.angle) + '</dd></dl>' +
-      (persona.questions?.length ? '<h4>Discovery questions</h4>' + list(persona.questions) : '') + '</article>').join('') :
-      empty('Persona fit is unknown','Complete product matching to identify plausible roles.','user')) + '</div>',{glyph:'user'});
-}
-
-function profilePanel(account) {
-  const profileType = account.mode === 'demo' ? 'Simulated profile' : 'Account metadata';
-  return panel('Company profile','<div class="panel-body stack compact">' +
-    '<div>' + badge(account.mode === 'demo' ? 'demo' : 'pending',profileType) + '</div>' +
-    '<dl class="facts-grid"><dt>Geography</dt><dd>' + text(account.geography) + '</dd><dt>Company size</dt><dd>' +
-    text(account.size) + '</dd><dt>Origin</dt><dd>' + text(account.origin) + '</dd></dl>' +
-    (account.discovery_reason ? '<p class="fine muted">' + html(account.discovery_reason) + '</p>' : '') +
-    (account.research_notes?.length ? '<div class="fine"><h3>Research notes</h3>' + list(account.research_notes) + '</div>' : '') +
-    '</div>',{glyph:'accounts'});
-}
-
-function outreachSummary(account) {
-  return panel('Outreach drafts','<div class="panel-body card-list">' + (account.drafts.length ? account.drafts.map(draft =>
-    '<article class="record"><div class="record-head"><h3>' + html(channelLabel(draft.channel)) + '</h3><div class="cluster">' +
-      (draft.review ? reviewBadge(draft.review) : '') +
-      badge(draft.status) + '</div></div><p class="muted break">' + html((draft.body ?? '').slice(0,180)) + ((draft.body?.length ?? 0) > 180 ? '…' : '') + '</p>' +
-      '<div class="cluster">' + '<a class="link-small" href="' + path('outreach',account.id) + '?channel=' + encodeURIComponent(draft.channel) + '">Open ' + html(channelLabel(draft.channel)) + ' ' + icon('arrow',13) + '</a></div></article>').join('') :
-    empty('No outreach drafts','Outreach drafts will appear once there is enough account evidence.','outreach')) + '</div>',{glyph:'outreach'});
-}
-
-function changesPanel(state, account) {
-  const changes = (state.alerts ?? []).filter(alert => alert.account_id === account.id).slice(0,5);
-  if (!changes.length) return '';
-  // The account itself is loaded, so its evidence titles resolve without the Monitoring page's detail fetch.
-  const view = { ...state, details: [account] };
-  return panel('What changed','<div class="panel-body card-list">' + changes.map(alert => alertRecord(alert,view)).join('') + '</div>',
-    {glyph:'bell',text:'Found by rerunning this account’s campaign',action:anchor('All changes',path('monitoring'),'arrow','ghost')});
+function sideNotes(account) {
+  const gaps = account.action?.gaps ?? [];
+  return (account.personas.length ? panel('Who to talk to','<div class="section-text">' + account.personas.map(item => '<p><strong>' + html(item.role) + '.</strong> ' + html(item.responsibilities) + '</p>').join('') + '</div>') : '') +
+    (gaps.length && account.signals.length ? panel('Still to confirm',list(gaps)) : '') +
+    (account.research_notes?.length ? panel('Research notes',list(account.research_notes)) : '');
 }
 
 export function accountPage(state, account) {
-  const tab = state.accountTab;
-  const actions = anchor('Edit outreach',path('outreach',account.id),'outreach','primary');
-  let content;
-  switch (tab) {
-    case 'evidence': content = evidencePanel(account); break;
-    case 'signals': content = signalPanel(account); break;
-    case 'products': content = '<div class="columns">' + productsPanel(account) + personasPanel(account) + '</div>'; break;
-    case 'outreach': content = outreachSummary(account); break;
-    default: content = '<div class="detail-grid"><div class="stack">' + changesPanel(state,account) + signalPanel(account,3) + productsPanel(account) + '</div><div class="stack">' + scorePanel(account) + actionPanel(account) + profilePanel(account) + '</div></div>';
+  const waiting = account.drafts.filter(draft => draft.status !== 'approved');
+  const weak = needsSource(account);
+  const action = weak || !account.drafts.length ? button('Add a source',{action:'add-source',value:account.id,icon:'plus',style:'primary'})
+    : waiting.length ? button('Review ' + count(waiting.length,'draft'),{action:'review-account',value:account.id,style:'primary'})
+      : anchor('Open in Studio',path('outreach',account.id),'','primary');
+  const facts = [account.industry,account.geography,account.size && (/\d$/.test(account.size) ? account.size + ' people' : account.size),account.domain,account.mode === 'demo' ? 'Simulated account' : 'Live research'].filter(Boolean);
+  return '<a class="link back-link" href="' + path('accounts') + '">All accounts</a><div class="page-head account-head"><div><h1>' + html(account.name) + '</h1><p>' + html(facts.join(' · ')) + '</p></div><div class="page-actions">' + action + '</div></div>' +
+    '<div class="split wide-gap"><div>' + whyNow(state,account) + productFit(account) +
+    (account.signals.length ? '' : panel('What to do next',list(['Add a relevant company page, such as a launch, a job post or an engineering note','Run the research again','Leave this account out if nothing turns up']))) +
+    otherPages(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(account) + '</div></div>';
+}
+
+function channelTabs(account, selected) {
+  return '<div class="tabs" role="tablist" aria-label="Channels">' + channels.map(key => {
+    const draft = account.drafts.find(item => item.channel === key);
+    const status = draft?.status === 'approved' ? 'approved' : draft ? draftState(draft) : '';
+    const note = status === 'approved' ? badge('approved') : status === 'check' ? '<span class="status bad">' + unsourced(draft.review).length + ' no source</span>'
+      : status === 'held' ? '<span class="status warn">Held</span>' : '';
+    return '<button type="button" class="tab" role="tab" id="studio-tab-' + key + '" aria-controls="studio-tab-panel" aria-selected="' + (selected === key) + '" tabindex="' + (selected === key ? 0 : -1) +
+      '" data-action="studio-tab" data-value="' + key + '">' + html(channelLabel(key)) + note + '</button>';
+  }).join('') + '</div>';
+}
+
+/** Undo is offered only while an approval has not left SignalOps. */
+export const canUndo = state => !state.settings.webhook?.configured && !state.settings.crm?.configured;
+
+export function studioActions(state, account, draft) {
+  const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
+  const left = button('Copy text',{action:'copy-draft'}) + button('Write it again',{action:'regenerate-draft',value:draft.id,disabled:running});
+  let right;
+  if (state.edits.has(draft.id)) {
+    right = '<span class="status warn" role="status">Unsaved edits. Save before you approve.</span>' + button('Discard edits',{action:'discard-edits',value:draft.id}) +
+      button('Save and check',{action:'save-draft',value:draft.id,style:'primary',icon:'check',disabled:running});
+  } else if (draft.status === 'approved') {
+    right = '<span class="status ok" role="status">Approved ' + html(when(draft.approved_at)) + '</span>' +
+      (canUndo(state) ? button('Undo approval',{action:'undo-approval',value:draft.id,disabled:running}) : '');
+  } else {
+    const status = draftState(draft);
+    right = '<span class="send-note">' + (status === 'held' ? 'Held until the checks pass' : 'Nothing is sent from SignalOps') + '</span>' +
+      button(status === 'check' ? 'Review and approve' : 'Approve draft',{action:'approve-draft',value:draft.id,style:'primary',icon:'check',disabled:running || status === 'held'});
   }
-  const hasOverview = Boolean(account.description);
-  return accountHeader(account,actions) +
-    (hasOverview ? '<div class="detail-summary"><p class="muted">' + html(account.description) + '</p></div>' : '') +
-    tabs(accountTabs,tab,'detail') +
-    '<div id="detail-tab-panel" tabindex="0" role="tabpanel" aria-labelledby="detail-tab-' + tab + '">' + content + '</div>';
-}
-
-const lineKinds = { evidence: 'Source', seller: 'Seller claim', ask: 'Question', unsupported: 'No source' };
-
-export const unsourced = review => (review?.lines ?? []).filter(line => line.kind === 'unsupported');
-
-/** One verdict for a review: a draft with an unsourced line never reads as simply passed. */
-export function reviewBadge(review) {
-  const count = unsourced(review).length;
-  if (review.status !== 'pass') return badge(review.status,'Needs attention');
-  return count ? badge('review',count + (count === 1 ? ' line' : ' lines') + ' without a source') : badge('pass','Checks passed');
-}
-
-/** Each line of a draft with its mark. `quotes` shows what the source says under the line, not just its topic. */
-export function draftLines(account, review, { quotes = false } = {}) {
-  const lines = review.lines ?? [];
-  if (!lines.length) return '';
-  const claims = lines.filter(line => line.kind !== 'ask');
-  const traced = claims.filter(line => line.kind !== 'unsupported').length;
-  return '<div class="fine"><h3>Line by line</h3><p class="muted">' + traced + ' of ' + claims.length + ' claim lines traced' +
-    ((review.rounds ?? 1) > 1 ? ' · revised once after fact-check' : '') + '</p><ol class="draft-lines">' +
-    lines.map(line => {
-      const kind = lineKinds[line.kind] ? line.kind : 'unsupported';
-      const number = account.evidence.findIndex(item => String(item.id) === String(line.evidence_id)) + 1;
-      const source = kind === 'evidence' && number
-        ? '<button type="button" class="evidence-link source-note" data-action="show-evidence" aria-label="Open source ' + number + '" data-value="' + html(account.id + '~' + line.evidence_id) + '"><span class="source-number">' + number + '</span>Open</button>' : '';
-      const quote = quotes && kind === 'evidence' && number ? '“' + account.evidence[number - 1].excerpt + '”' : '';
-      const note = quote || (kind === 'ask' ? '' : line.note);
-      const name = kind === 'ask' && !line.text.trim().endsWith('?') ? 'Framing' : lineKinds[kind];
-      const mark = {evidence:'mark-src',seller:'mark-sel',unsupported:'mark-no'}[kind];
-      const text = mark ? '<mark class="' + mark + '">' + html(line.text) + '</mark>' : html(line.text);
-      return '<li class="draft-line line-' + kind + '" data-testid="draft-line"><span class="line-kind">' + name + '</span>' +
-        '<span class="line-text">' + text + (note ? '<small' + (quote ? ' class="line-quote"' : '') + '>' + html(note) + '</small>' : '') + '</span>' + source + '</li>';
-    }).join('') + '</ol></div>';
-}
-
-function reviewPanel(account,draft) {
-  const review = draft.review;
-  if (!review) return panel('Quality verification','<div class="panel-body">' + empty('No quality review','Save the draft to run verification.','shield') + '</div>',{glyph:'shield'});
-  const issues = (review.issues ?? []).map(formatText).filter(Boolean);
-  const suggestions = (review.suggestions ?? []).map(formatText).filter(Boolean);
-  return panel('Quality verification','<div class="panel-body stack compact"><div class="cluster">' +
-    reviewBadge(review) +
-    (review.score != null && !unsourced(review).length ? '<span class="strong fine">' + html(review.score) + ' / 100</span>' : '') + '</div>' +
-    '<p class="fine muted">Automated checks flag common issues. Review the draft and open its evidence before approving.</p>' +
-    (issues.length ? '<div class="fine"><h3>Issues</h3>' + list(issues) + '</div>' : '') +
-    (suggestions.length ? '<div class="fine"><h3>Suggested corrections</h3>' + list(suggestions) + '</div>' : '') +
-    draftLines(account,review) +
-    evidenceLinks(account,review.evidence_ids ?? draft.evidence_ids) + '</div>',{glyph:'shield'});
+  return '<div class="cluster">' + left + '</div><div class="cluster">' + right + '</div>';
 }
 
 export function studioPage(state, account) {
-  const opts = state.accounts.map(item => [item.id,item.name]);
-  const header = pageHead('Outreach Studio','Edit and verify evidence-backed drafts before approving them.',
-    account ? anchor('Open account',path('account',account.id),'accounts') : '');
-  if (!account) return header + '<div class="panel">' + empty('No accounts to review','Run a campaign to create account outreach drafts.','outreach',anchor('View campaigns',path('campaigns'),'arrow')) + '</div>';
+  if (!account) return pageHead('Outreach Studio','Edit drafts line by line.') + empty('No drafts yet','Run a campaign to research accounts and draft outreach.',anchor('View campaigns',path('campaigns')));
   const channel = state.studioTab;
   const draft = account.drafts.find(item => item.channel === channel);
-  const choose = '<label class="field outreach-select"><span>Account</span><select id="studio-account">' + options(opts,account.id) + '</select></label>';
-  const controls = draft ? '<div class="cluster">' + badge(draft.status) + badge(account.mode,account.mode === 'demo' ? 'Simulated account' : 'Live research') + '</div>' : '';
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
-  const canApprove = !running && draft?.review?.status === 'pass' && draft.status !== 'approved';
-  const editor = draft ? '<form id="draft-form" data-draft-id="' + html(draft.id) + '"><label class="field"><span>' + html(channelLabel(channel)) +
-    ' draft</span><textarea class="draft-area" id="draft-body" name="body" required maxlength="4000" rows="10">' + html(state.edits.get(draft.id) ?? draft.body) + '</textarea></label>' +
-    '<p class="fine muted" id="draft-edit-status">' + (state.edits.has(draft.id) ? 'Unsaved edits' : 'Saved draft') + '</p><p class="form-error" id="draft-error" role="alert"></p><div class="studio-actions"><div class="cluster">' +
-    button('Copy',{action:'copy-draft',icon:'copy'}) + button('Regenerate',{action:'regenerate-draft',value:draft.id,icon:'refresh',disabled:running}) +
-    '</div><div class="cluster">' + button('Save draft',{type:'submit',icon:'check',disabled:running}) +
-    button('Approve draft',{action:'approve-draft',value:draft.id,style:'primary',icon:'shield',disabled:!canApprove || state.edits.has(draft.id)}) + '</div></div></form>' :
-    empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach requires account evidence and a suitable conversation angle.','outreach');
-  return header + '<div class="detail-grid"><section class="panel"><header class="studio-head">' + choose + controls + '</header>' + tabs(studioTabs,channel,'studio') +
-    '<div class="studio-panel-body" role="tabpanel" id="studio-tab-panel" aria-labelledby="studio-tab-' + channel + '">' +
-    (running ? '<div class="studio-warning">' + alert('A campaign run is updating this account. You can save and approve drafts after it finishes.') + '</div>' : '') +
-    editor + '</div></section>' +
-    '<div class="stack">' + (draft ? reviewPanel(account,draft) : '') +
-    panel('Human review','<div class="panel-body stack compact"><p class="fine muted">Approval records your review locally. Export approved content for your workflow.</p><div class="cluster">' +
-      anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download') +
-      anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
-      (draft?.status === 'approved' ? anchor('Export this draft','/api/export?approved_only=true&format=csv&draft_id=' + encodeURIComponent(draft.id),'download') : '') +
-      '</div>' + crmLine(state,account,draft) + '</div>',{glyph:'user'}) + '</div></div>';
+  const picker = '<label class="picker"><span class="sr-only">Account</span><select id="studio-account">' + options(state.accounts.map(item => [item.id,item.name]),account.id) + '</select></label>';
+  const fix = (line, name) => button('Cite a source',{action:'cite-source',value:line,small:true}) +
+    (name === 'Subject' ? '' : button('Remove line',{action:'remove-line',value:line,small:true}));
+  return '<div class="studio">' + pageHead(account.name,'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
+    channelTabs(account,channel) + '<div role="tabpanel" id="studio-tab-panel" aria-labelledby="studio-tab-' + channel + '">' + (draft
+      ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
+        lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:true,fix}) +
+        '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>' +
+        ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) +
+        '<p class="form-error" id="draft-error" role="alert"></p>'
+      : empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach needs account evidence and an angle for the conversation.')) + '</div>' +
+    (draft ? '<footer class="action-bar" id="studio-actions" data-draft-id="' + html(draft.id) + '">' + studioActions(state,account,draft) + '</footer>' : '') + '</div>';
+}
+
+/** The stored quotes a writer can put in place of a line. The checker still decides the label. */
+export function citeDialog(account, index) {
+  if (!account.evidence.length) return '<p>No pages are stored for ' + html(account.name) + ' yet. Add a source from its account page.</p>';
+  return '<ul class="cite-list">' + account.evidence.map(item => '<li><p>“' + html(item.excerpt) + '”</p><div>' + sourceButton(account,item) +
+    button('Use these words',{action:'use-quote',value:index + '~' + item.id,small:true}) + '</div></li>').join('') + '</ul>';
 }
 
 function crmLine(state, account, draft) {
-  if (!state.settings.crm?.configured || !draft) return '';
+  if (!state.settings.crm?.configured) return '';
   let text;
   if (account.mode !== 'live') text = 'Demo accounts are fictional and are not sent to HubSpot.';
   else if (draft.status !== 'approved') text = 'When approved, this draft is added to HubSpot as a note on the company, with its sources.';
-  else if ((state.crmSyncs ?? []).some(sync => sync.draft_id === draft.id && sync.version === draft.version)) {
-    return '<p class="fine" data-testid="crm-status">' + badge('ready','In HubSpot') + ' <span class="muted">Added as a note on the company.</span></p>';
-  } else {
-    return '<div class="cluster" data-testid="crm-status"><span class="fine muted">Not in HubSpot yet.</span>' + button('Send to HubSpot',{action:'sync-crm',value:draft.id,icon:'arrow'}) + '</div>';
-  }
+  else if ((state.crmSyncs ?? []).some(sync => sync.draft_id === draft.id && sync.version === draft.version)) text = 'In HubSpot: added as a note on the company.';
+  else return '<div class="cluster" data-testid="crm-status"><span class="fine muted">Not in HubSpot yet.</span>' + button('Send to HubSpot',{action:'sync-crm',value:draft.id,small:true}) + '</div>';
   return '<p class="fine muted" data-testid="crm-status">' + html(text) + '</p>';
 }

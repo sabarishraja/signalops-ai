@@ -143,7 +143,8 @@ def test_a_line_without_a_source_needs_explicit_acceptance(client):
     assert detail(client, account["id"])["drafts"][0]["status"] == "pending"
     assert checked(client.post(url + "/approve?accept_unsourced=true"))["status"] == "approved"
     page = client.get(f"/api/campaigns/{account['campaign_id']}/report").text
-    assert '<mark class="mark-no">Congrats on closing your Series C!</mark>' in page and "No source found" in page
+    assert '<mark class="mark-no">Congrats on closing your Series C!</mark>' in page
+    assert ">No source</span>" in page and "Confirmed by the person who approved it" in page
 
 
 def test_accepting_unsourced_lines_does_not_skip_other_checks(client):

@@ -1,4 +1,4 @@
-import { badge, button, html, pageHead, panel, safeLink } from './ui.js';
+import { button, html, pageHead, panel, safeLink } from './ui.js';
 
 // Fallback names for older servers; /api/settings sends the current list as signal_types.
 const fallbackNames = {
@@ -24,7 +24,7 @@ function pageLink(url) {
 
 export function profileCard(profile, { example = false } = {}) {
   const signals = [...new Set(profile.products.flatMap(product => product.categories))];
-  const body = '<div class="panel-body stack compact">' +
+  const body = '<div class="panel-body stack">' +
     (profile.origin ? '<p class="fine muted">' + html(profile.origin) + '</p>' : '') +
     (profile.description ? '<p>' + html(profile.description) + '</p>' : '') +
     '<ol class="profile-products">' + profile.products.map(product =>
@@ -32,14 +32,13 @@ export function profileCard(profile, { example = false } = {}) {
       '<p class="fine muted">Found on ' + pageLink(product.url) + '</p>' +
       '<p class="fine"><span class="muted">Buyer roles:</span> ' + html(product.personas.map(item => item.role).join(', ') || 'Not set') + '</p></li>'
     ).join('') + '</ol>' +
-    '<div><p class="fine muted">Signals it will look for</p><div class="cluster">' +
-    signals.map(key => badge(signalTypes.find(item => item.key === key)?.kind === 'timing' ? 'review' : 'neutral', signalName(key))).join('') + '</div></div>' +
+    '<p><strong>Signals it will look for:</strong> ' + signals.map(key => html(signalName(key))).join(' · ') + '</p>' +
     (profile.edited_at ? '<p class="fine muted">Edited by hand after it was generated.</p>' : '') +
-    (example ? '' : '<div class="cluster">' + button('Find accounts for this profile',{action:'campaign-for',value:profile.id,style:'primary',icon:'search'}) +
-      (profile.origin ? button('Edit profile',{action:'edit-profile',value:profile.id,icon:'edit'}) +
-        button('Delete',{action:'delete-profile',value:profile.id,style:'ghost'}) : '') + '</div>') +
+    (example ? '' : '<div class="cluster">' + button('Find accounts for this profile',{action:'campaign-for',value:profile.id,style:'primary'}) +
+      (profile.origin ? button('Edit profile',{action:'edit-profile',value:profile.id}) +
+        button('Delete',{action:'delete-profile',value:profile.id}) : '') + '</div>') +
     '</div>';
-  return '<div data-testid="seller-profile">' + panel(profile.name + (example && !/example/i.test(profile.name) ? ' (example)' : ''),body,{glyph:'company'}) + '</div>';
+  return '<div data-testid="seller-profile">' + panel(profile.name + (example && !/example/i.test(profile.name) ? ' (example)' : ''),body) + '</div>';
 }
 
 export function companyPage(state) {
@@ -48,19 +47,19 @@ export function companyPage(state) {
   const head = pageHead('Your company','Build a seller profile from your own website, then find accounts with reasons to talk to you.');
   if (!settings.model_configured) {
     const example = (settings.sellers ?? []).find(seller => seller.id === 'lumen');
-    return head + '<div class="notice warning">Building a profile from a website needs a model, and this server has none configured. ' +
-      'The operator can set OPENAI_API_KEY to turn it on. Below is a hand-written example of what a profile contains.</div>' +
-      '<div class="stack section-space">' + (example ? profileCard(example,{example:true}) : '') +
+    return head + '<div class="notice warning"><span>Building a profile from a website needs a model, and this server has none configured. ' +
+      'The operator can set OPENAI_API_KEY to turn it on. Below is a hand-written example of what a profile contains.</span></div>' +
+      '<div class="sections">' + (example ? profileCard(example,{example:true}) : '') +
       generated.map(profile => profileCard(profile)).join('') + '</div>';
   }
   const cost = state.public?.enabled ? ' It counts as one of your live runs for today.' : '';
-  const form = panel('Build a profile','<form id="company-form" class="panel-body stack compact">' +
+  const form = panel('Build a profile','<form id="company-form" class="panel-body stack">' +
     '<label class="field"><span>Company website</span><input name="website" required minlength="3" maxlength="200" placeholder="yourcompany.com" autocomplete="url"></label>' +
     '<p class="fine muted">SignalOps reads your home page and up to three product pages, then drafts your products, buyer roles and the signals to look for. ' +
     'Every product links to the page it came from. It takes up to a minute.' + html(cost) + '</p>' +
     '<p class="form-error" id="company-error" role="alert"></p>' +
-    '<div>' + button('Build profile',{type:'submit',style:'primary',icon:'company'}) + '</div></form>',{glyph:'company'});
-  return head + '<div class="stack">' + form + generated.map(profile => profileCard(profile)).join('') + '</div>';
+    '<div>' + button('Build profile',{type:'submit',style:'primary'}) + '</div></form>');
+  return head + '<div class="sections">' + form + generated.map(profile => profileCard(profile)).join('') + '</div>';
 }
 
 const PERSONA_FIELDS = [['role','Role',80],['responsibilities','Responsibilities',240],['priorities','Priorities',200],['concerns','Concerns',200],['angle','Conversation angle',240]];

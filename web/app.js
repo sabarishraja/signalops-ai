@@ -1,11 +1,12 @@
-import { alert, badge, button, empty, html, icon, label, options, panel } from './ui.js';
-import { accountPage, evidenceRecord, studioPage, unsourced } from './account.js';
+import { button, empty, html, icon, label, options } from './ui.js';
+import { accountPage, canUndo, channels, citeDialog, evidenceRecord, studioActions, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
 import { companiesFromCsv } from './csv.js';
+import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
-import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceSwitch, workspacesDialog } from './workspaces.js';
-import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, overview, pages, path, settingsPage, signalsPage } from './workspace.js';
+import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
+import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, navigation, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
@@ -22,8 +23,10 @@ const liveStarterUrls = [
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
   watches: [], alerts: [], workspaces: [], workspace: storedWorkspace(),
-  review: [], reviewFilters: { checks: '', channel: '' }, reviewId: '', reviewIndex: 0,
-  filters: defaultFilters(), accountTab: 'summary', studioTab: 'email', edits: new Map(), busy: false
+  review: [], reviewId: '', reviewIndex: 0, campaignMetrics: {},
+  filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
+  edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
+  busy: false
 };
 
 function route() {
@@ -79,50 +82,55 @@ async function api(url, { method = 'GET', body } = {}) {
   return data;
 }
 
-function navLink(page, title, glyph, current) {
-  const count = page === 'monitoring' ? unreadCount(state) : page === 'review' ? state.metrics?.drafts_awaiting_review ?? 0 : 0;
+function navLink([page, title, glyph], current) {
+  const total = page === 'monitoring' ? unreadCount(state) : page === 'review' ? state.review.reduce((sum, account) => sum + account.drafts.length,0) : 0;
   const meaning = page === 'monitoring' ? ' unread changes' : ' drafts waiting';
   return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) +
-    (count ? '<span class="nav-count" aria-label="' + count + meaning + '">' + count + '</span>' : '') + '</a>';
+    (total ? '<span class="nav-count" aria-label="' + total + meaning + '">' + total + '</span>' : '') + '</a>';
+}
+
+function dataNote(current, account) {
+  if (state.public?.enabled) return '<p class="data-note public" role="status">Public demo · resets daily · live runs left today: ' + html(state.public.live_runs_left ?? 0) + '</p>';
+  const scoped = (current === 'account' || current === 'outreach') && account;
+  const modes = new Set(scoped ? [account.mode] : state.campaigns.map(campaign => campaign.mode));
+  if (!modes.has('demo')) return '';
+  return '<p class="data-note">' + (modes.size > 1 ? 'Includes simulated data' : 'Simulated data: fictional companies') + '</p>';
 }
 
 function renderShell(current, account) {
   const active = current === 'account' ? 'accounts' : current;
-  const [,,settingsPageLink] = pages.find(([page]) => page === 'settings');
-  sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',22) + '</span><span><strong>SignalOps AI</strong><small>Account development</small></span></a>' +
-    workspaceSwitch(state) + '<nav aria-label="Main navigation"><p class="nav-label">Research</p><div class="nav-list">' +
-    pages.slice(0,-1).map(([page,title,glyph]) => navLink(page,title,glyph,active)).join('') + '</div></nav>' +
-    '<div class="sidebar-bottom"><nav aria-label="Workspace settings">' + navLink('settings','Settings',settingsPageLink,active) + '</nav>' +
-    '<p class="sidebar-footnote">Independent portfolio project</p></div>';
+  sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',20) + '</span>SignalOps</a>' +
+    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + navigation.map(([group, ...items]) =>
+      '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
+    '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><p class="sidebar-foot">Independent portfolio project</p>';
   const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
-  const scopedAccount = current === 'account' || current === 'outreach' ? account : null;
-  const knownModes = new Set(state.campaigns.map(campaign => campaign.mode));
-  const workspaceMode = current === 'settings' ? state.settings.mode
-    : knownModes.size > 1 ? 'mixed' : knownModes.values().next().value ?? state.settings.mode;
-  const activityMode = current === 'activity'
-    ? state.campaigns.find(campaign => campaign.id === state.runs[0]?.campaign_id)?.mode
-    : null;
-  const mode = scopedAccount?.mode ?? activityMode ?? workspaceMode;
-  const modeText = { live:'Live research', mixed:'Mixed research modes' }[mode] ?? 'Offline demo';
-  header.innerHTML = '<div class="breadcrumb"><button type="button" class="button secondary icon-only mobile-menu" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
-    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',18) + '</button><span class="workspace-label">' + html(currentWorkspace(state).name) + '</span><span class="workspace-chevron">' +
-    icon('expand',13) + '</span><strong>' + html(name) + '</strong>' + (current === 'account' && account ? icon('expand',13) + '<strong>' + html(account.name) + '</strong>' : '') +
-    '</div><div class="topbar-actions"><span class="mode-mark">' + modeText + '</span><span class="top-export">' +
-    button('Export',{action:'export',icon:'download'}) + '</span></div>';
+  const within = current === 'account' && account ? account.name : current === 'campaigns' && route().id === 'new' ? 'New' : '';
+  document.title = (within || name) + ' · SignalOps';
+  document.body.dataset.page = current;
+  header.innerHTML = '<div class="breadcrumb"><button type="button" class="round menu-button phone-only" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
+    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',20) + '</button><span class="crumb-workspace">' + html(currentWorkspace(state).name) + '<span aria-hidden="true"> / </span></span><strong>' +
+    html(name) + (within ? '<span class="crumb-within"> / ' + html(within) + '</span>' : '') + '</strong></div><div class="topbar-actions">' + dataNote(current,account) +
+    '<span class="desk-only">' + button('Export',{action:'export',icon:'download',small:true}) + '</span>' + workspaceRound(state) + '</div>';
 }
 
-function notify(message, type = 'success') {
+let undo = null;
+
+/** A message at the foot of the page. `back` adds an Undo button that runs it. */
+function notify(message, type = 'success', back = null) {
   const item = document.createElement('div');
   item.className = 'toast ' + (type === 'error' ? 'error' : '');
-  item.innerHTML = icon(type === 'error' ? 'alert' : 'check',17) + '<span>' + html(message) + '</span>';
+  item.innerHTML = icon(type === 'error' ? 'alert' : 'check',18) + '<span>' + html(message) + '</span>' + (back ? button('Undo',{action:'undo',style:'text'}) : '');
+  notifyRegion.querySelectorAll('[data-action="undo"]').forEach(old => old.remove());  // Only the latest action can be undone.
+  undo = back;
   notifyRegion.append(item);
-  setTimeout(() => item.remove(),5600);
+  setTimeout(() => item.remove(),back ? 9000 : 5600);
 }
 
-function showDialog(title, text, body, formId = '') {
+function showDialog(title, text, body, formId = '', wide = false) {
   if (dialog.open) dialog.close();
+  dialog.classList.toggle('wide',wide);
   dialog.innerHTML = '<header class="dialog-head"><div><h2 id="dialog-title">' + html(title) + '</h2>' +
-    (text ? '<p>' + html(text) + '</p>' : '') + '</div><button type="button" class="button icon-only secondary" data-action="close-dialog" aria-label="Close dialog">' +
+    (text ? '<p>' + html(text) + '</p>' : '') + '</div><button type="button" class="round" data-action="close-dialog" aria-label="Close dialog">' +
     icon('close',17) + '</button></header><div class="dialog-body">' + (formId ? '<form id="' + formId + '">' + body + '</form>' : body) + '</div>';
   dialog.showModal();
 }
@@ -135,43 +143,7 @@ function field(title, input, { full = false, hint = '' } = {}) {
 function publicSourceFields() {
   return field('Public research URLs','<textarea name="urls" rows="3" maxlength="4000" placeholder="https://example.com/engineering"></textarea>',
     {full:true,hint:'Enter one public URL per line. Use pages you are authorized to access.'}) +
-    button('Use suggested public URLs',{action:'suggest-public-urls',icon:'source'});
-}
-
-function sellerProducts(sellerId) {
-  const seller = (state.settings.sellers ?? []).find(item => item.id === sellerId);
-  return seller ? seller.products : (Array.isArray(state.settings.products) ? state.settings.products : Object.values(state.settings.products ?? {}));
-}
-
-function productFocusOptions(sellerId) {
-  return options([['','Any product'],...sellerProducts(sellerId).map(product => [product.id ?? product.name, product.name])],'');
-}
-
-function campaignForm(preset = {}) {
-  const sellers = state.settings.sellers ?? [];
-  const defaultSeller = sellers.some(item => item.id === preset.seller) ? preset.seller
-    : sellers.some(item => item.id === 'kong') ? 'kong' : sellers[0]?.id ?? '';
-  const mode = preset.mode ?? 'demo';
-  showDialog('New campaign','Choose a target audience and the research sources to use.', '<div class="form-grid">' +
-    field('Campaign name','<input name="name" placeholder="AI platform teams" required minlength="2" maxlength="100" autofocus>',{full:true}) +
-    field('Industry','<input name="industry" placeholder="Any industry" maxlength="80">') +
-    field('Geography','<input name="geography" placeholder="Any geography" maxlength="80">') +
-    field('Company size','<input name="company_size" placeholder="Any company size" maxlength="60">') +
-    (sellers.length ? field('Seller profile','<select name="seller_profile" id="campaign-seller">' + options(sellers.map(item => [item.id, item.name]),defaultSeller) + '</select>',{hint:'Whose products the research should look for reasons to discuss.'}) : '') +
-    field('Product focus','<select name="product_focus" id="campaign-focus">' + productFocusOptions(defaultSeller) + '</select>') +
-    field('Account limit','<input name="account_limit" type="number" min="1" max="' + html(state.settings.limits?.max_accounts ?? state.settings.limits?.accounts_per_campaign ?? 20) + '" value="6" required>') +
-    field('Research mode','<select name="mode" id="campaign-mode">' + options([['demo','Offline demo'],['live','Live research']],mode) + '</select>') +
-    field('Companies or domains','<textarea name="companies" id="campaign-companies" rows="2" maxlength="4000" placeholder="Optional · one per line or comma separated"></textarea>',{full:true,hint:'Demo mode matches fictional fixture names or domains. Live research works best with domains.'}) +
-    field('Import companies from a CSV','<input type="file" id="campaign-csv" accept=".csv,text/csv,text/plain">',{full:true,hint:'A CRM or spreadsheet export. The domain or website column is used, or the company name. The file stays in your browser.'}) +
-    '<p class="fine muted full" id="campaign-csv-status" role="status"></p>' +
-    '<div class="full" id="live-sources"' + (mode === 'live' ? '' : ' hidden') + '><p class="fine muted">' +
-    (state.settings.search_configured ? 'Search is configured. Leave both fields empty to discover companies from the filters above, or type company names (for example Zendesk) and their official sites are resolved automatically.'
-      : 'Add a company domain or public research URL to run live research without a search provider.') +
-    '</p>' + publicSourceFields() + '</div>' +
-    field('Technology interests','<input name="technology_interests" maxlength="200" placeholder="AI agents, Kubernetes, API platforms">',{full:true}) +
-    field('Campaign objective','<textarea name="objective" rows="2" maxlength="500" placeholder="Prepare discovery conversations for API platform teams"></textarea>',{full:true}) +
-    '</div><p class="form-error" id="campaign-error" role="alert"></p><div class="dialog-actions">' +
-    button('Cancel',{action:'close-dialog'}) + button('Create campaign',{style:'primary',type:'submit',icon:'plus'}) + '</div>', 'campaign-form');
+    button('Use suggested public URLs',{action:'suggest-public-urls',small:true});
 }
 
 function addResearchSourcesForm(campaignId, runId) {
@@ -182,29 +154,34 @@ function addResearchSourcesForm(campaignId, runId) {
       {full:true,hint:'Enter a domain or paste an official company page below.'}) +
     publicSourceFields() +
     '<p class="form-error" id="source-error" role="alert"></p><div class="dialog-actions">' +
-    button('Cancel',{action:'close-dialog'}) + button(runId ? 'Save sources and retry' : 'Save sources',
-      {type:'submit',style:'primary',icon:'check'}) + '</div>','research-sources-form');
+    button('Cancel',{action:'close-dialog'}) + (runId ? '' : button('Save sources',{type:'submit'})) +
+    button(runId ? 'Save sources and retry' : 'Save and run again',{type:'submit',name:'then',value:runId ? 'retry' : 'run',style:'primary'}) + '</div>','research-sources-form');
   dialog.querySelector('form').dataset.campaignId = campaignId;
   if (runId) dialog.querySelector('form').dataset.runId = runId;
 }
 
-function liveResearchForm() {
-  showDialog('Run live research', 'The agents fetch these public pages when you start the run.',
-    field('Campaign name','<input name="name" value="Public AI launch research" required maxlength="100">',{full:true}) +
-    field('Public research URLs','<textarea name="urls" rows="4" maxlength="4000" required>' + html(liveStarterUrls.join('\n')) + '</textarea>',
-      {full:true,hint:'Enter one authorized public URL per line. Direct URL research works without provider keys.'}) +
-    '<p class="form-error" id="live-research-error" role="alert"></p><div class="dialog-actions">' +
-    button('Cancel',{action:'close-dialog'}) + button('Start live run',{type:'submit',style:'primary',icon:'play'}) +
-    '</div>','live-research-form');
+/** From one account: its campaign takes the new page, then runs again. */
+function addSource(accountId) {
+  const account = findAccount(accountId) ?? state.accounts.find(item => item.id === accountId);
+  if (!account) return;
+  if (account.mode === 'demo') {
+    showDialog('Sample companies have fixed pages',account.name,'<p>This company is fictional, so there are no real pages to add. In a live campaign, Add a source takes a link to a launch, a job post or an engineering note, and the research runs again with it.</p><div class="dialog-actions">' +
+      button('Close',{action:'close-dialog'}) + anchor('New campaign',path('campaigns','new'),'plus','primary') + '</div>');
+    return;
+  }
+  const latest = state.runs.find(run => run.campaign_id === account.campaign_id);
+  addResearchSourcesForm(account.campaign_id,['failed','partial','cancelled'].includes(latest?.status) ? latest.id : '');
 }
 
+const findAccount = id => [state.account,...state.details,...state.review].find(item => item?.id === id);
+
 function exportDialog() {
-  showDialog('Export ' + currentWorkspace(state).name,'Download this workspace\'s drafts for review or handoff.', '<div class="cluster">' +
+  showDialog('Export ' + currentWorkspace(state).name,'Nothing is sent. These files download to your computer.','<div class="export-list">' +
     anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
     anchor('Export for a sequencer','/api/export?format=sequencer','download') +
     anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
     anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
-    '</div><p class="fine muted section-space">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. Add the contact name and email yourself: SignalOps does not guess them.</p>');
+    '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. Add the contact name and email yourself: SignalOps does not guess them.</p>');
 }
 
 function actionDialog(title, message, confirm, action, value) {
@@ -226,11 +203,12 @@ async function fetchWorkspaces() {
 
 async function fetchBase() {
   await fetchWorkspaces();
-  const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts] = await Promise.all([
+  const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts,review] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
-    api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => [])
+    api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => []), api('/api/review').catch(() => [])
   ]);
   state.watches = watches;
+  state.review = review;
   state.alerts = alerts;
   state.public = publicMode;
   state.accounts = accounts;
@@ -257,16 +235,17 @@ async function refreshPage() {
       const queue = await api('/api/review');
       if (token !== navigationVersion) return;
       state.review = queue;
-      state.details = queue;  // Source buttons look their account up here.
-    } else if (current.page === 'monitoring') {
-      const ids = [...new Set(state.alerts.map(alert => alert.account_id))].slice(0,20);
+    } else if (current.page === 'campaigns') {
+      state.campaignMetrics = await campaignMetrics();
+      if (token !== navigationVersion) return;
+    } else if (current.page === 'monitoring' || current.page === 'overview') {
+      const changes = current.page === 'overview' ? state.alerts.filter(item => !item.read).slice(0,3) : state.alerts;
+      const ids = [...new Set(changes.map(item => item.account_id))].slice(0,20);
       const details = await Promise.all(ids.map(id => api('/api/accounts/' + encodeURIComponent(id)).catch(() => null)));
       if (token !== navigationVersion) return;
       state.details = details.filter(Boolean);
-    } else if (current.page === 'signals' || current.page === 'overview') {
-      const accounts = current.page === 'overview' && state.metrics
-        ? [...state.accounts].sort((a,b) => (b.score ?? -1) - (a.score ?? -1)).slice(0,3) : state.accounts;
-      const details = await Promise.all(accounts.map(account => api('/api/accounts/' + encodeURIComponent(account.id))));
+    } else if (current.page === 'signals') {
+      const details = await Promise.all(state.accounts.map(account => api('/api/accounts/' + encodeURIComponent(account.id))));
       if (token !== navigationVersion) return;
       state.details = details;
     }
@@ -276,9 +255,11 @@ async function refreshPage() {
   }
 }
 
-function publicBanner() {
-  if (!state.public?.enabled) return '';
-  return '<p class="public-banner" role="status">Public demo · data resets daily · live runs left today: ' + html(state.public.live_runs_left ?? 0) + '</p>';
+/** Results for each campaign, as the server counts them. */
+async function campaignMetrics() {
+  const entries = await Promise.all(state.campaigns.map(async campaign =>
+    [campaign.id,await api('/api/metrics?campaign_id=' + encodeURIComponent(campaign.id)).catch(() => null)]));
+  return Object.fromEntries(entries);
 }
 
 let navigationVersion = 0;
@@ -288,9 +269,9 @@ function render(current = route(), { preserve = false } = {}) {
   const focused = preserve ? document.activeElement?.closest('[data-run-step]')?.dataset.runStep : '';
   const view = () => {
     switch (current.page) {
-      case 'account': return state.account ? accountPage(state,state.account) : empty('Account not found','Select an account from the account list.','accounts',anchor('All accounts',path('accounts'),'back'));
+      case 'account': return state.account ? accountPage(state,state.account) : empty('Account not found','Choose one from the account list.',anchor('All accounts',path('accounts')));
       case 'company': return companyPage(state);
-      case 'campaigns': return campaignsPage(state);
+      case 'campaigns': return current.id === 'new' ? newCampaignPage(state,current.query) : campaignsPage(state);
       case 'accounts': return accountsPage(state);
       case 'signals': return signalsPage(state);
       case 'monitoring': return monitoringPage(state);
@@ -301,7 +282,7 @@ function render(current = route(), { preserve = false } = {}) {
       default: return overview(state);
     }
   };
-  main.innerHTML = publicBanner() + view();
+  main.innerHTML = view();
   main.setAttribute('aria-busy','false');
   for (const details of main.querySelectorAll('[data-run-step]')) {
     if (openSteps.includes(details.dataset.runStep)) details.open = true;
@@ -310,8 +291,7 @@ function render(current = route(), { preserve = false } = {}) {
 }
 
 function showFailure(error) {
-  main.innerHTML = panel('Workspace unavailable','<div class="panel-body">' + alert(error.message,'warning') + '<div class="section-space">' +
-    button('Try again',{action:'refresh',icon:'refresh'}) + '</div></div>',{glyph:'alert'});
+  main.innerHTML = '<section class="first-run"><h1>SignalOps is unavailable</h1><p role="alert">' + html(error.message) + '</p><div>' + button('Try again',{action:'refresh',style:'primary'}) + '</div></section>';
   main.setAttribute('aria-busy','false');
 }
 
@@ -341,11 +321,72 @@ async function mutation(callback, trigger, errorTarget) {
   }
 }
 
-function panelTab(kind, value, focus = true) {
-  if (kind === 'detail') state.accountTab = value;
-  else state.studioTab = value;
+function studioTab(value, focus = true) {
+  state.studioTab = value;
   render(route(),{preserve:true});
-  if (focus) document.getElementById(kind + '-tab-' + value)?.focus();
+  if (focus) document.getElementById('studio-tab-' + value)?.focus();
+}
+
+const studioDraft = () => state.account?.drafts.find(draft => draft.channel === state.studioTab);
+const savedParts = draft => partsOf(draft.body,draft.review?.lines);
+
+/** Change the unsaved copy of the draft on screen. A copy that matches the saved text is dropped. */
+function editDraft(change) {
+  const draft = studioDraft();
+  if (!draft) return;
+  const next = change(state.edits.get(draft.id) ?? savedParts(draft));
+  if (bodyOf(next) === draft.body && next.parts.every(part => part.text)) state.edits.delete(draft.id);
+  else state.edits.set(draft.id,next);
+}
+
+function focusLine(index, at = null) {
+  const line = main.querySelector('[data-line="' + index + '"]');
+  if (!line) return;
+  line.focus();
+  const text = line.querySelector('mark')?.firstChild ?? line;
+  const range = document.createRange();
+  range.setStart(text,Math.min(at ?? Infinity,text.nodeType === Node.TEXT_NODE ? text.length : text.childNodes.length));
+  getSelection().removeAllRanges();
+  getSelection().addRange(range);
+}
+
+function changeLines(change, focus = null) {
+  editDraft(change);
+  render(route(),{preserve:true});
+  if (focus !== null) focusLine(focus);
+}
+
+function addLine(index) {
+  changeLines(edit => ({ ...edit, parts:edit.parts.toSpliced(index,0,{ before:index ? '\n\n' : '', text:'', line:null }) }),index);
+}
+
+/** Save a draft's text. The server checks every line again. */
+async function saveBody(id, body) {
+  await api(draftUrl(id),{method:'PATCH',body:{body}});
+  state.edits.delete(id);
+  await fetchBase();
+  await refreshPage();
+}
+
+function reviewDraft(id) {
+  return state.review.flatMap(account => account.drafts.map(draft => ({ account, draft }))).find(item => item.draft.id === id);
+}
+
+function openReview(id) {
+  state.reviewId = id;
+  if (route().page === 'review') { render(route(),{preserve:true}); focusReview(); }
+  else navigate('review');
+}
+
+const firstStop = account => needsSource(account) ? account.id : account.drafts[0].id;
+
+async function startRun(campaignId) {
+  const from = location.hash;
+  await post('/api/campaigns/' + encodeURIComponent(campaignId) + '/run');
+  await fetchBase();
+  if (location.hash === from) navigate('campaigns');
+  else await refreshPage();  // They have moved on, so leave them where they are.
+  notify('Campaign run started.');
 }
 
 const splitList = raw => String(raw ?? '').split(/[\n,]/).map(item => item.trim()).filter(Boolean);
@@ -354,18 +395,23 @@ const post = (url,body) => api(url,{method:'POST',body});
 const draftUrl = id => '/api/drafts/' + encodeURIComponent(id);
 
 async function runAction(action, value, trigger) {
-  const textarea = document.getElementById('draft-body');
   switch (action) {
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
-    case 'new-campaign': campaignForm(); return;
-    case 'campaign-for': campaignForm({seller:value,mode:'live'}); return;
+    case 'campaign-for': location.hash = '#campaigns/new?seller=' + encodeURIComponent(value); return;
+    case 'try-sample': {
+      const sample = state.campaigns.find(item => item.is_sample) ?? state.campaigns.find(item => item.mode === 'demo')
+        ?? await post('/api/campaigns',{ name:'Sample companies', mode:'demo', account_limit:6 });
+      await startRun(sample.id);
+      return;
+    }
+    case 'add-source': addSource(value); return;
     case 'edit-profile': {
       const profile = (state.settings.sellers ?? []).find(item => item.id === value);
       if (!profile) return;
       showDialog('Edit profile','Correct what the website draft got wrong. Searches are rebuilt from the signals you choose.',
         profileEditForm(profile) + '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
-        button('Save profile',{type:'submit',style:'primary',icon:'check'}) + '</div>','profile-edit-form');
+        button('Save profile',{type:'submit',style:'primary'}) + '</div>','profile-edit-form',true);
       dialog.querySelector('form').dataset.profileId = value;
       return;
     }
@@ -390,10 +436,10 @@ async function runAction(action, value, trigger) {
       render();
       notify('Profile deleted.');
       return;
-    case 'live-research': liveResearchForm(); return;
     case 'add-research-sources': addResearchSourcesForm(...value.split('~')); return;
     case 'suggest-public-urls': {
-      const urls = trigger.closest('form').elements.urls;
+      const fields = trigger.closest('form').elements;
+      const urls = fields.urls ?? fields.companies;
       urls.value = [...new Set([...splitUrls(urls.value), ...liveStarterUrls])].join('\n');
       urls.focus();
       return;
@@ -402,7 +448,7 @@ async function runAction(action, value, trigger) {
     case 'export': exportDialog(); return;
     case 'workspaces':
       await fetchWorkspaces();
-      showDialog('Workspaces','Each workspace keeps its own campaigns, profiles, watches and approvals.',workspacesDialog(state));
+      showDialog('Clients','Each client has its own workspace, with its own campaigns, profiles, watches and approvals.',workspacesDialog(state));
       return;
     case 'switch-workspace': await switchWorkspace(value); return;
     case 'delete-workspace': {
@@ -422,11 +468,10 @@ async function runAction(action, value, trigger) {
       }
       await switchWorkspace('default','Workspace deleted.');
       return;
-    case 'detail-tab': panelTab('detail',value); return;
-    case 'studio-tab': panelTab('studio',value); return;
+    case 'studio-tab': studioTab(value); return;
     case 'show-evidence': {
       const [accountId,evidenceId] = value.split('~');
-      const account = state.account?.id === accountId ? state.account : state.details.find(item => item.id === accountId);
+      const account = findAccount(accountId);
       const evidence = account?.evidence.find(item => String(item.id) === evidenceId);
       if (evidence) showDialog('Source evidence',account.name,evidenceRecord(evidence,account));
       return;
@@ -439,7 +484,7 @@ async function runAction(action, value, trigger) {
           {full:true,hint:state.public?.enabled ? 'Public demo campaigns last a day, so they are checked hourly. Offline demo checks are free.'
             : campaign.mode === 'live' ? 'Each check is a full live run and spends search and model credits.' : 'Offline demo checks are free.'}) +
         '<p class="form-error" id="watch-error" role="alert"></p><div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) +
-        button('Start watching',{type:'submit',style:'primary',icon:'bell'}) + '</div>','watch-form');
+        button('Start watching',{type:'submit',style:'primary'}) + '</div>','watch-form');
       dialog.querySelector('form').dataset.campaignId = value;
       return;
     }
@@ -456,10 +501,7 @@ async function runAction(action, value, trigger) {
       notify('All changes marked as read.');
       return;
     case 'run-campaign':
-      await post('/api/campaigns/' + encodeURIComponent(value) + '/run');
-      await fetchBase();
-      navigate('activity');
-      notify('Campaign run started.');
+      await startRun(value);
       return;
     case 'retry-run':
       await post('/api/runs/' + encodeURIComponent(value) + '/retry');
@@ -500,26 +542,51 @@ async function runAction(action, value, trigger) {
       navigate('overview');
       notify('Demo data restored.');
       return;
-    case 'copy-draft':
-      if (!textarea) return;
+    case 'copy-draft': {
+      const draft = studioDraft();
+      if (!draft) return;
       try {
-        await navigator.clipboard.writeText(textarea.value);
+        await navigator.clipboard.writeText(state.edits.has(draft.id) ? bodyOf(state.edits.get(draft.id)) : draft.body);
         notify('Draft copied.');
       } catch {
-        textarea.focus();
-        textarea.select();
-        notify('Draft selected. Use your keyboard to copy it.');
+        notify('The browser blocked copying. Select the text and copy it with your keyboard.','error');
       }
       return;
+    }
+    case 'add-line': addLine((state.edits.get(studioDraft().id) ?? savedParts(studioDraft())).parts.length); return;
+    case 'remove-line': changeLines(edit => withoutPart(edit,Number(value))); return;
+    case 'cite-source': showDialog('Cite a source','The stored words replace the line. Reword them to fit, then save: the checker looks for the match.',citeDialog(state.account,value),'',true); return;
+    case 'use-quote': {
+      const [index,id] = value.split('~');
+      const record = state.account.evidence.find(item => String(item.id) === id);
+      if (!record) return;
+      dialog.close();
+      changeLines(edit => ({ ...edit, parts:edit.parts.with(Number(index),{ ...edit.parts[index], text:record.excerpt.replace(/\s+/g,' ').trim() }) }),Number(index));
+      return;
+    }
+    case 'discard-edits':
+      state.edits.delete(value);
+      render(route(),{preserve:true});
+      return;
+    case 'save-draft': {
+      const error = document.getElementById('draft-error');
+      try {
+        await saveBody(value,bodyOf(state.edits.get(value)));
+        notify('Draft saved and checked.');
+      } catch(problem) {
+        error.textContent = problem.message;
+      }
+      return;
+    }
     case 'regenerate-draft':
-      actionDialog('Regenerate this draft?','The regenerated draft replaces the current text and requires a new review.','Regenerate draft','confirm-regenerate',value);
+      actionDialog('Write this draft again?','The new draft replaces the current text and needs a new review.','Write it again','confirm-regenerate',value);
       return;
     case 'confirm-regenerate':
       await post(draftUrl(value) + '/regenerate');
       state.edits.delete(value);
       dialog.close();
       await refreshPage();
-      notify('Draft regenerated.');
+      notify('Draft written again.');
       return;
     case 'sync-crm':
       await post(draftUrl(value) + '/crm');
@@ -528,19 +595,48 @@ async function runAction(action, value, trigger) {
       return;
     case 'review-back': moveReview(-1); return;
     case 'review-skip': moveReview(1); return;
-    case 'review-clear':
-      state.reviewFilters = { checks: '', channel: '' };
-      moveReview(0);
+    case 'review-open': openReview(value); return;
+    case 'review-account': {
+      const found = state.review.find(account => account.id === value);
+      if (found) openReview(firstStop(found));
       return;
+    }
+    case 'review-campaign': {
+      const first = state.review.find(account => account.campaign_id === value && !needsSource(account)) ?? state.review.find(account => account.campaign_id === value);
+      openReview(first ? firstStop(first) : '');
+      return;
+    }
+    case 'review-remove-line': {
+      const [id,index] = value.split('~');
+      const found = reviewDraft(id);
+      if (!found) return;
+      const before = found.draft.body;
+      state.reviewId = id;
+      await saveBody(id,bodyOf(withoutPart(savedParts(found.draft),Number(index))));
+      focusReview();
+      notify('Line removed.','success',async () => { state.reviewId = id; await saveBody(id,before); });
+      return;
+    }
+    case 'undo': {
+      const back = undo;
+      undo = null;
+      trigger.closest('.toast')?.remove();
+      await back?.();
+      return;
+    }
+    case 'undo-approval': await undoApproval(value); return;
     case 'review-approve':
     case 'approve-draft': {
       if (state.edits.has(value)) throw new Error('Save your edits before approving.');
-      const drafts = route().page === 'review' ? state.review.flatMap(account => account.drafts) : state.account?.drafts ?? [];
-      const missing = unsourced(drafts.find(draft => draft.id === value)?.review);
+      const draft = route().page === 'review' ? reviewDraft(value)?.draft : studioDraft();
+      const missing = unsourced(draft?.review);
       if (!missing.length) { await approveDraft(value); return; }
-      showDialog('Approve without a source?','SignalOps found nothing that backs ' + (missing.length === 1 ? 'this line.' : 'these lines.') + ' Approve only if you know it is true.',
-        '<ul class="unsourced-lines">' + missing.map(line => '<li><mark class="mark-no">' + html(line.text) + '</mark></li>').join('') + '</ul><div class="dialog-actions">' +
-        button('Go back',{action:'close-dialog'}) + button('Approve anyway',{action:'approve-unsourced',value,style:'danger'}) + '</div>');
+      const one = missing.length === 1;
+      showDialog(one ? 'Approve a line with no source?' : 'Approve ' + missing.length + ' lines with no source?','',
+        '<ul class="unsourced-lines">' + missing.map(line => '<li>' + chip('unsupported') + '<p class="line-text"><mark class="mark-no">' + html(line.text) + '</mark></p></li>').join('') + '</ul>' +
+        '<p>SignalOps found nothing that backs ' + (one ? 'this line. Keep it only if you know it is true.' : 'these lines. Keep them only if you know they are true.') + ' The approval will record that you confirmed ' + (one ? 'it' : 'them') + '.</p>' +
+        '<label class="confirm"><input type="checkbox" id="confirm-unsourced"> ' + (one ? 'I checked this line and it is true' : 'I checked these lines and they are true') + '</label><div class="dialog-actions">' +
+        button('Go back',{action:'close-dialog'}) + button('Approve draft',{action:'approve-unsourced',value,style:'primary',disabled:true}) + '</div>');
       return;
     }
     case 'approve-unsourced':
@@ -553,12 +649,22 @@ async function runAction(action, value, trigger) {
 async function approveDraft(id, acceptUnsourced = false) {
   const queued = route().page === 'review';
   if (queued) state.reviewIndex = currentReview(state).index;  // The next draft moves into this place.
-  await post(draftUrl(id) + '/approve' + (acceptUnsourced ? '?accept_unsourced=true' : ''));
+  const draft = await post(draftUrl(id) + '/approve' + (acceptUnsourced ? '?accept_unsourced=true' : ''));
+  const name = findAccount(draft.account_id)?.name ?? 'account';
   if (queued) state.reviewId = '';
   await fetchBase();
   await refreshPage();
   if (queued) focusReview();
-  notify('Draft approved.');
+  notify('Approved: ' + channelLabel(draft.channel) + ' to ' + name,'success',canUndo(state) ? () => undoApproval(id) : null);
+}
+
+async function undoApproval(id) {
+  await post(draftUrl(id) + '/unapprove');
+  state.reviewId = id;
+  await fetchBase();
+  await refreshPage();
+  if (route().page === 'review') focusReview();
+  notify('Back in the review queue.');
 }
 
 function focusReview() {
@@ -568,24 +674,16 @@ function focusReview() {
 function moveReview(step) {
   const { items, index } = currentReview(state);
   state.reviewIndex = Math.max(0,Math.min(items.length - 1,index + step));
-  state.reviewId = items[state.reviewIndex]?.draft.id ?? '';
+  state.reviewId = items[state.reviewIndex]?.id ?? '';
   render(route(),{preserve:true});
   focusReview();
-}
-
-function filterReview(change) {
-  Object.assign(state.reviewFilters,change);
-  state.reviewId = '';
-  state.reviewIndex = 0;
-  const focused = document.activeElement?.id;
-  render(route(),{preserve:true});
-  document.getElementById(focused)?.focus();
 }
 
 async function switchWorkspace(id, message = '') {
   selectWorkspace(id);
   state.edits.clear();
   state.filters = defaultFilters();
+  state.signalFilters = { account: '', kind: '', sort: 'newest' };
   state.account = null;
   state.details = [];
   state.review = [];
@@ -597,7 +695,8 @@ async function switchWorkspace(id, message = '') {
   notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['review-back','review-skip','review-clear','workspaces','delete-workspace','new-campaign','edit-profile','delete-profile','live-research','add-research-sources','suggest-public-urls','close-dialog','detail-tab','studio-tab','show-evidence','copy-draft','toggle-menu','export','reset-demo','regenerate-draft']);
+const readonlyActions = new Set(['review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+  'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
   if (control?.disabled) return;
@@ -608,19 +707,25 @@ document.addEventListener('click', event => {
     else void mutation(invoke,control);
   } else if (!event.target.closest('#sidebar') || event.target.closest('.nav-link')) {
     sidebar.classList.remove('open');
-    header.querySelector('.mobile-menu')?.setAttribute('aria-expanded','false');
+    header.querySelector('.menu-button')?.setAttribute('aria-expanded','false');
   }
 });
 
 document.addEventListener('keydown',event => {
-  const current = event.target.closest('[role="tab"]');
+  const line = event.target.closest?.('[data-line]');
+  if (line && event.key === 'Enter' && !event.isComposing) {  // A line is one row, so Enter starts the next one.
+    event.preventDefault();
+    addLine(Number(line.dataset.line) + 1);
+    return;
+  }
+  const current = event.target.closest?.('[role="tab"]');
   if (!current || !['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
   const candidates = [...current.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
   const index = candidates.indexOf(current);
   const selected = event.key === 'Home' ? 0 : event.key === 'End' ? candidates.length - 1 :
     (index + (event.key === 'ArrowRight' ? 1 : -1) + candidates.length) % candidates.length;
   event.preventDefault();
-  panelTab(current.dataset.action.split('-')[0],candidates[selected].dataset.value);
+  studioTab(candidates[selected].dataset.value);
 });
 
 function updateAccountResults() {
@@ -634,52 +739,53 @@ document.addEventListener('input',event => {
     state.filters.search = target.value;
     updateAccountResults();
   }
-  if (target.id === 'draft-body') {
-    const form = target.closest('form');
-    const id = form.dataset.draftId;
-    const draft = state.account?.drafts.find(item => item.id === id);
-    const dirty = target.value !== draft?.body;
-    if (dirty) state.edits.set(id,target.value);
-    else state.edits.delete(id);
-    document.getElementById('draft-edit-status').textContent = dirty ? 'Unsaved edits' : 'Saved draft';
-    const running = state.runs.some(run => run.campaign_id === state.account?.campaign_id && activeRun(run));
-    form.querySelector('[data-action="approve-draft"]').disabled = running || dirty || draft?.review?.status !== 'pass' || draft.status === 'approved';
+  if (target.dataset?.line !== undefined) {
+    const index = Number(target.dataset.line);
+    const text = target.textContent.replace(/\s+/g,' ');
+    const draft = studioDraft();
+    const wasDirty = state.edits.has(draft.id);
+    editDraft(edit => ({ ...edit, parts:edit.parts.with(index,{ ...edit.parts[index], text }) }));
+    const dirty = state.edits.has(draft.id);
+    if (wasDirty && !dirty) {  // Typed back to the saved words, so every label holds again.
+      const at = getSelection().focusOffset;
+      render(route(),{preserve:true});
+      focusLine(index,at);
+      return;
+    }
+    // Its label described the old words, so it goes until the line is checked again.
+    target.querySelectorAll('mark').forEach(mark => mark.removeAttribute('class'));
+    const row = target.closest('.line');
+    if (!row.classList.contains('line-edited')) {
+      row.className = 'line line-edited';
+      row.querySelector('.line-label').innerHTML = chip('edited');
+      row.querySelector('.line-backing').innerHTML = '<strong>Changed since the last check</strong><span>Save to label it again.</span>';
+      target.setAttribute('aria-label','Line ' + (index + 1) + ', not checked');
+    }
+    const actions = document.getElementById('studio-actions');
+    if (Boolean(actions.querySelector('[data-action="save-draft"]')) !== dirty) actions.innerHTML = studioActions(state,state.account,draft);
   }
 });
 
 document.addEventListener('change',event => {
   const target = event.target;
   switch (target.id) {
-    case 'campaign-mode': document.getElementById('live-sources').hidden = target.value !== 'live'; break;
-    case 'campaign-seller': document.getElementById('campaign-focus').innerHTML = productFocusOptions(target.value); break;
+    case 'confirm-unsourced': dialog.querySelector('[data-action="approve-unsourced"]').disabled = !target.checked; break;
+    case 'campaign-seller': document.getElementById('campaign-focus').innerHTML = productOptions(state,target.value); break;
     case 'campaign-csv': void importCompanies(target); break;
     case 'priority-filter': state.filters.priority = target.value; updateAccountResults(); break;
     case 'campaign-filter': state.filters.campaign = target.value; updateAccountResults(); break;
     case 'sort-filter': state.filters.sort = target.value; updateAccountResults(); break;
-    case 'review-checks': filterReview({checks:target.value}); break;
-    case 'review-channel': filterReview({channel:target.value}); break;
+    case 'signal-account': case 'signal-kind': case 'signal-sort':
+      state.signalFilters[target.id.slice(7)] = target.value;
+      document.getElementById('signal-results').innerHTML = signalResults(state);
+      break;
     case 'studio-account': navigate('outreach',target.value); break;
   }
 });
 
 document.addEventListener('submit',event => {
   const form = event.target;
-  if (form.id === 'live-research-form') {
-    event.preventDefault();
-    const fields = new FormData(form);
-    const urls = splitUrls(fields.get('urls'));
-    void mutation(async () => {
-      const campaign = await post('/api/campaigns',{
-        name:fields.get('name'), mode:'live', urls, account_limit:6,
-        objective:'Find public, evidence-backed reasons to ask about API or AI infrastructure.'
-      });
-      await post('/api/campaigns/' + encodeURIComponent(campaign.id) + '/run');
-      dialog.close();
-      await fetchBase();
-      navigate('activity');
-      notify('Live public-source research started.');
-    },event.submitter,document.getElementById('live-research-error'));
-  } else if (form.id === 'workspace-form') {
+  if (form.id === 'workspace-form') {
     event.preventDefault();
     const name = new FormData(form).get('name');
     void mutation(async () => {
@@ -714,12 +820,14 @@ document.addEventListener('submit',event => {
     event.preventDefault();
     const fields = new FormData(form);
     const { campaignId, runId } = form.dataset;
+    const run = event.submitter?.value === 'run';
     void mutation(async () => {
       await post('/api/campaigns/' + encodeURIComponent(campaignId) + '/import',{
         companies:splitList(fields.get('companies')), urls:splitUrls(fields.get('urls'))
       });
       if (runId) await post('/api/runs/' + encodeURIComponent(runId) + '/retry');
       dialog.close();
+      if (run) { await startRun(campaignId); return; }
       await fetchBase();
       await refreshPage();
       notify(runId ? 'Sources saved. Workflow retry started.' : 'Research sources saved.');
@@ -771,28 +879,24 @@ document.addEventListener('submit',event => {
   } else if (form.id === 'campaign-form') {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
-    const values = {
-      ...fields, companies: splitList(fields.companies), urls: fields.mode === 'live' ? splitUrls(fields.urls) : [],
-      account_limit: Number(fields.account_limit)
-    };
+    const live = fields.mode === 'live';
+    // A pasted page link is a page to read. Anything else names a company.
+    const entries = splitList(fields.companies);
+    const urls = live ? entries.filter(item => /^https?:\/\/[^/]+\/./i.test(item)) : [];
+    const companies = entries.filter(item => !urls.includes(item));
+    const limit = Number(form.elements.account_limit.max);
+    const values = { ...fields, companies, urls, account_limit:Math.min(limit,Math.max(Number(fields.account_limit),entries.length)) };
+    const run = event.submitter?.value !== 'save';
     void mutation(async () => {
-      await post('/api/campaigns',values);
-      dialog.close();
+      if (entries.length > limit) throw new Error('A campaign takes up to ' + limit + ' companies. Remove ' + (entries.length - limit) + '.');
+      const campaign = await post('/api/campaigns',values);
+      if (run) {
+        try { await startRun(campaign.id); return; } catch(error) { notify('Saved, but not started. ' + error.message,'error'); }
+      }
       await fetchBase();
       navigate('campaigns');
-      notify('Campaign created.');
+      if (!run) notify('Campaign saved.');
     },event.submitter,document.getElementById('campaign-error'));
-  } else if (form.id === 'draft-form') {
-    event.preventDefault();
-    const id = form.dataset.draftId;
-    const body = new FormData(form).get('body');
-    void mutation(async () => {
-      await api(draftUrl(id),{method:'PATCH',body:{body}});
-      if (state.edits.get(id) === body) state.edits.delete(id);
-      await fetchBase();
-      await refreshPage();
-      notify('Draft saved and checked.');
-    },event.submitter,document.getElementById('draft-error'));
   }
 });
 
@@ -821,11 +925,10 @@ async function importCompanies(input) {
 
 function setRouteOptions() {
   const current = route();
-  if (current.page === 'account') state.accountTab = 'summary';
   if (current.page === 'accounts') state.filters.campaign = current.query.get('campaign') ?? '';
   if (current.page === 'outreach') {
     const channel = current.query.get('channel');
-    if (['email','linkedin','cold_call','follow_up','objections','handoff'].includes(channel)) state.studioTab = channel;
+    if (channels.includes(channel)) state.studioTab = channel;
   }
 }
 
@@ -837,7 +940,11 @@ window.addEventListener('hashchange', () => {
   sidebar.classList.remove('open');
   setRouteOptions();
   window.scrollTo(0,0);
-  void refreshPage().then(() => main.focus({preventScroll:true}));
+  void refreshPage().then(() => {
+    const line = route().page === 'outreach' ? route().query.get('line') : null;
+    if (line) focusLine(Number(line));
+    else main.focus({preventScroll:true});
+  });
 });
 
 let polling = false;
@@ -860,17 +967,14 @@ setInterval(async () => {
     }
     const visible = route();
     if (visible.page !== current.page || visible.id !== current.id) return;
-    if (['overview','activity','campaigns'].includes(current.page)) render(current,{preserve:true});
+    if (completed && current.page === 'campaigns' && current.id !== 'new') state.campaignMetrics = await campaignMetrics();
+    if (['overview','activity','campaigns'].includes(current.page) && current.id !== 'new') render(current,{preserve:true});
     if (current.page === 'accounts') updateAccountResults();
-    if (completed && ['overview','signals','account','outreach'].includes(current.page)) {
-      const editor = current.page === 'outreach' && document.activeElement?.id === 'draft-body'
-        ? [document.activeElement.selectionStart,document.activeElement.selectionEnd] : null;
+    if (completed && ['overview','signals','account','outreach','review'].includes(current.page)) {
+      const line = document.activeElement?.dataset?.line;
+      const at = line === undefined ? null : getSelection().focusOffset;
       await refreshPage();
-      if (editor && route().page === 'outreach') {
-        const newEditor = document.getElementById('draft-body');
-        newEditor?.focus({preventScroll:true});
-        newEditor?.setSelectionRange(...editor);
-      }
+      if (line !== undefined && route().page === 'outreach') focusLine(Number(line),at);
     }
   } catch(error) {
     notify(error.message,'error');
