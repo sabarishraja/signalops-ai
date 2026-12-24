@@ -133,10 +133,10 @@ def screenshot(page, name):
         page.screenshot(path=target, full_page=False, animations="disabled", style="#toast { visibility: hidden }")
 
 
-def demo_account(website, name):
-    """A finished one-account demo campaign, and that account in full."""
+def demo_account(website, name, limit=1):
+    """A finished demo campaign, one account by default, and its best account in full."""
     with httpx.Client(base_url=website[0], trust_env=False, timeout=10) as api:
-        campaign = api.post("/api/campaigns", json={"name": name, "mode": "demo", "account_limit": 1}).json()
+        campaign = api.post("/api/campaigns", json={"name": name, "mode": "demo", "account_limit": limit}).json()
         run = api.post(f"/api/campaigns/{campaign['id']}/run").json()
         for _ in range(100):
             if api.get(f"/api/runs/{run['id']}").json()["status"] == "completed":
@@ -630,22 +630,27 @@ def test_review_queue_approves_and_moves_on(page):
     expect(page.locator(f"#studio-tab-{channel}")).to_have_attribute("aria-selected", "true")
 
 
-def test_review_queue_steps_through_an_account_that_needs_a_source(page):
+def test_review_queue_steps_through_an_account_that_needs_a_source(page, website):
+    # Two campaigns hold the same sample companies, so neighbouring stops can share a name. Compare ids instead.
+    demo_account(website, "Held stops one", limit=6)
+    demo_account(website, "Held stops two", limit=6)
     page.goto("/app#review")
+    current = page.locator('.queue-row[aria-current="true"]')
     held = page.get_by_test_id("review-held")
     skip = page.get_by_role("button", name="Skip", exact=True)
     expect(skip).to_be_visible()
-    for _ in range(60):  # Good drafts come first, so keep skipping.
+    for _ in range(200):  # Good drafts come first, so keep skipping.
         if held.count():
             break
         skip.click()
     expect(held.get_by_role("heading", level=1)).to_contain_text("needs a source first")
     expect(page.get_by_role("button", name=re.compile("^Approve|^Review and approve"))).to_have_count(0)
-    name = held.get_by_role("heading", level=1).inner_text()
+    stop = current.get_attribute("data-value")
     skip.click()
-    expect(held.get_by_role("heading", level=1)).not_to_have_text(name)
+    expect(current).not_to_have_attribute("data-value", stop)
+    expect(held).to_be_visible()
     page.get_by_role("button", name="Back", exact=True).click()
-    expect(held.get_by_role("heading", level=1)).to_have_text(name)
+    expect(current).to_have_attribute("data-value", stop)
     held.get_by_role("button", name="Add a source").click()
     expect(page.get_by_role("dialog")).to_contain_text("fictional")
 
