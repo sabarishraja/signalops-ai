@@ -24,6 +24,7 @@ SESSION_COOKIE = "signalops_session"
 # Routes that answer without a session on a private server.
 OPEN_PATHS = frozenset({"/api/health", "/api/public", "/api/session", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"})
 READ = ("GET", "HEAD", "OPTIONS")
+VIEWER_MAY = "/api/drafts/{draft_id}/feedback"  # The one change a viewer may make to a workspace.
 LOG = logging.getLogger("signalops.access")
 
 
@@ -98,7 +99,7 @@ def scope_of(request: Request) -> Scope:
     if not hasattr(request.state, "scope"):
         request.state.scope = _scope(request)
     scope: Scope = request.state.scope
-    if scope.role == "viewer" and request.method not in READ:
+    if scope.role == "viewer" and request.method not in READ and getattr(request.scope.get("route"), "path", "") != VIEWER_MAY:
         raise HTTPException(403, "You can view this workspace but not change it. Ask an owner for access.")
     return scope
 

@@ -348,7 +348,7 @@ class Workflow:
             # Unchanged sources keep reviewed drafts; Outreach Generation then confirms nothing else moved.
             for draft in [] if unchanged else account.drafts:
                 draft.status = "pending"
-                draft.approved_at = None
+                draft.approved_at = draft.approved_by = None
                 draft.updated_at = now()
                 draft.review.status = "needs_review"
                 draft.review.issues = ["Research was refreshed. Regenerate and verify before approving."]

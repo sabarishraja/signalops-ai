@@ -2,7 +2,7 @@ import { alert, badge, button, empty, html, options, pageHead, panel, shortDay, 
 import { currentWorkspace, scopedUrl } from './workspaces.js';
 
 export const roleNames = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
-const roleOptions = [['member', 'Member: can research, edit and approve'], ['viewer', 'Viewer: can read and export, for a client'], ['owner', 'Owner: can also manage the team']];
+const roleOptions = [['member', 'Member: can research, edit and approve'], ['viewer', 'Viewer: can read, export and give feedback, for a client'], ['owner', 'Owner: can also manage the team']];
 const ownRole = state => currentWorkspace(state).role ?? 'owner';
 export const isOwner = state => ownRole(state) === 'owner';
 export const isViewer = state => ownRole(state) === 'viewer';
@@ -69,6 +69,7 @@ const events = {
   'campaign.created': 'Created a campaign', 'campaign.run': 'Ran a campaign', 'campaign.retried': 'Retried a run', 'campaign.cancelled': 'Cancelled a run',
   'campaign.sources_added': 'Added sources', 'campaign.watched': 'Started watching', 'campaign.unwatched': 'Stopped watching',
   'draft.edited': 'Edited a draft', 'draft.rewritten': 'Had a draft rewritten', 'draft.approved': 'Approved a draft', 'draft.unapproved': 'Undid an approval',
+  'draft.commented': 'Commented on a draft', 'draft.change_requested': 'Asked for a change', 'draft.change_resolved': 'Resolved a request',
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
@@ -140,4 +141,4 @@ export function personLink(state, current) {
     (user.name ? '<small>' + html(user.email) + '</small>' : '') + '</span>' + (session.invitations.length ? '<span class="nav-count" aria-label="' + session.invitations.length + ' invitations">' + session.invitations.length + '</span>' : '') + '</a>';
 }
 
-export const viewerNote = state => isViewer(state) && state.session?.user ? alert('You can read and export this workspace. Ask an owner if you need to change something.') : '';
+export const viewerNote = state => isViewer(state) && state.session?.user ? alert('You can read and export this workspace, and leave feedback on any draft.') : '';

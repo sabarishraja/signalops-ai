@@ -10,12 +10,12 @@ from fastapi.responses import JSONResponse, Response
 from . import accounts
 from .access import (
     SESSION_COOKIE, accounts_config, accounts_of, actor_of, config_of, current, identity, owned_scope, person, record,
-    require_role,
+    require_role, require_visible_draft, scope_of,
 )
 from .accounts import Refused
 from .export import csv_value, slug
 from .models import (
-    ApiKey, ApiKeyInput, AuditEvent, EmailInput, Invitation, InvitationInput, Member, NameInput, NewApiKey, RoleInput,
+    ApiKey, ApiKeyInput, AuditEvent, Draft, EmailInput, Feedback, Invitation, InvitationInput, Member, NameInput, NewApiKey, RoleInput,
     SessionInfo, TokenInput, User, Workspace, now,
 )
 from .public import visitor_hash
@@ -215,6 +215,34 @@ def revoke_key(workspace_id: str, key_id: str, request: Request, workflow: Workf
     return Response(status_code=204)
 
 
+# ---- Feedback on drafts ------------------------------------------------------------------------------
+
+def draft_label(workflow: Workflow, draft: Draft) -> str:
+    account = workflow.store.account(draft.account_id)
+    return f"{draft.channel.replace('_', ' ').capitalize()} to {account.name if account else 'a removed account'}"
+
+
+@router.get("/api/feedback")
+def feedback(request: Request, workflow: Workflow = Depends(current)) -> list[Feedback]:
+    return workflow.store.feedback(scope_of(request).workspace_id)
+
+
+@router.post("/api/feedback/{feedback_id}/resolve", dependencies=[Depends(accounts_on)])
+def resolve_feedback(feedback_id: str, request: Request, workflow: Workflow = Depends(current)) -> Feedback:
+    workspace_id = scope_of(request).workspace_id
+    found = workflow.store.feedback(workspace_id, feedback_id)
+    if not found:
+        raise HTTPException(404, "That feedback was not found.")
+    if found[0].change and not found[0].resolved_at:
+        draft = require_visible_draft(request, workflow, found[0].draft_id)
+        actor = actor_of(request)
+        assert actor
+        with workflow.store.connect(write=True) as connection:
+            workflow.store.resolve_feedback(connection, feedback_id)
+            workflow.store.write_event(connection, workspace_id, actor, "draft.change_resolved", draft.id, draft_label(workflow, draft))
+    return workflow.store.feedback(workspace_id, feedback_id)[0]
+
+
 # ---- Audit log and data ----------------------------------------------------------------------------
 
 @router.get("/api/audit")
@@ -252,7 +280,7 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
         "runs": store.runs(within=ids), "seller_profiles": store.seller_profiles(workspace_id),
         "watches": [item for item in store.watches() if item.campaign_id in ids],
         "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
-        "audit": store.events(workspace_id, None),
+        "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
     }
     body = {"workspace": workspace.model_dump(), "exported_at": now()} | {
         key: [item.model_dump() for item in items] for key, items in parts.items()}  # type: ignore[attr-defined]

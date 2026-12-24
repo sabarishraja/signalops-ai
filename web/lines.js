@@ -9,9 +9,10 @@ export function draftState(draft) {
   return unsourced(draft.review).length ? 'check' : 'ready';
 }
 
-export function tally(drafts) {
+/** `asked` says whether someone's request for a change holds a draft. */
+export function tally(drafts, asked = () => false) {
   const totals = { ready: 0, check: 0, held: 0 };
-  for (const draft of drafts) totals[draftState(draft)] += 1;
+  for (const draft of drafts) totals[asked(draft) ? 'held' : draftState(draft)] += 1;
   return totals;
 }
 

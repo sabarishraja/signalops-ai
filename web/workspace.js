@@ -1,6 +1,7 @@
 import { alert, badge, button, count, empty, html, icon, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
 import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
+import { changeAsked } from './feedback.js';
 import { needsSource, origin, sourceButton, tally } from './lines.js';
 import { isOwner } from './team.js';
 
@@ -37,7 +38,7 @@ export function anchor(text, href, glyph, style = 'secondary') {
 function draftNote(state, account) {
   const queued = state.review.find(item => item.id === account.id);
   if (!queued) return account.outreach_status === 'approved' ? ['ok','All approved',''] : ['plain','No drafts',''];
-  const { ready, check, held } = tally(queued.drafts);
+  const { ready, check, held } = tally(queued.drafts,changeAsked(state));
   if (needsSource(queued)) return ['warn',held + ' held, needs a source',''];
   if (check) return ['bad',ready + check + held + ' waiting, ' + check + ' to check','review'];
   return held ? ['warn',ready + held + ' waiting, ' + held + ' held','review'] : ['strong',ready + ' ready','review'];
@@ -59,7 +60,7 @@ function accountTable(state, accounts) {
 const newCampaign = (style = 'primary') => anchor('New campaign',path('campaigns','new'),'plus',style);
 
 function hero(state) {
-  const { ready, check, held } = tally(state.review.flatMap(account => account.drafts));
+  const { ready, check, held } = tally(state.review.flatMap(account => account.drafts),changeAsked(state));
   const total = ready + check + held;
   const running = state.runs.some(activeRun);
   let title, text, action;

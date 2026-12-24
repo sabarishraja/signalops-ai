@@ -92,7 +92,7 @@ export function badge(value, text = label(value)) {
 // changes anyway; this keeps the page honest.
 const changes = new Set(['try-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
   'read-alerts','run-campaign','retry-run','cancel-run','reset-demo','clear-integration','test-webhook','regenerate-draft','sync-crm','review-remove-line','undo-approval',
-  'review-approve','approve-draft','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
+  'review-approve','approve-draft','resolve-feedback','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
 let readOnly = false;
 export const setReadOnly = value => { readOnly = value; };
 export const isReadOnly = () => readOnly;

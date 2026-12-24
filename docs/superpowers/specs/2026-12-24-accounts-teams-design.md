@@ -43,6 +43,7 @@ Startup refuses to continue when accounts are on and: `SIGNALOPS_BASE_URL` is mi
 | --- | --- | --- | --- |
 | Read campaigns, accounts, drafts, reports; export | yes | yes | yes |
 | Create, run, edit, approve, watch | no | yes | yes |
+| Leave feedback on a draft (added the same day, `2026-12-24-draft-feedback-design.md`) | yes | yes | yes |
 | Create another workspace | no | yes | yes |
 | Rename, delete, integrations, members, API keys, audit log, full data download | no | no | yes |
 

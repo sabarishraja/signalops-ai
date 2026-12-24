@@ -165,6 +165,40 @@ def test_an_approval_names_the_person_and_reaches_the_audit_log(page, team_site)
     screenshot(page, "audit-phone.png")
 
 
+def test_a_client_asks_for_a_change_and_the_owner_resolves_it(page, team_site):
+    sign_in(page, team_site)
+    client = "reviewer@acme.example"
+    page.goto("/app#team")
+    page.locator("#invite-form").get_by_label("Email").fill(client)
+    page.locator("#invite-form").get_by_label("Role").select_option("viewer")
+    page.get_by_role("button", name="Send invitation").click()
+    expect(page.get_by_text("Invitation sent to " + client)).to_be_visible()
+    page.context.clear_cookies()
+    open_link(page, team_site.link(client))
+    page.goto("/app#review")
+    page.get_by_label("Your feedback").fill("Please say <b>why now</b> earlier.")
+    page.get_by_role("button", name="Ask for a change").click()
+    note = page.locator("[data-testid=feedback]").first
+    expect(note).to_contain_text("Please say <b>why now</b> earlier.")
+    expect(note).to_contain_text("Change requested")
+    expect(page.get_by_role("button", name="Resolve")).to_have_count(0)
+    screenshot(page, "feedback-client.png")
+
+    page.context.clear_cookies()
+    sign_in(page, team_site)
+    page.goto("/app#review")
+    expect(page.locator("nav[aria-label], .queue").filter(has_text="Change asked").first).to_be_visible()
+    expect(page.get_by_role("button", name="Approve and next")).to_be_disabled()
+    screenshot(page, "feedback-owner.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    no_overflow(page)
+    page.set_viewport_size({"width": 1440, "height": 1000})
+    expect(page.get_by_role("navigation", name="Drafts waiting")).to_contain_text("1 held")  # Not counted as ready.
+    page.get_by_role("button", name="Resolve").click()
+    expect(page.locator("[data-testid=feedback]").first).to_contain_text("Resolved")
+    expect(page.get_by_role("button", name="Approve and next")).to_be_enabled()
+
+
 def test_an_owner_limits_live_research(page, team_site):
     sign_in(page, team_site)
     page.goto("/app#settings")

@@ -24,7 +24,7 @@ const liveStarterUrls = [
 const state = {
   accounts: [], campaigns: [], details: [], runs: [], settings: {}, metrics: null, account: null, public: { enabled: false },
   watches: [], alerts: [], workspaces: [], workspace: storedWorkspace(),
-  session: null, members: [], invitations: [], keys: [], sessions: [], audit: { area: '', events: [], more: false },
+  session: null, members: [], invitations: [], keys: [], sessions: [], feedback: [], feedbackText: {}, audit: { area: '', events: [], more: false },
   review: [], reviewId: '', reviewIndex: 0, campaignMetrics: {},
   filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
@@ -221,7 +221,7 @@ async function fetchSession() {
 async function fetchBase() {
   if (!await fetchSession()) return;
   setReadOnly(isViewer(state));
-  if (state.session.user) state.members = await api(workspaceUrl('/members'));
+  if (state.session.user) [state.members,state.feedback] = await Promise.all([api(workspaceUrl('/members')),api('/api/feedback')]);
   const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts,review] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
     api('/api/public').catch(() => ({ enabled: false })), api('/api/watches').catch(() => []), api('/api/alerts').catch(() => []), api('/api/review').catch(() => [])
@@ -251,6 +251,8 @@ async function refreshPage() {
   if (state.session?.user && !state.workspaces.length) { showNoWorkspace(); return; }
   try {
     const current = route();
+    if (state.session?.user && ['account','outreach','review','overview'].includes(current.page)) state.feedback = await api('/api/feedback');
+    if (token !== navigationVersion) return;
     if (current.page === 'account' || current.page === 'outreach') {
       const id = current.id || [...state.accounts].sort((a,b) => (b.score ?? -1) - (a.score ?? -1)).find(account => account.outreach_status && account.outreach_status !== 'pending')?.id || state.accounts[0]?.id;
       const detail = id ? await api('/api/accounts/' + encodeURIComponent(id)) : null;
@@ -567,6 +569,12 @@ async function runAction(action, value, trigger) {
       await switchWorkspace(joined.id);
       return;
     }
+    case 'resolve-feedback':
+      await post('/api/feedback/' + encodeURIComponent(value) + '/resolve');
+      state.feedback = await api('/api/feedback');
+      render(route(),{preserve:true});
+      notify('Request resolved.');
+      return;
     case 'end-sessions':
       await post('/api/me/sessions/end-others');
       await refreshPage();
@@ -846,6 +854,7 @@ function updateAccountResults() {
 
 document.addEventListener('input',event => {
   const target = event.target;
+  if (target.form?.id === 'feedback-form') state.feedbackText[target.form.dataset.draftId] = target.value;  // Kept if the page redraws.
   if (target.id === 'account-search') {
     state.filters.search = target.value;
     updateAccountResults();
@@ -917,6 +926,17 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify('Invitation sent to ' + invitation.email + '.');
     },event.submitter,document.getElementById('invite-error'));
+  } else if (form.id === 'feedback-form') {
+    event.preventDefault();
+    const id = form.dataset.draftId;
+    const change = event.submitter?.value !== 'comment';
+    void mutation(async () => {
+      await post(draftUrl(id) + '/feedback',{body:new FormData(form).get('body'),change});
+      delete state.feedbackText[id];
+      await fetchBase();
+      await refreshPage();
+      notify(change ? 'Your team will see your request.' : 'Comment added.');
+    },event.submitter,document.getElementById('feedback-error'));
   } else if (form.id === 'budget-form') {
     event.preventDefault();
     const value = new FormData(form).get('live_limit');

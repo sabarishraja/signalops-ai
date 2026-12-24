@@ -2,6 +2,7 @@ import { alert, badge, button, count, empty, html, icon, label, list, options, p
 import { draftState, lineTable, needsSource, partsOf, quoteBlock, sourceButton, unsourced } from './lines.js';
 import { activeRun, anchor, channelLabel, path } from './workspace.js';
 import { freshEvidence } from './monitoring.js';
+import { feedbackPanel, openRequests } from './feedback.js';
 import { approver } from './team.js';
 
 export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
@@ -127,8 +128,8 @@ export function studioActions(state, account, draft) {
       (canUndo(state) ? button('Undo approval',{action:'undo-approval',value:draft.id,disabled:running}) : '');
   } else {
     const status = draftState(draft);
-    right = '<span class="send-note">' + (status === 'held' ? 'Held until the checks pass' : 'Nothing is sent from SignalOps') + '</span>' +
-      button(status === 'check' ? 'Review and approve' : 'Approve draft',{action:'approve-draft',value:draft.id,style:'primary',icon:'check',disabled:running || status === 'held'});
+    right = '<span class="send-note">' + (status === 'held' ? 'Held until the checks pass' : openRequests(state,draft.id).length ? 'Held until the request for a change is resolved' : 'Nothing is sent from SignalOps') + '</span>' +
+      button(status === 'check' ? 'Review and approve' : 'Approve draft',{action:'approve-draft',value:draft.id,style:'primary',icon:'check',disabled:running || status === 'held' || openRequests(state,draft.id).length > 0});
   }
   return '<div class="cluster">' + left + '</div><div class="cluster">' + right + '</div>';
 }
@@ -146,7 +147,7 @@ export function studioPage(state, account) {
       ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
         lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:true,fix}) +
         '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>' +
-        ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) +
+        ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) + feedbackPanel(state,draft) +
         '<p class="form-error" id="draft-error" role="alert"></p>'
       : empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach needs account evidence and an angle for the conversation.')) + '</div>' +
     (draft ? '<footer class="action-bar" id="studio-actions" data-draft-id="' + html(draft.id) + '">' + studioActions(state,account,draft) + '</footer>' : '') + '</div>';

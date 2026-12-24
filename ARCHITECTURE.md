@@ -106,6 +106,8 @@ Off unless `SIGNALOPS_ACCOUNTS=1`. `access.py` is the only place that decides wh
 
 Sign-in links, session ids and API keys are random values stored only as SHA-256 hashes. A link's token sits after the `#`, so servers and proxies never log it, and it is used in the same transaction that creates the session, so two uses cannot both succeed. Whether an address may sign in is checked again at that moment, which makes removing someone final. Asking for a link gives every address the same answer, and the mail goes out after the response.
 
+`feedback` holds comments and requests for a change on drafts. Posting one is the only write a viewer's role allows (`VIEWER_MAY`). An unresolved request blocks approval inside the approval's own transaction, and a request on an approved draft withdraws the approval in the transaction that saves it.
+
 `audit_events` is append-only as far as the app is concerned: deleting a workspace deletes its log, and deleting an account replaces that person's address in it. Draft changes write their event in the same transaction. Names are looked up when the log is read, so the log keeps no name of its own.
 
 ## Score and uncertainty

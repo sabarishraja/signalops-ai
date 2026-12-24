@@ -360,6 +360,11 @@
   .audit td:nth-child(1),.audit td:nth-child(2) {width:1%; padding-right:32px; white-space:nowrap}
   .more-events {padding-top:16px}
 
+  .feedback-panel {margin-top:36px; padding-bottom:28px}
+  .feedback li {display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding:12px 0; border-bottom:1px solid var(--line)}
+  .feedback p {font-size:15px; line-height:1.5; white-space:pre-line; overflow-wrap:anywhere}
+  .feedback .cluster {flex:none}
+
   .signin > header {padding:24px}
   .signin main {display:grid; gap:14px; max-width:400px; margin:min(14vh,120px) auto 48px; padding:0 20px; font-size:16px; line-height:1.5; outline:none}
   .signin main > p {color:var(--mute)}
@@ -442,7 +447,7 @@
     .audit td:nth-child(1),.audit td:nth-child(2) {width:auto; padding:0}
     .audit td:nth-child(2) {white-space:normal; overflow-wrap:anywhere}
     .audit td:nth-child(3) {order:3; grid-column:1/-1}
-    .people li {flex-wrap:wrap}
+    .people li,.feedback li {flex-wrap:wrap}
     .filters .search {grid-column:1/-1}
     .accounts thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
     .accounts,.accounts tbody {display:block}

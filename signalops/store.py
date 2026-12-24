@@ -7,12 +7,13 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
-    Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, CrmSync, Draft, Invitation, Member, Role,
-    Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
+    Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, CrmSync, Draft, Feedback, FeedbackInput, Invitation,
+    Member, Role, Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
 )
 
 DEFAULT_WORKSPACE = "default"
 VISITOR_PREFIX = "visitor-"
+MAX_FEEDBACK = 100  # Entries on one draft.
 Actor = tuple[str, str, str]  # Who did something: kind (user, key or local), id, and the name of a key.
 
 SCHEMA = """
@@ -85,6 +86,11 @@ CREATE TABLE IF NOT EXISTS api_keys (
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, digest TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL, role TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL, used_at TEXT
 );
+CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY, draft_id TEXT NOT NULL REFERENCES drafts(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+    author_id TEXT NOT NULL, body TEXT NOT NULL, change INTEGER NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS feedback_by_draft ON feedback(draft_id);
 CREATE TABLE IF NOT EXISTS audit_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     at TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, actor_name TEXT NOT NULL,
@@ -413,6 +419,39 @@ class Store:
         row = connection.execute("SELECT email FROM invitations WHERE workspace_id=? AND id=?", (workspace_id, invitation_id)).fetchone()
         connection.execute("DELETE FROM invitations WHERE workspace_id=? AND id=?", (workspace_id, invitation_id))
         return row[0] if row else None
+
+    # ---- Feedback on drafts ------------------------------------------------------------------
+
+    @staticmethod
+    def add_feedback(connection: sqlite3.Connection, draft: Draft, author_id: str, payload: FeedbackInput) -> str | None:
+        """The new entry's id, or None when the draft has as many as it may."""
+        if connection.execute("SELECT COUNT(*) FROM feedback WHERE draft_id=?", (draft.id,)).fetchone()[0] >= MAX_FEEDBACK:
+            return None
+        feedback_id = str(uuid4())
+        connection.execute("INSERT INTO feedback VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                           (feedback_id, draft.id, draft.version, author_id, payload.body, payload.change, now()))
+        return feedback_id
+
+    @staticmethod
+    def open_change_requests(connection: sqlite3.Connection, draft_id: str) -> int:
+        return connection.execute(
+            "SELECT COUNT(*) FROM feedback WHERE draft_id=? AND change=1 AND resolved_at IS NULL", (draft_id,)).fetchone()[0]
+
+    @staticmethod
+    def resolve_feedback(connection: sqlite3.Connection, feedback_id: str) -> None:
+        connection.execute("UPDATE feedback SET resolved_at=? WHERE id=? AND resolved_at IS NULL", (now(), feedback_id))
+
+    def feedback(self, workspace_id: str, feedback_id: str | None = None) -> list[Feedback]:
+        """A workspace's feedback, oldest first, or one entry of it. Names are looked up now, like the audit log's."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                """SELECT feedback.id, draft_id, version, body, change, feedback.created_at, resolved_at,
+                          COALESCE(NULLIF(users.name, ''), users.email, 'Former member') AS author
+                   FROM feedback JOIN drafts ON drafts.id=draft_id JOIN accounts ON accounts.id=drafts.account_id
+                   JOIN campaigns ON campaigns.id=accounts.campaign_id LEFT JOIN users ON users.id=author_id
+                   WHERE campaigns.workspace_id=? AND (? IS NULL OR feedback.id=?) ORDER BY feedback.created_at, feedback.rowid""",
+                (workspace_id, feedback_id, feedback_id)).fetchall()
+        return [Feedback(**dict(row)) for row in rows]
 
     # ---- API keys --------------------------------------------------------------------------
 

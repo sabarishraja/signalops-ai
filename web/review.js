@@ -1,5 +1,6 @@
 import { alert, button, html, isReadOnly } from './ui.js';
 import { chip, draftState, lineSummary, lineTable, needsSource, tally } from './lines.js';
+import { changeAsked, feedbackPanel, openRequests } from './feedback.js';
 import { activeRun, anchor, channelLabel, path } from './workspace.js';
 
 /** Every stop in the queue, best account first. An account with nothing to write about is one stop, not six. */
@@ -18,27 +19,28 @@ export function currentReview(state) {
 
 const rowStatus = { ready: ['ok', 'Ready'], check: ['bad', ''], held: ['warn', 'Held'] };
 
-function draftStatus(draft) {
+function draftStatus(state, draft) {
+  if (openRequests(state, draft.id).length) return '<span class="status warn">Change asked</span>';
   const [tone, text] = rowStatus[draftState(draft)];
   return '<span class="status ' + tone + '">' + (text || draft.review.lines.filter(line => line.kind === 'unsupported').length + ' no source') + '</span>';
 }
 
-function accountStatus(account) {
-  const { ready, check, held } = tally(account.drafts);
+function accountStatus(state, account) {
+  const { ready, check, held } = tally(account.drafts, changeAsked(state));
   if (check) return '<span class="status bad">' + check + ' to check</span>';
   if (held) return '<span class="status warn">' + held + ' held</span>';
   return '<span class="status plain">' + ready + ' ready</span>';
 }
 
 function queueList(state, stop) {
-  const { ready, check, held } = tally(state.review.flatMap(account => account.drafts));
+  const { ready, check, held } = tally(state.review.flatMap(account => account.drafts), changeAsked(state));
   return '<nav class="queue" aria-label="Drafts waiting"><header><h2>' + (ready + check + held) + ' waiting</h2><p>' + ready + ' ready · ' + (check + held) + ' need attention</p></header><ul>' +
     state.review.map(account => {
       const open = account.id === stop.account.id;
       const first = needsSource(account) ? account.id : account.drafts[0].id;
       const row = (id, current, body, extra = '') => '<button type="button" class="queue-row ' + extra + '" data-action="review-open" data-value="' + html(id) + '"' + (current ? ' aria-current="true"' : '') + '>' + body + '</button>';
-      return '<li>' + row(first, open && stop.held, '<strong>' + html(account.name) + '</strong>' + accountStatus(account)) +
-        (open && !stop.held ? '<ul>' + account.drafts.map(draft => '<li>' + row(draft.id, draft.id === stop.id, '<span>' + html(channelLabel(draft.channel)) + '</span>' + draftStatus(draft), 'inner') + '</li>').join('') + '</ul>' : '') + '</li>';
+      return '<li>' + row(first, open && stop.held, '<strong>' + html(account.name) + '</strong>' + accountStatus(state, account)) +
+        (open && !stop.held ? '<ul>' + account.drafts.map(draft => '<li>' + row(draft.id, draft.id === stop.id, '<span>' + html(channelLabel(draft.channel)) + '</span>' + draftStatus(state, draft), 'inner') + '</li>').join('') + '</ul>' : '') + '</li>';
     }).join('') + '</ul></nav>';
 }
 
@@ -76,10 +78,10 @@ function draftView(state, { items, index, item }) {
     '<p class="review-summary">' + lineSummary(draft.review) + '</p>' +
     (draft.review.issues ?? []).map(issue => alert(issue, 'warning')).join('') +
     (running ? alert('This campaign is running. Approve after it finishes.') : '') +
-    lineTable(account, draft, { fix }) +
+    lineTable(account, draft, { fix }) + feedbackPanel(state, draft) +
     '<footer class="action-bar"><div class="cluster">' + steps(index, index >= items.length - 1) + '</div><div class="cluster">' +
     '<span class="send-note">Nothing is sent from SignalOps</span>' + anchor(isReadOnly() ? 'Open in Studio' : 'Edit in Studio', studio) +
-    button(status === 'check' ? 'Review and approve' : 'Approve and next', { action: 'review-approve', value: draft.id, style: 'primary', icon: 'check', disabled: running || status === 'held' }) +
+    button(status === 'check' ? 'Review and approve' : 'Approve and next', { action: 'review-approve', value: draft.id, style: 'primary', icon: 'check', disabled: running || status === 'held' || openRequests(state, draft.id).length > 0 }) +
     '</div></footer></article>';
 }
 

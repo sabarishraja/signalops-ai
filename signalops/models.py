@@ -496,6 +496,20 @@ class NewApiKey(ApiKey):
     key: str  # Shown once. Only its hash is stored.
 
 
+class FeedbackInput(Record):
+    body: str = Field(min_length=1, max_length=1000)
+    change: bool  # A request for a change holds approval until someone resolves it. A comment does not.
+
+
+class Feedback(FeedbackInput):
+    id: str
+    draft_id: str
+    version: int  # The draft version it was about.
+    author: str
+    created_at: str
+    resolved_at: str | None = None
+
+
 class AuditEvent(Record):
     id: int
     at: str
