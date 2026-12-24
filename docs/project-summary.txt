@@ -1,5 +1,5 @@
 SIGNALOPS AI: PROJECT SUMMARY
-Last updated: December 23, 2026
+Last updated: December 24, 2026
 
 HOW TO USE THIS FILE
 Paste or attach this file to Claude or ChatGPT when you want a portfolio page,
@@ -117,7 +117,7 @@ Backend:   Python 3.11, FastAPI, Pydantic, SQLite
 Frontend:  plain JavaScript modules, HTML and CSS, with no build step
 AI:        optional OpenAI-compatible model. Rules and templates work without it.
 Search:    Tavily (optional)
-Testing:   269 automated tests with pytest and Playwright (two are skipped on
+Testing:   392 automated tests with pytest and Playwright (two are skipped on
            the development computer), ruff, mypy and accuracy checks
 Delivery:  Docker, GitHub Actions and Fly.io
 
@@ -140,10 +140,17 @@ Built, but not switched on for the public site:
 - Company search, and building a profile from a website. Both need API keys.
 - HubSpot, Slack and webhooks. These stay off in the public demo by design.
 - Several client workspaces. Public visitors get one private workspace each.
+Built on December 24, 2026, but not live yet:
+- Accounts: sign-in by emailed link, with no passwords.
+- Teams: owner, member and viewer roles, invitations, and API keys.
+- Audit log: who approved, edited, exported or changed what.
+- Client feedback: a client can comment on a draft or ask for a change. A
+  request holds approval until the team resolves it.
+- A monthly limit on live research for each client workspace.
+- Security and privacy pages. They also say what is missing, such as SOC 2.
 Not built yet:
-- Sign-in and team accounts.
 - Pricing and billing.
-- Privacy, terms and contact pages.
+- Terms of use and a contact page.
 
 
 13. NEXT STEPS
@@ -151,7 +158,8 @@ Not built yet:
 2. Set spending limits, add the search and AI keys, and do one live run.
 3. Measure how much the AI model adds to accuracy.
 4. Record a short demo video.
-5. Decide on pricing and sign-in.
+5. Choose an email provider and switch accounts on.
+6. Decide on pricing.
 
 
 14. READY-TO-USE TEXT
@@ -166,7 +174,7 @@ Resume bullets:
   model calls and required human approval.
 - Created a labeled accuracy test set and published results on unseen examples:
   81% precision and 74% recall, using rules only.
-- Shipped with 269 automated tests, continuous integration, Docker and Fly.io.
+- Shipped with 392 automated tests, continuous integration, Docker and Fly.io.
 
 Suggested page order:
   tagline, live demo link, the problem, a screenshot of the review queue, how it

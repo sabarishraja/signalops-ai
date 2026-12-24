@@ -22,7 +22,7 @@ from typing_extensions import TypedDict
 
 from . import account_routes, agents, crew, crm, monitor, notify, profiles, public, report
 from .access import (
-    actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
+    accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
 )
 from .account_routes import accounts_on, draft_label
@@ -197,7 +197,7 @@ async def provider_error(request: Request, exc: ProviderError):
 @app.exception_handler(WorkflowConflict)
 async def workflow_error(request: Request, exc: WorkflowConflict):
     if isinstance(exc, SiteBusy) and config_of(request).enabled:
-        return JSONResponse({"detail": "The demo is busy, try again in a minute."}, status_code=429)
+        return JSONResponse({"detail": "The demo is busy, try again in a minute." if actor_of(request) is None else "SignalOps is busy. Try again in a minute."}, status_code=429)
     return JSONResponse({"detail": str(exc)}, status_code=409)
 
 
@@ -707,21 +707,25 @@ def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Wo
 
 
 @app.post("/api/drafts/{draft_id}/feedback", status_code=201, dependencies=[Depends(accounts_on)])
-def give_feedback(draft_id: str, payload: FeedbackInput, request: Request, workflow: Workflow = Depends(current)) -> Feedback:
+def give_feedback(draft_id: str, payload: FeedbackInput, request: Request, background_tasks: BackgroundTasks,
+                  workflow: Workflow = Depends(current)) -> Feedback:
     """Comment on a draft or ask for a change. Viewers may do this too. A request on an approved draft withdraws the
     approval, so the draft goes back to the review queue instead of out in the next export."""
     author, draft = person(request), require_visible_draft(request, workflow, draft_id)
     workspace_id = scope_of(request).workspace_id
     who: Actor = ("user", author.id, "")
+    label = draft_label(workflow, draft)
     with workflow.store.connect(write=True) as connection:
         feedback_id = workflow.store.add_feedback(connection, draft, author.id, payload)
         if feedback_id is None:
             raise HTTPException(409, "This draft has all the feedback it can hold.")
         workflow.store.write_event(connection, workspace_id, who, "draft.change_requested" if payload.change else "draft.commented",
-                                   draft.id, draft_label(workflow, draft))
+                                   draft.id, label)
         latest = workflow.store.read_draft(connection, draft_id)
         if payload.change and latest and latest.status == "approved":
             revise_draft_in(connection, draft_id, workflow, "unapprove", actor=who)
+    if payload.change:
+        background_tasks.add_task(accounts_of(request).send_request_notice, workspace_id, author, label)
     return workflow.store.feedback(workspace_id, feedback_id)[0]
 
 

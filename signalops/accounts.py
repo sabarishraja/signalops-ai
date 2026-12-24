@@ -175,10 +175,28 @@ class Accounts:
     def send_invitation(self, invitation: Invitation, link: str, inviter: User) -> None:
         assert self.config.mailer
         name = safe_name(invitation.workspace_name)
-        ability = "You can read everything in it, and change nothing." if invitation.role == "viewer" else "You can work in it with the team."
+        ability = "You can read everything in it and leave feedback on drafts." if invitation.role == "viewer" else "You can work in it with the team."
         self.config.mailer.send(invitation.email, f"{inviter.email} invited you to {name} on SignalOps", (
             f"{inviter.email} invited you to {name} on SignalOps. {ability}\n\nOpen this link to join:\n\n{link}\n\n"
             "It works once, for 7 days. If you do not know the sender, ignore this email.\n"))
+
+    def send_request_notice(self, workspace_id: str, author: User, label: str) -> None:
+        """Tell the owners that someone asked for a change, at most once an hour for each workspace. The request's
+        words stay in the app, behind sign-in."""
+        hour, key = moment().strftime("%Y-%m-%dT%H"), "request-notice:" + workspace_id
+        owners = [item.email for item in self.store.members(workspace_id) if item.role == "owner" and item.user_id != author.id]
+        if not owners:
+            return
+        with self.store.connect(write=True) as connection:
+            if self.store.usage(connection, hour, key):
+                return
+            self.store.add_usage(connection, hour, key)
+        assert self.config.mailer
+        for email in owners:
+            self.config.mailer.send(email, f"{author.email} asked for a change on SignalOps", (
+                f"{author.email} asked for a change to this draft:\n\n{label}\n\nIt cannot be approved until your team resolves the request. "
+                f"Read it in the review queue:\n\n{self.config.base_url}/app#review\n\n"
+                "There may be more requests. You get at most one of these emails an hour for each workspace.\n"))
 
     def accept(self, invitation_id: str, user: User) -> str | None:
         """Join a workspace while already signed in. Only the invited address can."""

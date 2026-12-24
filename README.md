@@ -134,7 +134,7 @@ Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default
 | Member | Also research, edit, approve and watch, and create workspaces |
 | Owner | Also manage people, API keys and integrations, rename or delete the workspace, and read the audit log |
 
-**Feedback:** anyone in the workspace can comment on a draft or ask for a change. A request for a change holds approval until a member or owner resolves it. If the draft was already approved, the approval is withdrawn.
+**Feedback:** anyone in the workspace can comment on a draft or ask for a change. A request for a change holds approval until a member or owner resolves it. If the draft was already approved, the approval is withdrawn. Owners get an email about requests, at most one an hour for each workspace.
 
 The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
 

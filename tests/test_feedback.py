@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.people import OWNER, join, sign_in
+from tests.people import OWNER, FakeSMTP, join, sign_in
 from tests.test_audit import log, ready_draft
 
 
@@ -147,3 +147,41 @@ def test_new_sources_clear_who_approved(people):
     owner.post(f"/api/campaigns/{account['campaign_id']}/run")
     after = read(owner, account, draft)
     assert (after["approved_at"], after["approved_by"]) == (None, None)
+
+
+def sent_about_requests():
+    return [(item["To"], item["Subject"], item.get_content()) for item in FakeSMTP.sent if "asked for a change" in item["Subject"]]
+
+
+def test_owners_hear_about_a_request_once_an_hour(people, monkeypatch):
+    from datetime import timedelta
+
+    from signalops import accounts
+
+    owner, client = people
+    join(owner, "ana@agency.example")
+    account, draft = ready_draft(owner)
+    say(client, draft["id"], "Nice.", change=False)
+    assert sent_about_requests() == []
+    say(client, draft["id"], "SECRET-PLAN is confidential.")
+    say(client, draft["id"], "And this too.")
+    [(to, subject, body)] = sent_about_requests()
+    assert to == OWNER and "client@acme.example" in subject
+    assert account["name"] in body and "/app#review" in body
+    assert "SECRET-PLAN" not in body  # The words stay in the app, behind sign-in.
+    later = accounts.moment() + timedelta(hours=1)
+    monkeypatch.setattr(accounts, "moment", lambda: later)
+    say(client, draft["id"])
+    assert len(sent_about_requests()) == 2
+
+
+def test_owners_are_not_emailed_about_their_own_request(people):
+    owner, _ = people
+    _, draft = ready_draft(owner)
+    say(owner, draft["id"])
+    assert sent_about_requests() == []
+
+
+def test_a_viewer_is_told_what_they_may_do(people):
+    [message] = [item for item in FakeSMTP.sent if item["To"] == "client@acme.example" and "invited" in item["Subject"]]
+    assert "leave feedback on drafts" in " ".join(message.get_content().split())
