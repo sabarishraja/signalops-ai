@@ -152,3 +152,36 @@ def test_accepting_unsourced_lines_does_not_skip_other_checks(client):
     url = f"/api/drafts/{draft['id']}"
     checked(client.patch(url, json={"body": draft["body"].split("\n", 1)[1]}))  # No subject: a critical issue.
     assert client.post(url + "/approve?accept_unsourced=true").status_code == 409
+
+
+def test_undo_puts_an_approved_draft_back(client):
+    account = approvable(client, campaign_run(client))
+    draft = next(item for item in account["drafts"] if item["channel"] == "email")
+    url = f"/api/drafts/{draft['id']}"
+    checked(client.post(url + "/approve"))
+    undone = checked(client.post(url + "/unapprove"))
+    assert undone["status"] == "pending" and undone["approved_at"] is None
+    assert (undone["version"], undone["body"]) == (draft["version"], draft["body"])
+    assert checked(client.post(url + "/unapprove"))["status"] == "pending"  # Harmless twice.
+    waiting = {item["id"] for row in checked(client.get("/api/review")) for item in row["drafts"]}
+    assert draft["id"] in waiting
+
+
+def test_undo_stays_in_its_workspace(client):
+    account = approvable(client, campaign_run(client))
+    url = f"/api/drafts/{account['drafts'][0]['id']}"
+    checked(client.post(url + "/approve"))
+    other = checked(client.post("/api/workspaces", json={"name": "Undo elsewhere"}))["id"]
+    assert client.post(url + "/unapprove", headers={"X-SignalOps-Workspace": other}).status_code == 404
+    assert detail(client, account["id"])["drafts"][0]["status"] == "approved"
+
+
+def test_an_approval_records_the_lines_a_person_confirmed(client):
+    account = approvable(client, campaign_run(client))
+    draft = next(item for item in account["drafts"] if item["channel"] == "email")
+    url = f"/api/drafts/{draft['id']}"
+    line = "Congrats on closing your Series C!"
+    checked(client.patch(url, json={"body": draft["body"] + "\n\n" + line}))
+    assert checked(client.post(url + "/approve?accept_unsourced=true"))["confirmed_lines"] == [line]
+    assert checked(client.patch(url, json={"body": draft["body"]}))["confirmed_lines"] == []
+    assert checked(client.post(url + "/approve"))["confirmed_lines"] == []

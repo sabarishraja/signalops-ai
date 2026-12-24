@@ -670,7 +670,7 @@ def campaign_report(campaign_id: str, request: Request, workflow: Workflow = Dep
     return HTMLResponse(report.render(campaign, found, workspace.name if workspace else "Account research", seller, now()))
 
 
-def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve"], body: str | None = None,
+def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "regenerate", "approve", "unapprove"], body: str | None = None,
                  accept_unsourced: bool = False) -> Draft:
     store = workflow.store
     with store.connect(write=True) as connection:
@@ -686,7 +686,7 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
             updated = next(item for item in agents.generate_drafts(account) if item.channel == draft.channel)
             draft.body = draft.generated_body = updated.body
             draft.evidence_ids = updated.evidence_ids
-        elif operation == "edit":
+        elif operation == "edit" or (operation == "unapprove" and draft.status != "approved"):
             return draft
         crew.recheck(draft, account)
         if operation == "approve":
@@ -700,10 +700,13 @@ def revise_draft(draft_id: str, workflow: Workflow, operation: Literal["edit", "
                 raise HTTPException(409, "These lines have no source: " + " ".join(unsourced) + " Edit them, or accept them to approve.")
             draft.status = "approved"
             draft.approved_at = now()
+            draft.confirmed_lines = unsourced
         else:
             draft.status = "pending"
             draft.approved_at = None
-            draft.version += 1
+            draft.confirmed_lines = []
+            if operation != "unapprove":  # Undoing an approval leaves the text, and so the version, as it was.
+                draft.version += 1
         draft.updated_at = now()
         store.write_draft(connection, draft)
         latest = store.latest_run_id(connection, account.campaign_id)
@@ -746,6 +749,13 @@ def approve_draft(
             background_tasks.add_task(background_crm, hubspot, workflow, account, draft,
                                       hubspot is integrations_of(request).env_hubspot)
     return draft
+
+
+@app.post("/api/drafts/{draft_id}/unapprove")
+def unapprove_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
+    """Put an approved draft back in the review queue. Anything already sent to a webhook or CRM stays there."""
+    require_visible_draft(request, workflow, draft_id)
+    return revise_draft(draft_id, workflow, "unapprove")
 
 
 CRM_LOCKS: dict[str, threading.Lock] = {}

@@ -228,6 +228,8 @@ class Draft(Record):
     version: int = 1
     updated_at: str
     approved_at: str | None = None
+    # Lines with no source that a person confirmed when approving this version.
+    confirmed_lines: list[str] = Field(default_factory=list)
 
 
 class Action(Record):
@@ -290,6 +292,7 @@ class ReviewAccount(Record):
     mode: Mode
     score: int
     priority: Literal["high", "medium", "low"]
+    strongest_signal: str | None
     evidence: list[Evidence]
     drafts: list[Draft]
 
