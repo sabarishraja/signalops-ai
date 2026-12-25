@@ -244,7 +244,7 @@ def test_a_saved_webhook_is_checked_again_at_delivery(monkeypatch):
         raise ProviderError("A source resolved to a non-public network address.")
 
     sent = []
-    monkeypatch.setattr(notify, "resolve_public_url", private)
+    monkeypatch.setattr("signalops.providers.resolve_public_url", private)
     monkeypatch.setattr(notify.httpx, "post", lambda *args, **kwargs: sent.append(args))
     assert notify.Webhook(url="https://rebound.example/hook", public_only=True).send({"event": "test"}) is False
     assert sent == []

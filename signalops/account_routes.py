@@ -20,7 +20,7 @@ from .models import (
 )
 from .providers import normalize_domain, parse_public_url
 from .public import visitor_hash
-from .store import LastOwner, WorkspaceBusy
+from .store import LastOwner, OwnsCompany, WorkspaceBusy
 from .workflow import Workflow
 
 router = APIRouter()
@@ -160,6 +160,8 @@ def change(request: Request, workspace_id: str, user_id: str, payload: RoleInput
     assert actor
     try:
         found = current(request).store.change_member(workspace_id, user_id, payload.role if payload else None, actor)
+    except OwnsCompany as exc:
+        raise HTTPException(409, f"{exc} owns the company. Change that in the company's main workspace.") from exc
     except LastOwner as exc:
         raise HTTPException(409, "A workspace needs an owner. Make someone else an owner first.") from exc
     if not found:

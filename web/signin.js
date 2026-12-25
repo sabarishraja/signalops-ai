@@ -101,6 +101,6 @@ function confirm(session) {
 const session = await fetch('/api/session').then(response => response.json()).catch(() => null);
 if (!session) main.innerHTML = '<h1>SignalOps is unavailable</h1><p role="alert">Try again in a minute.</p>';
 else if (token) confirm(session);
+else if (registering && session.accounts && session.signups === 'company') askToRegister(session);  // Signed in or not.
 else if (!session.accounts || session.user) location.replace('/app');
-else if (registering && session.signups === 'company') askToRegister(session);
 else askForEmail(session);

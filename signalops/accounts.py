@@ -138,9 +138,12 @@ class Accounts:
 
     def announce(self, payload: RegisterInput) -> None:
         """Tell the operator that a company registered."""
+        suspended = self.store.registrant_is_suspended(payload.email)
         assert self.config.mailer
         self.config.mailer.send(self.config.owner_email, f"{safe_name(payload.company, 'A company')} registered on SignalOps", (
-            f"Company: {payload.company}\nWebsite: {payload.website}\nRegistered by: {payload.name} <{payload.email}>\n\n"
+            f"Company: {safe_name(payload.company, '(looks like a link, see the console)')}\nWebsite: {payload.website}\n"
+            f"Registered by: {safe_name(payload.name, '(name left out)')} <{payload.email}>\n\n"
+            + ("It starts suspended, because a suspended company closed with this address.\n\n" if suspended else "") +
             f"See it in the console:\n\n{self.config.base_url}/app#companies\n"))
 
     def _link(self, connection: sqlite3.Connection, email: str, lifetime: timedelta, registration: RegisterInput | None = None) -> str:
@@ -188,6 +191,7 @@ class Accounts:
         """A company, its first workspace, and the person as that workspace's owner."""
         time, company_id, workspace_id = moment().isoformat(), str(uuid4()), str(uuid4())
         self.store.add_company(connection, company_id, payload, self.config.company_runs, user.id, time)
+        self.store.carry_suspension(connection, company_id, user.email)
         self.store.carry_allowance(connection, company_id, payload.website, user.email, self.config.company_runs)
         self.store.add_workspace(connection, workspace_id, payload.company, time, company_id)
         self.store.add_member(connection, workspace_id, user.id, "owner", time)

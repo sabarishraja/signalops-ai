@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -173,6 +174,8 @@ class Workflow:
                 raise KeyError(run_id)
             if run.status in ("queued", "running"):
                 run.cancellation_requested = True
+                if run.status == "queued":  # It never started: free its place and return what it was charged.
+                    self.store.cancel_queued(connection, run)
                 self.store.write_run(connection, run)
             return run
 
@@ -224,7 +227,10 @@ class Workflow:
         except Exception as exc:
             LOG.error("Campaign worker stopped unexpectedly (%s).", type(exc).__name__)
             self.finish(run_id, "failed")
-        self.report_alerts(run_id, campaign)
+        if self.queueing:  # A slow webhook must not keep the next company's run waiting.
+            threading.Thread(target=self.report_alerts, args=(run_id, campaign), name="signalops-alerts").start()
+        else:
+            self.report_alerts(run_id, campaign)
         return True
 
     def report_alerts(self, run_id: str, campaign: Campaign) -> None:

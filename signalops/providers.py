@@ -7,6 +7,7 @@ import json
 import re
 import socket
 import ssl
+import threading
 import time
 import zlib
 from dataclasses import dataclass
@@ -155,6 +156,36 @@ def _read(
                 raise ProviderError("The public source sent a malformed compressed response.") from exc
         chunks.extend(block)
     return bytes(chunks[:MAX_BYTES])
+
+
+def post_public(url: str, body: bytes, headers: dict[str, str], timeout: float) -> int:
+    """POST to an address a customer chose, and return the status. It connects only to the address that was checked,
+    follows no redirect, reads no body, and is cut off after `timeout` seconds however slowly the other side answers."""
+    target = resolve_public_url(url)
+    connection = None
+    cut = None
+    try:
+        connection = _connect(target, timeout)
+        cut = threading.Timer(timeout, _shut, (connection.sock,))
+        cut.daemon = True
+        cut.start()
+        host = f"[{target.host}]" if ":" in target.host else target.host
+        connection.request("POST", target.path, body=body, headers=headers | {"Host": host, "Connection": "close"})
+        return connection.getresponse().status
+    except (OSError, http.client.HTTPException) as exc:
+        raise ProviderError("The webhook's address did not answer in time.") from exc
+    finally:
+        if cut:
+            cut.cancel()
+        if connection:
+            connection.close()
+
+
+def _shut(sock: socket.socket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # Already closed.
 
 
 def same_site(first: str, second: str) -> bool:

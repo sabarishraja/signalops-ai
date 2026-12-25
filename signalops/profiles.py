@@ -156,7 +156,7 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         raise ModelUnavailable(str(exc)) from exc
     products = _products(draft.get("products"), pages)
     if not products:
-        raise ProviderError(
+        raise NoProducts(
             "No products could be matched to the website's own pages. Try the address of the main product site."
         )
     name = _text(draft.get("name"), LIMITS["name"]) or domain
@@ -198,6 +198,10 @@ def written_profile(payload: ProductInput) -> SellerProfile:
         description=payload.description, exclude_domains=[domain], discovery_topics=_phrase(payload.product, 80) or domain,
         discovery_queries=discovery_queries([product]), competitor_hint=f"vendors that compete with {_phrase(payload.company, 60)}",
         products=[product], origin="Written by your team")
+
+
+class NoProducts(ProviderError):
+    """The model answered, but none of its products is on the website."""
 
 
 class EditRejected(ValueError):

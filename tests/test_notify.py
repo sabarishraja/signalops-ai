@@ -123,8 +123,8 @@ def test_events_name_the_client_workspace(hooked, monkeypatch):
 
     monkeypatch.setenv("SIGNALOPS_SECRET_KEY", Fernet.generate_key().decode())
     monkeypatch.setattr(integrations, "resolve_public_url", parse_public_url)  # No DNS in tests.
-    monkeypatch.setattr(notify, "resolve_public_url", parse_public_url)
     client, recorder = hooked()
+    monkeypatch.setattr(notify, "post_public", lambda url, raw, headers, timeout: recorder(url, content=raw, headers=headers, timeout=timeout).status_code)
     with client:
         approve_top(client)
         workspace = checked(client.post("/api/workspaces", json={"name": "Acme Corp"}))

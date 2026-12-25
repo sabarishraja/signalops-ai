@@ -406,6 +406,7 @@ def test_the_servers_loop_sends_without_waiting_for_the_mail_server(team, monkey
     """The loop starts mail in its own thread, and never two at once."""
     import asyncio
     import threading
+    from types import SimpleNamespace
 
     from signalops import main, monitor
 
@@ -415,7 +416,7 @@ def test_the_servers_loop_sends_without_waiting_for_the_mail_server(team, monkey
     monkeypatch.setattr(main, "upkeep", lambda accounts: (calls.append(1), release.wait(5)))
 
     async def watch():
-        task = asyncio.create_task(main.watch_loop(service().store, service()))
+        task = asyncio.create_task(main.watch_loop(SimpleNamespace(store=service().store), service()))
         while len(ticks) < 5:
             await asyncio.sleep(0.01)
         release.set()

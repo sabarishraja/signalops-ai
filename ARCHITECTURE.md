@@ -116,12 +116,13 @@ With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.
 
 - **Registration** stores the answers beside a hashed sign-in link. Using the link creates the company, its first workspace and its owner in one transaction, so an address nobody controls registers nothing.
 - **Isolation** is the workspace scope as before. Company workspaces also lose the built-in seller profiles, and sample campaigns are refused.
+- **Company owners** are the owners of the company's first (main) workspace. They own every workspace of it, only they can create another, and losing that place loses the rest. The main workspace cannot be deleted by itself.
 - **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run. The same transaction cancels the company's queued runs, returns them to the day and month in `runs.charged_on`, and sets `cancellation_requested` on running ones.
 - **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back. When an account is deleted, `closed_allowances` keeps salted hashes of the company's domain and addresses with the live runs left that month, and a new registration that matches starts with no more than that.
 - **Daily cap:** `Workflow.spend` also counts each live run in one `usage` row for the whole server, in the same transaction, and raises `ServiceFull` at `SIGNALOPS_SERVICE_DAILY_RUNS`. `return_live_run` undoes both counts.
 - **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
 - **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
-- **Webhooks** saved in the app are resolved and checked again before each delivery, because the address behind a name can change after it was saved.
+- **Webhooks** saved in the app are resolved and checked again before each delivery, and the connection goes only to the address that was checked. A delivery reads the status, never the body, and is cut off after five seconds.
 
 The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.
 

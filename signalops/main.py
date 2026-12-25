@@ -38,10 +38,11 @@ from .models import (
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
-from .store import DEFAULT_WORKSPACE, Actor, LastWorkspace, Store, WorkspaceBusy
+from .store import DEFAULT_WORKSPACE, Actor, MainWorkspace, Store, WorkspaceBusy
 from .workflow import HUMAN, BudgetReached, ServiceFull, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
+FREE_FAILURES = 3  # Failed model calls a day that a workspace is not charged for.
 MAX_PROFILES = 20  # Written by hand, in one workspace.
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -259,6 +260,8 @@ def create_workspace(payload: WorkspaceInput, request: Request, workflow: Workfl
         raise HTTPException(403, "The public demo gives each visitor one workspace. Sign in or self-host SignalOps for client workspaces.")
     who = identity(request)
     company = workflow.store.workspace_company(scope_of(request).workspace_id) if who and who.roles else None  # The one they work in now.
+    if company and not workflow.store.owns_company(scope_of(request).workspace_id, person(request).id):
+        raise HTTPException(403, "Only an owner of your company's main workspace can create another one.")
     created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None, company)
     if created is None:
         raise HTTPException(409, f"SignalOps keeps up to {MAX_WORKSPACES} workspaces. Delete one you no longer need.")
@@ -332,8 +335,8 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
         raise HTTPException(409, "The default workspace can be renamed but not deleted.")
     try:
         deleted = workflow.store.delete_workspace(workspace_id)
-    except LastWorkspace as exc:
-        raise HTTPException(409, "This is your company's only workspace. To close your account, open Your account and choose Delete account.") from exc
+    except MainWorkspace as exc:
+        raise HTTPException(409, "This is your company's main workspace, so it stays. To close your account, open Your account and choose Delete account.") from exc
     except WorkspaceBusy as exc:
         raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
     if not deleted:
@@ -408,10 +411,14 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
     if workflow.model is None:
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
     scope = scope_of(request)
-    with paid_action(request, workflow):
+    with paid_action(request, workflow) as charge:
         try:
             profile = profiles.generate_profile(payload.website, workflow.model)
+        except profiles.NoProducts:
+            charge.keep = True  # The model answered, so the run was used.
+            raise
         except profiles.ModelUnavailable as exc:
+            charge.keep = not workflow.store.count_once_more("model-failed:" + scope.workspace_id, FREE_FAILURES)
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     record(request, "profile.created", profile.id, profile.name)
@@ -500,7 +507,8 @@ def import_accounts(
         raise HTTPException(403, "The sample is shared by every visitor. Create your own campaign to add companies.")
     if not payload.companies and not payload.urls:
         raise HTTPException(422, "Provide at least one company or URL.")
-    with paid_action(request, workflow, target.mode == "live"), workflow.store.connect(write=True) as connection:
+
+    def merged(connection: sqlite3.Connection) -> Campaign:
         campaign = workflow.store.read_campaign(connection, campaign_id)
         if campaign is None:
             raise HTTPException(404, "Campaign was not found.")
@@ -512,9 +520,17 @@ def import_accounts(
             raise HTTPException(422, "A campaign supports up to 20 company entries and 20 source URLs.")
         campaign.companies = companies
         campaign.urls = urls
+        return campaign
+
+    with paid_action(request, workflow, target.mode == "live"):
+        with workflow.store.connect() as connection:
+            campaign = merged(connection)
+        # Searching can take a while, and nobody else can save anything during a write transaction, so it comes first.
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
-        workflow.persist_candidates(connection, campaign, candidates)
-        workflow.store.write_campaign(connection, campaign)
+        with workflow.store.connect(write=True) as connection:
+            campaign = merged(connection)
+            workflow.persist_candidates(connection, campaign, candidates)
+            workflow.store.write_campaign(connection, campaign)
     record(request, "campaign.sources_added", campaign_id, campaign.name)
     return workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
 
@@ -580,7 +596,7 @@ def alerts(request: Request, campaign_id: str | None = None, unread: bool = Fals
     visible = visible_ids(request, workflow)
     if campaign_id and campaign_id not in visible:
         return []
-    return [item for item in workflow.store.alerts(campaign_id, unread, limit=1000) if item.campaign_id in visible][:200]
+    return [item for item in workflow.store.alerts(campaign_id, unread, within=visible)]
 
 
 @app.post("/api/alerts/read")

@@ -62,7 +62,7 @@ export function workspacesDialog(state) {
       (selected ? badge('ready','Open')
         : button('Open', { action: 'switch-workspace', value: item.id, small: true })) + '</li>';
   }).join('') + '</ul>' +
-    (state.session?.user && state.session.signups !== 'open' && state.workspaces.every(item => item.role === 'viewer') ? '' : '<form id="workspace-form" class="workspace-new"><label class="field full"><span>New workspace</span>' +
+    (state.session?.user && (currentWorkspace(state).company ? currentWorkspace(state).role !== 'owner' : state.session.signups !== 'open' && state.workspaces.every(item => item.role === 'viewer')) ? '' : '<form id="workspace-form" class="workspace-new"><label class="field full"><span>New workspace</span>' +
     '<input name="name" placeholder="Client name, for example Acme Corp" required maxlength="80" autocomplete="off"></label>' +
     '<p class="form-error" id="workspace-error" role="alert"></p><div class="dialog-actions">' +
     button('Close', { action: 'close-dialog' }) + button('Create workspace', { type: 'submit', style: 'primary', always: true }) +
@@ -86,7 +86,7 @@ export function workspacePanel(state) {
     '<div><a class="button secondary" href="' + html(scopedUrl('/api/workspaces/' + encodeURIComponent(workspace.id) + '/download')) + '">Download all data</a></div>' +
     (workspace.deletable
       ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, style: 'danger' }) + '</div>'
-      : workspace.company ? '<p class="muted fine">This is your company’s only workspace. To close your account, open Your account.</p>'
+      : workspace.company ? '<p class="muted fine">This is your company’s main workspace. Its owners own every workspace of the company. To close your account, open Your account.</p>'
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
     '</div>');
 }
