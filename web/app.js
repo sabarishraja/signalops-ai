@@ -581,7 +581,7 @@ async function runAction(action, value, trigger) {
       await removeContact(...value.split('~'),true);
       return;
     case 'allow-contact':
-      await api('/api/do-not-contact?value=' + encodeURIComponent(value),{method:'DELETE'});
+      await api('/api/do-not-contact',{method:'DELETE',body:{value}});
       await refreshPage();
       notify('Taken off the list.');
       return;

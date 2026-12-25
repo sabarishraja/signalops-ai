@@ -361,3 +361,24 @@ def test_deleting_a_workspace_deletes_its_scouts(client):
 def test_templates_are_valid_scouts():
     for item in scouts.TEMPLATES:
         scouts.check(ScoutInput(**item.model_dump()), [])
+
+
+def test_a_scout_cannot_be_given_a_search_it_would_waste(client):
+    answer = client.post("/api/scouts", json=scouts.TEMPLATES[0].model_dump() | {"search": True, "sources": ["company"]})
+    assert answer.status_code == 422 and "News" in answer.json()["detail"]
+
+
+def test_where_the_agents_looked_is_kept_when_research_fails(client, monkeypatch):
+    from signalops.main import app
+    from signalops.models import SourceVisit
+
+    campaign = client.post("/api/campaigns", json={"name": "Failing", "mode": "demo", "account_limit": 1}).json()
+
+    def fail(account, asked=()):
+        account.visits = [SourceVisit(kind="company", url="https://acme.example/", outcome="refused", detail="Not allowed.")]
+        raise providers.ProviderError("Nothing could be read.")
+
+    monkeypatch.setattr(app.state.workflow.demo, "research", fail)
+    client.post(f"/api/campaigns/{campaign['id']}/run")
+    found = [item for item in client.get("/api/accounts").json() if item["campaign_id"] == campaign["id"]]
+    assert client.get(f"/api/accounts/{found[0]['id']}").json()["visits"][0]["outcome"] == "refused"

@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
-    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, User, Watch, Workspace, now,
+    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -1465,8 +1465,77 @@ class Store:
 
     def contacts(self, account_id: str) -> list[Contact]:
         with self.connect() as connection:
-            rows = connection.execute("SELECT payload FROM contacts WHERE account_id=? ORDER BY rowid", (account_id,))
-            return [Contact.model_validate_json(row[0]) for row in rows]
+            return self.read_contacts(connection, account_id)
+
+    @staticmethod
+    def read_contacts(connection: sqlite3.Connection, account_id: str) -> list[Contact]:
+        rows = connection.execute("SELECT payload FROM contacts WHERE account_id=? ORDER BY rowid", (account_id,))
+        return [Contact.model_validate_json(row[0]) for row in rows]
+
+    @staticmethod
+    def read_contact(connection: sqlite3.Connection, contact_id: str) -> Contact | None:
+        row = connection.execute("SELECT payload FROM contacts WHERE id=?", (contact_id,)).fetchone()
+        return Contact.model_validate_json(row[0]) if row else None
+
+    def contacts_searched_at(self, account_id: str) -> str | None:
+        with self.connect() as connection:
+            row = connection.execute("SELECT at FROM contact_searches WHERE account_id=?", (account_id,)).fetchone()
+        return row[0] if row else None
+
+    def save_contacts(self, workspace_id: str, account_id: str, people: Sequence[Contact], time: str) -> int | None:
+        """Save what a search found, merged by address. Returns how many were kept, or None when the account is gone.
+        The do-not-contact list is read in the same transaction, so someone added to it meanwhile is not stored."""
+        with self.connect(write=True) as connection:
+            if not connection.execute("SELECT 1 FROM accounts WHERE id=?", (account_id,)).fetchone():
+                return None
+            values = {item.value for item in self.suppressions(connection, workspace_id)}
+            known = {item.email: item for item in self.read_contacts(connection, account_id)}
+            kept = [person for person in people if not self.is_suppressed(values, person.email)]
+            for person in kept:
+                earlier = known.get(person.email)
+                if earlier:  # Someone chosen stays chosen, unless their address turned out not to work.
+                    person = person.model_copy(update={"id": earlier.id, "chosen": earlier.chosen and person.verification != "invalid"})
+                connection.execute("INSERT INTO contacts VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",
+                                   (person.id, account_id, person.email, person.model_dump_json()))
+            connection.execute("INSERT INTO contact_searches VALUES (?, ?) ON CONFLICT(account_id) DO UPDATE SET at=excluded.at", (account_id, time))
+            return len(kept)
+
+    def choose_contact(self, connection: sqlite3.Connection, contact: Contact, chosen: bool) -> None:
+        """At most one contact of an account is chosen."""
+        for item in self.read_contacts(connection, contact.account_id):
+            wanted = chosen if item.id == contact.id else item.chosen and not chosen
+            if item.chosen != wanted:
+                connection.execute("UPDATE contacts SET payload=? WHERE id=?", (item.model_copy(update={"chosen": wanted}).model_dump_json(), item.id))
+
+    @staticmethod
+    def delete_contact(connection: sqlite3.Connection, contact_id: str) -> bool:
+        return connection.execute("DELETE FROM contacts WHERE id=?", (contact_id,)).rowcount > 0
+
+    @staticmethod
+    def suppressions(connection: sqlite3.Connection, workspace_id: str) -> list[Suppression]:
+        rows = connection.execute("SELECT value, added_at FROM do_not_contact WHERE workspace_id=? ORDER BY added_at DESC, value", (workspace_id,))
+        return [Suppression(**dict(row)) for row in rows]
+
+    @staticmethod
+    def is_suppressed(values: set[str], email: str) -> bool:
+        """Whether a do-not-contact list covers an address: itself, its domain, or a domain above that."""
+        labels = email.rpartition("@")[2].split(".")
+        return email in values or any(".".join(labels[index:]) in values for index in range(len(labels)))
+
+    def suppress(self, connection: sqlite3.Connection, workspace_id: str, value: str) -> Suppression:
+        """Add a value to the workspace's list and delete every contact it covers, in all its accounts."""
+        connection.execute("INSERT OR IGNORE INTO do_not_contact VALUES (?, ?, ?)", (workspace_id, value, now()))
+        rows = connection.execute("SELECT contacts.id, email FROM contacts JOIN accounts ON accounts.id=account_id "
+                                  "JOIN campaigns ON campaigns.id=campaign_id WHERE workspace_id=?", (workspace_id,)).fetchall()
+        for row in rows:
+            if self.is_suppressed({value}, row["email"]):
+                self.delete_contact(connection, row["id"])
+        row = connection.execute("SELECT value, added_at FROM do_not_contact WHERE workspace_id=? AND value=?", (workspace_id, value)).fetchone()
+        return Suppression(**dict(row))
+
+    def unsuppress(self, workspace_id: str, value: str) -> bool:
+        with self.connect(write=True) as connection:
+            return connection.execute("DELETE FROM do_not_contact WHERE workspace_id=? AND value=?", (workspace_id, value)).rowcount > 0
 
     # ---- CRM -------------------------------------------------------------------------------
 

@@ -52,6 +52,8 @@ def check(scout: ScoutInput, taken: Sequence[str]) -> None:
     # The Fact-checker accepts a line that names a signal's topic, so a topic of one common word would vouch for any line.
     if len(re.findall(r"\w{2,}", scout.topic)) < 2:
         raise ScoutRejected("Describe the topic in at least two words, for example “new partner program”.")
+    if scout.search and "news" not in scout.sources:
+        raise ScoutRejected("Tick News under Where to look, or its own news search would be wasted.")
     for phrase in scout.phrases:
         if len(re.sub(r"\W", "", phrase)) < 3:
             raise ScoutRejected(f"“{phrase}” is too short to look for.")

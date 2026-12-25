@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from . import roster, scouts, sources
+from . import contact_routes, roster, scouts, sources
 from .access import config_of, current, record, require_visible_account, scope_of, visible_ids
 from .models import (
     AgentDetail, AgentTurn, AgentView, Campaign, CampaignAgents, Match, Scout, ScoutChange, ScoutInput, ScoutTrial, Verdict, VerdictInput, now,
@@ -68,8 +68,7 @@ def agent(key: str, request: Request, workflow: Workflow = Depends(current)) -> 
 @router.get("/api/sources")
 def list_sources(request: Request, workflow: Workflow = Depends(current)) -> list[dict[str, str]]:
     """Every place the agents look, and the ones they never do."""
-    hunter = request.app.state.integrations.status(scope_of(request).workspace_id).get("hunter", {}).get("configured", False)
-    return sources.catalog(bool(workflow.live.tavily_key), workflow.model is not None, bool(hunter))
+    return sources.catalog(bool(workflow.live.tavily_key), workflow.model is not None, contact_routes.hunter_of(request) is not None)
 
 
 @router.get("/api/scouts/templates")

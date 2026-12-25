@@ -372,3 +372,10 @@ def test_the_catalog_says_what_is_on():
     assert changed == {"news_search", "hunter_discover", "hunter_contacts"} and all(on[key] == "on" for key in changed)
     for row in sources.catalog(False, False, False):
         assert set(row) == {"key", "name", "reads", "how", "status", "note"} and all(row.values())
+
+
+def test_no_linkedin_excerpt_is_taken_from_any_search(monkeypatch):
+    monkeypatch.setattr(providers, "_provider_post", lambda *args, **kwargs: {"results": [
+        {"url": "https://www.linkedin.com/posts/acme", "title": "Acme", "content": "Acme launched a gateway."},
+        {"url": "https://news.example.com/acme", "title": "Acme", "content": "Acme launched a gateway."}]})
+    assert [hit.url for hit in providers.LiveResearch("key").search_hits("acme", 5)] == ["https://news.example.com/acme"]

@@ -27,6 +27,7 @@ from .models import Account, Campaign, CampaignInput, Candidate, Evidence, Recor
 from .store import identifier
 
 if TYPE_CHECKING:
+    from .contacts import Hunter
     from .models import SellerProfile
 
 HERE = Path(__file__).resolve().parent
@@ -679,6 +680,8 @@ class LiveResearch:
         self.model = model
         self._sellers = sellers
         self.resolve: "Callable[[Campaign], SellerProfile] | None" = None  # Set by the workflow.
+        # The workspace's own Hunter client. Set at startup, and never in public mode.
+        self.directory: "Callable[[str], Hunter | None] | None" = None
 
     def seller(self, campaign: Campaign) -> "SellerProfile":
         from .sellers import default_sellers
@@ -688,7 +691,23 @@ class LiveResearch:
         sellers = self._sellers or default_sellers()
         return sellers.get(campaign.seller_profile) or sellers["kong"]
 
-    def require_discovery_input(self, campaign: CampaignInput) -> None:
+    def hunter(self, workspace_id: str | None) -> "Hunter | None":
+        return self.directory(workspace_id) if self.directory and workspace_id else None
+
+    @staticmethod
+    def directory_query(campaign: CampaignInput) -> str:
+        """The campaign's filters as one sentence for Hunter Discover. "" when none is set."""
+        industry, geography, size = (
+            "" if re.match(r"(?:any|all)\b", value.strip(), re.I) else value.strip()
+            for value in (campaign.industry, campaign.geography, campaign.company_size)
+        )
+        if not (industry or geography or size):
+            return ""
+        return " ".join(filter(None, (
+            industry, "companies", f"in {geography}" if geography else "", f"with company size {size}" if size else "")))
+
+    def require_discovery_input(self, campaign: CampaignInput, workspace_id: str | None = None) -> None:
+        """`workspace_id` is for a campaign that is not saved yet; a saved one knows its own."""
         if campaign.urls or any(
             not imported_candidate(company).domain.endswith(".invalid") for company in campaign.companies
         ):
@@ -696,6 +715,10 @@ class LiveResearch:
         if self.tavily_key:
             # Filters alone, or company names, are resolved through search.
             return
+        if not campaign.companies and self.hunter(campaign.workspace_id if isinstance(campaign, Campaign) else workspace_id):
+            if self.directory_query(campaign):
+                return
+            raise ProviderError("Choose an industry, a geography or a company size, so Hunter can look for companies. Or add a company domain.")
         raise ProviderError(
             "Add a company domain or public research URL. "
             "To discover accounts from campaign filters or company names, configure TAVILY_API_KEY."
@@ -720,6 +743,7 @@ class LiveResearch:
                 continue
             try:
                 parse_public_url(row["url"])
+                refuse_linkedin(row["url"])  # Not even an excerpt of a LinkedIn page reaches an agent.
             except ProviderError:
                 continue
             published = row.get("published_date")
@@ -776,6 +800,35 @@ class LiveResearch:
         if manual:
             return [self.resolve_name(item) if item.domain.endswith(".invalid") else item for item in manual]
         seller = self.seller(campaign)
+        hunter, query = self.hunter(campaign.workspace_id), self.directory_query(campaign)
+        candidates: list[Candidate] = []
+        if self.tavily_key:  # News first, because it brings a reason to write.
+            try:
+                candidates = self.discover_in_news(campaign, seller)
+            except ProviderError:
+                if not (hunter and query):
+                    raise
+        known = {item.domain for item in candidates}
+        places = campaign.account_limit - len(known)
+        if hunter and query and places > 0:
+            try:
+                rows = hunter.discover(query, places * 3 + 10)  # More than the places, because some are dropped.
+            except ProviderError:
+                if not candidates:
+                    raise
+                rows = []
+            candidates += [
+                Candidate(
+                    name=name, domain=domain, urls=[f"https://{domain}/"], origin="Hunter Discover",
+                    reason="Hunter lists this company under the campaign's filters. No reason to write has been found yet.",
+                )
+                for domain, name in rows if domain not in known and not is_non_account(domain, seller.exclude_domains)
+            ][:places]
+        if not candidates:
+            raise ProviderError("No companies matched these campaign filters. Broaden them, or add company names.")
+        return candidates
+
+    def discover_in_news(self, campaign: Campaign, seller: "SellerProfile") -> list[Candidate]:
         hits: list[SearchHit] = []
         errors = []
         for query in self.discovery_queries(campaign, seller):

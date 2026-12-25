@@ -416,7 +416,15 @@ class Workflow:
         if stage == RESEARCH:
             before = evidence_fingerprint(account) if account.evidence else None
             asked = self.scouts(campaign)
-            account.evidence, account.research_notes = provider.research(account, asked) if asked else provider.research(account)
+            try:
+                account.evidence, account.research_notes = provider.research(account, asked) if asked else provider.research(account)
+            except Exception:
+                with self.store.connect(write=True) as connection:  # Where the agents looked matters most when nothing came back.
+                    kept = self.store.read_account(connection, account.id)
+                    if kept:
+                        kept.visits = account.visits
+                        self.store.write_account(connection, kept)
+                raise
             account.findings = []
             account.near_misses = []
             unchanged = before == evidence_fingerprint(account)

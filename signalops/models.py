@@ -544,6 +544,7 @@ class Settings(Record):
     signal_types: list[dict[str, str]] = Field(default_factory=list)
     webhook: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
     crm: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
+    hunter: dict[str, bool | str | None] = Field(default_factory=lambda: no_webhook())
     integrations_can_store: bool = False  # SIGNALOPS_SECRET_KEY is set, so a workspace can keep its own tokens.
     integrations_need_reentry: bool = False  # Saved under another key: unreadable until saved again.
 
