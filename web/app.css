@@ -88,7 +88,10 @@
   .status.plain,.muted {color:var(--mute)}
   .ok {color:var(--ok)} .warn {color:var(--warn-ink)} .bad {color:var(--no-ink)}
   .fine {font-size:13px}
-  .break {overflow-wrap:anywhere}
+  .break,.page-head h1,.page-head p,.panel-head h2,.fact-row h3,.plain-list li,.agents td:first-child,.back-link,.verdict .button,.left-out .button,.campaign > div:first-child {overflow-wrap:anywhere}
+  .page-head > div:first-child {min-width:0}
+  .left-out .button {white-space:normal; text-align:left}
+  h1[tabindex="-1"]:focus,h2[tabindex="-1"]:focus {outline:none}
   .panel-head {display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:2px 16px; padding-bottom:8px; border-bottom:2px solid var(--ink)}
   .panel-head p {font-size:13px; color:var(--mute)}
   .panel-body,.section-text {padding-top:14px}
@@ -392,7 +395,7 @@
   .run-row summary::-webkit-details-marker {display:none}
   .run-row summary:hover {background:var(--wash)}
   .run-row[open] .run-marker svg {transform:rotate(90deg)}
-  .run-label {display:grid; font-weight:600}
+  .run-label {display:grid; min-width:0; font-weight:600; overflow-wrap:anywhere}
   .run-label .muted,.run-label small {font-weight:400}
   .run-label small,.run-duration {font-size:13px; color:var(--mute)}
   .run-row dl {display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px 20px; padding:4px 0 18px 30px}
@@ -409,7 +412,7 @@
   .table-wrap + .fine {margin-top:12px}
   .edit-product > * + * {margin-top:12px}
   .check {display:inline-flex; align-items:center; gap:8px; min-height:32px; font-size:14px; cursor:pointer}
-  .check input {width:18px; height:18px; margin:0; accent-color:var(--ink)}
+  .check input {flex:none; width:18px; height:18px; margin:0; accent-color:var(--ink)}
   .checks {display:flex; flex-wrap:wrap; gap:2px 18px}
   .edit-persona summary {font-weight:600; min-height:32px}
   .edit-persona .form-grid {margin-top:8px}
@@ -432,6 +435,7 @@
   .checks.column {flex-direction:column; gap:6px}
   .agent-checks {display:grid; margin-top:6px}
   .agent-checks .check {align-items:flex-start; padding:10px 0; border-bottom:1px solid var(--line)}
+  .agent-checks .check > span {min-width:0; overflow-wrap:anywhere}
   .agent-checks span {font-weight:600}
   .agent-checks span .muted,.agent-checks small {font-weight:400}
   .agent-checks small {display:block; font-size:13px; color:var(--mute)}
@@ -445,7 +449,7 @@
   .left-out {padding-top:14px}
   .visits li {display:grid; grid-template-columns:104px minmax(0,1fr); gap:16px; padding:10px 0; border-bottom:1px solid var(--line)}
   .contacts li {display:grid; gap:2px; padding:14px 0; border-bottom:1px solid var(--line)}
-  .contacts h3 {font-size:15px}
+  .contacts h3 {font-size:15px; overflow-wrap:anywhere}
   .contacts .cluster {margin-top:8px}
   .contacts .reasons {margin-top:4px}
 }

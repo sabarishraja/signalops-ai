@@ -235,6 +235,12 @@ def test_trying_a_scout_reads_stored_pages_and_saves_nothing(client, monkeypatch
     assert [item["key"] for item in client.get("/api/agents").json() if item["scout"]] == []
 
 
+def test_a_trial_counts_a_company_in_two_campaigns_once(client):
+    run_with(client, demo_scout(client)["id"])
+    trial = client.post("/api/scouts/try", json={**PARTNER, "phrases": ["routing model requests"]}).json()
+    assert trial["accounts"] == 6 and [item["account"] for item in trial["matches"]] == ["Aster Relay"]
+
+
 def test_marks_are_counted_for_the_agent_that_found_the_signal(client):
     made = demo_scout(client)
     campaign = run_with(client, made["id"])
@@ -250,6 +256,7 @@ def test_marks_are_counted_for_the_agent_that_found_the_signal(client):
     assert (stats["signals"]["right"], stats["signals"]["wrong"]) == (1, 0)
     client.post(f"/api/campaigns/{campaign['id']}/run")
     after = client.get(f"/api/accounts/{aster['id']}").json()["signals"]
+    assert {item["signal"] for item in client.get(f"/api/accounts/{aster['id']}/verdicts").json()} == {mine["category"], built_in["category"]}
     assert mine["id"] not in {item["id"] for item in after} and built_in["id"] in {item["id"] for item in after}
     # Taking the mark back works although the signal is gone, and the next run finds it again.
     assert client.put(url + mine["id"] + "/verdict", json={"verdict": None}).status_code == 200

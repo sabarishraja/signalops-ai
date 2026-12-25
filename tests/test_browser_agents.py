@@ -149,6 +149,142 @@ def test_an_account_shows_the_grounds_and_takes_marks_and_contacts(page):
     expect(page.get_by_test_id("suppressed")).to_have_count(0)
 
 
+def test_the_keyboard_keeps_its_place(page):
+    _, account = researched(page)
+    page.goto(f"/app#account/{account['id']}")
+    page.get_by_test_id("verdict").first.get_by_role("button", name="Wrong").press("Enter")
+    expect(page.get_by_role("button", name="Take the mark back")).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_test_id("verdict").first.get_by_role("button", name="Right")).to_be_focused()
+
+    page.get_by_role("button", name="Find contacts").press("Enter")
+    expect(page.get_by_role("button", name="Search again")).to_be_focused()
+    page.get_by_test_id("contact").first.get_by_role("button", name="Choose").press("Enter")
+    expect(page.get_by_role("button", name="Undo choice")).to_be_focused()
+    page.get_by_test_id("contact").first.get_by_role("button", name="Remove").press("Enter")
+    expect(page.get_by_role("heading", name="Who to talk to")).to_be_focused()
+    page.get_by_test_id("contact").first.get_by_role("button", name="Do not contact").press("Enter")
+    page.keyboard.press("Escape")
+    expect(page.get_by_test_id("contact").first.get_by_role("button", name="Do not contact")).to_be_focused()
+    page.keyboard.press("Enter")
+    page.get_by_role("dialog").get_by_role("button", name="Do not contact").press("Enter")
+    expect(page.get_by_role("heading", name="Who to talk to")).to_be_focused()
+
+    page.goto("/app#settings")
+    page.reload()
+    box = page.get_by_label("Address or domain")
+    for said in ("Added to do not contact.", "keyboard.example was already on the list."):
+        box.fill("keyboard.example")
+        box.press("Enter")
+        expect(page.get_by_text(said)).to_be_visible()
+        expect(page.get_by_role("button", name="Add", exact=True)).to_be_focused()
+    page.get_by_role("button", name="Take off").first.press("Enter")
+    expect(page.get_by_role("heading", name="Do not contact")).to_be_focused()
+    page.get_by_role("button", name="Take off").first.press("Enter")
+    expect(page.get_by_test_id("suppressed")).to_have_count(0)
+
+    made = page.request.post("/api/scouts", data=SCOUT).json()
+    page.goto("/app#agents/" + made["id"])
+    page.get_by_role("button", name="Pause").press("Enter")
+    expect(page.get_by_role("button", name="Resume")).to_be_focused()
+    page.goto("/app#campaigns")
+    page.get_by_role("button", name="Choose agents").first.press("Enter")
+    page.get_by_role("dialog").get_by_role("button", name="Save agents").press("Enter")
+    expect(page.get_by_role("button", name="Choose agents").first).to_be_focused()
+    page.request.delete("/api/scouts/" + made["id"])
+
+
+SCOUT = {"name": "Keyboard", "looks_for": "Something to find", "phrases": ["gateway*"], "topic": "gateway work", "why_it_matters": "They may care", "points": 5}
+
+
+def test_what_was_marked_wrong_is_named_and_the_page_says_so(page):
+    campaign, _ = researched(page)
+    # The sample's second run adds a page to some companies. This one gets nothing new.
+    account = next(item for item in page.request.get("/api/accounts").json() if item["campaign_id"] == campaign["id"] and item["name"] == "Cirrus Foundry")
+    url = f"/api/accounts/{account['id']}"
+    signals = page.request.get(url).json()["signals"]
+    for signal in signals:
+        page.request.put(f"{url}/signals/{signal['id']}/verdict", data={"verdict": "wrong"})
+    page.request.post(f"/api/campaigns/{campaign['id']}/run")
+    for _ in range(100):
+        if page.request.get("/api/runs").json()[0]["status"] not in ("queued", "running"):
+            break
+        page.wait_for_timeout(200)
+    assert page.request.get(url).json()["signals"] == []
+    page.goto(f"/app#account/{account['id']}")
+    expect(page.get_by_role("heading", name="No signal is claimed.")).to_be_visible()
+    expect(page.get_by_text("No signal traces to a source")).to_have_count(0)
+    page.get_by_role("button", name=f"Allow “{signals[0]['category']}” again").press("Enter")
+    expect(page.get_by_role("button", name=f"Allow “{signals[0]['category']}” again")).to_have_count(0)
+    expect(page.get_by_role("heading", name="Why now")).to_be_focused()
+
+
+def test_refused_agents_are_explained_and_five_is_the_limit(page):
+    made = [page.request.post("/api/scouts", data={**SCOUT, "name": f"Agent {index}"}).json()["id"] for index in range(6)]
+    page.goto("/app#agents/new")
+    page.get_by_role("button", name="Partnership").click()
+    for phrases, said in ((" \n ", "Enter at least one phrase."), ("partner*\nab", "“ab” is too short."), ("x" * 61, "is too long. Shorten it to 60 characters.")):
+        page.get_by_label("Phrases").fill(phrases)
+        page.get_by_role("button", name="Save agent").click()
+        expect(page.locator("#scout-error")).to_contain_text(said)
+    page.goto("/app#campaigns/new")
+    boxes = page.locator('.agent-checks input[type="checkbox"]')
+    for index in range(5):
+        boxes.nth(index).check()
+    expect(boxes.nth(5)).to_be_disabled()
+    boxes.nth(0).uncheck()
+    expect(boxes.nth(5)).to_be_enabled()
+    for key in made:
+        page.request.delete("/api/scouts/" + key)
+
+
+def test_long_words_never_push_a_page_sideways(page):
+    campaign, account = researched(page)
+    made = page.request.post("/api/scouts", data={**SCOUT, "name": "N" * 60, "looks_for": "L" * 300, "why_it_matters": "W" * 300, "topic": "gateway " + "t" * 50}).json()
+    page.request.put(f"/api/campaigns/{campaign['id']}/agents", data={"agents": [made["id"]]})
+    page.request.post(f"/api/campaigns/{campaign['id']}/run")
+    for _ in range(100):
+        if page.request.get("/api/runs").json()[0]["status"] not in ("queued", "running"):
+            break
+        page.wait_for_timeout(200)
+    address = "a" * 60 + "@" + "b" * 60 + ".example"
+
+    def nameless(route):
+        body = route.fetch().json()
+        for contact in body["contacts"]:
+            contact.update(first_name="", last_name="", email=address)
+        route.fulfill(json=body)
+    page.request.post(f"/api/accounts/{account['id']}/contacts/find")
+    page.route("**/contacts", nameless)
+    for width in (390, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        for place in ("agents", "agents/" + made["id"], f"agents/{made['id']}?edit=1", "campaigns", "campaigns/new", "activity", "signals", "accounts", "overview", "account/" + account["id"]):
+            page.goto("/app#" + place)
+            page.reload()
+            expect(page.locator("#main h1")).to_be_visible()
+            page.wait_for_timeout(200)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, place)
+        expect(page.get_by_test_id("contact").first).to_contain_text(address)
+        screenshot(page, f"long-contacts-{width}.png")
+        page.goto("/app#campaigns")
+        page.get_by_test_id("campaign").filter(has_text=re.compile("N{60}")).first.get_by_role("button", name="Change").click()
+        assert page.evaluate("(() => { const d = document.querySelector('dialog'); return d.scrollWidth <= d.clientWidth; })()"), width
+        screenshot(page, f"long-choose-{width}.png")
+        page.keyboard.press("Escape")
+    page.request.delete("/api/scouts/" + made["id"])
+
+
+def test_a_search_someone_else_made_is_shown_instead_of_a_dead_end(page):
+    _, account = researched(page)
+    page.goto(f"/app#account/{account['id']}")
+    expect(page.get_by_role("button", name="Find contacts")).to_be_visible()
+    page.request.post(f"/api/accounts/{account['id']}/contacts/find")  # In another tab.
+    page.route("**/contacts/find", lambda route: route.fulfill(status=409, json={"detail": "Contacts for this account were searched on 2026-12-25."}))
+    page.get_by_role("button", name="Find contacts").click()
+    expect(page.get_by_test_id("contact").first).to_be_visible()
+    expect(page.get_by_role("button", name="Search again")).to_be_visible()
+
+
 def test_words_from_an_agent_are_never_run_as_code(page):
     trap = '<img src=x onerror="window.hit=1">'
     made = page.request.post("/api/scouts", data={

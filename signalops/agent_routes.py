@@ -91,19 +91,24 @@ def make_scout(payload: ScoutInput, request: Request, workflow: Workflow = Depen
 def try_scout(payload: ScoutInput, request: Request, workflow: Workflow = Depends(current)) -> ScoutTrial:
     """What the phrases find in sources already stored here. It calls nothing outside and costs nothing."""
     trial = ScoutTrial(accounts=0, sources=0, matches=[], turned_down=[])
+    companies: set[str] = set()
+    seen: set[tuple[str, str, str]] = set()  # Two campaigns can hold the same page of the same company.
     for summary in workflow.store.accounts(within=visible_ids(request, workflow)):
         account = workflow.store.account(summary.id)
         if account is None or not account.evidence:
             continue
-        trial.accounts += 1
-        trial.sources += len(scouts.readable(payload, account.evidence))
-        found, refused = scouts.by_phrase(payload, account.evidence)
-        for item in account.evidence:
+        companies.add(account.domain)
+        fresh = [item for item in account.evidence if (account.domain, item.url, item.excerpt) not in seen]
+        seen.update((account.domain, item.url, item.excerpt) for item in fresh)
+        trial.sources += len(scouts.readable(payload, fresh))
+        found, refused = scouts.by_phrase(payload, fresh)
+        for item in fresh:
             place = {"account_id": account.id, "account": account.name, "title": item.title, "url": item.url}
             if item.id in found and len(trial.matches) < MAX_MATCHES:
                 trial.matches.append(Match(**place, quote=found[item.id]))
             elif item.id in refused and len(trial.turned_down) < MAX_MATCHES:
                 trial.turned_down.append(Match(**place, quote=refused[item.id][0], reason=refused[item.id][1]))
+    trial.accounts = len(companies)
     return trial
 
 
@@ -194,7 +199,7 @@ def judge_signal(account_id: str, signal_id: str, payload: VerdictInput, request
         else:
             cited, rejected = set(signal.evidence_ids), set(prior.rejected if prior else ())
             workflow.store.set_verdict(connection, Verdict(
-                account_id=account_id, signal_id=signal_id, agent_id=signal.agent_id or roster.SIGNALS_KEY,
+                account_id=account_id, signal_id=signal_id, signal=signal.category, agent_id=signal.agent_id or roster.SIGNALS_KEY,
                 verdict=payload.verdict, evidence_ids=sorted(cited),
                 rejected=sorted(rejected | cited if payload.verdict == "wrong" else rejected - cited), at=now()))
     record(request, "signal.judged", account_id, f"{signal.category if signal else 'Signal'} at {account.name}: {payload.verdict or 'mark removed'}")

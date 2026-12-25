@@ -374,6 +374,13 @@ def test_a_suppressed_domain_covers_its_subdomains_everywhere_in_the_workspace(h
     assert client.request("DELETE", "/api/do-not-contact", json={"value": "acme.example"}).status_code == 404
 
 
+def test_adding_the_same_value_twice_is_recorded_once(client):
+    for _ in range(2):
+        ok(client.post("/api/do-not-contact", json={"value": "acme.example"}))
+    assert len(client.get("/api/do-not-contact").json()) == 1
+    assert [item.action for item in client.app.state.workflow.store.events("default", area="contact")] == ["contact.suppressed"]
+
+
 def test_someone_suppressed_during_a_search_is_not_stored(hunter, client):
     account = live_account(client)
     hunter.rows = [entry(), entry("ben@acme.example")]

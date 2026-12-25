@@ -111,6 +111,17 @@ export function readScout(form) {
     topic:line('topic'), why_it_matters:line('why_it_matters'), points:Number(fields.get('points')), timing:fields.has('timing'), search:fields.has('search') };
 }
 
+/** What stops a scout from being saved, in words that name the phrase to change. "" when nothing does. */
+export function scoutProblem({ sources, phrases }) {
+  if (!sources.length) return 'Choose at least one place to look.';
+  if (!phrases.length) return 'Enter at least one phrase.';
+  if (phrases.length > 10) return 'Use up to 10 phrases. Remove ' + (phrases.length - 10) + '.';
+  const short = phrases.find(phrase => phrase.length < 3);
+  if (short) return '“' + short + '” is too short. A phrase needs at least 3 characters.';
+  const long = phrases.find(phrase => phrase.length > 60);
+  return long ? '“' + long.slice(0,30) + '…” is too long. Shorten it to 60 characters.' : '';
+}
+
 export function fillScout(form, template) {
   for (const name of ['name','looks_for','topic','why_it_matters','points']) form.elements[name].value = template[name];
   form.elements.phrases.value = template.phrases.join('\n');
@@ -133,9 +144,19 @@ export function trialResult(trial) {
 
 const scoutsOf = state => (state.agents ?? []).filter(agent => agent.scout);
 
+export const MOST_AGENTS = 5;
+
+/** A campaign takes five agents, so the other boxes rest once five are ticked. */
+export function limitAgents(group) {
+  const boxes = [...group.querySelectorAll('[name="agents"]')];
+  const full = boxes.filter(box => box.checked).length >= MOST_AGENTS;
+  for (const box of boxes) box.disabled = full && !box.checked;
+}
+
 /** Tick boxes for a campaign's agents. */
 export function agentChecks(state, chosen = []) {
-  return '<div class="agent-checks">' + scoutsOf(state).map(agent => '<label class="check"><input type="checkbox" name="agents" value="' + html(agent.key) + '"' + (chosen.includes(agent.key) ? ' checked' : '') + '><span>' + html(agent.name) + (agent.scout.enabled ? '' : ' <span class="muted">(paused)</span>') + '<small>' + html(agent.job) + '</small></span></label>').join('') + '</div>';
+  const full = scoutsOf(state).filter(agent => chosen.includes(agent.key)).length >= MOST_AGENTS;
+  return '<div class="agent-checks">' + scoutsOf(state).map(agent => '<label class="check"><input type="checkbox" name="agents" value="' + html(agent.key) + '"' + (chosen.includes(agent.key) ? ' checked' : full ? ' disabled' : '') + '><span>' + html(agent.name) + (agent.scout.enabled ? '' : ' <span class="muted">(paused)</span>') + '<small>' + html(agent.job) + '</small></span></label>').join('') + '</div>';
 }
 
 export function agentsField(state) {
@@ -179,7 +200,7 @@ export function leftOut(account, verdicts, fixed) {
   const gone = verdicts.filter(item => item.verdict === 'wrong' && !account.signals.some(signal => signal.id === item.signal_id));
   if (!gone.length) return '';
   return '<div class="left-out"><p class="fine muted">' + count(gone.length,'signal') + ' left out because someone marked ' + (gone.length === 1 ? 'it' : 'them') + ' wrong.</p>' + (fixed || isReadOnly() ? '' : gone.map((item,index) =>
-    button('Allow ' + (gone.length === 1 ? 'it' : 'signal ' + (index + 1)) + ' again',{action:'judge-signal',value:account.id + '~' + item.signal_id + '~',style:'text'})).join(' ')) + '</div>';
+    button('Allow ' + (item.signal ? '“' + item.signal + '”' : gone.length === 1 ? 'it' : 'signal ' + (index + 1)) + ' again',{action:'judge-signal',value:account.id + '~' + item.signal_id + '~',style:'text'})).join(' ')) + '</div>';
 }
 
 export function nearMissPanel(account, sourceButton) {
@@ -207,9 +228,9 @@ export function visitsPanel(account) {
   const visits = account.visits ?? [];
   if (!visits.length) return '';
   return panel('Where the agents looked','<ul class="visits">' + visits.map(item => {
-    const url = safeLink(item.url);
+    const url = account.mode === 'demo' ? '' : safeLink(item.url);  // Simulated addresses lead nowhere.
     const [tone, word] = outcomes[item.outcome] ?? ['plain',item.outcome];
-    return '<li data-testid="source-visit"><span class="status ' + tone + '">' + html(word) + '</span><div><p>' + html(places[item.kind] ?? item.kind) + ' · ' + (url ? '<a class="link plain break" href="' + html(url) + '" target="_blank" rel="noopener noreferrer">' + html(placeName(url)) + '</a>' : html(item.url)) + '</p>' +
+    return '<li data-testid="source-visit"><span class="status ' + tone + '">' + html(word) + '</span><div><p>' + html(places[item.kind] ?? item.kind) + ' · ' + (url ? '<a class="link plain break" href="' + html(url) + '" target="_blank" rel="noopener noreferrer">' + html(placeName(url)) + '</a>' : '<span class="break">' + html(placeName(item.url)) + '</span>') + '</p>' +
       (item.detail ? '<p class="fine muted">' + html(item.detail) + '</p>' : '') + '</div></li>';
   }).join('') + '</ul>',{text:visits.filter(item => item.outcome === 'read').length + ' of ' + count(visits.length,'place') + ' read, in the latest research'});
 }

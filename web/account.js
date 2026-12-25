@@ -30,9 +30,14 @@ const sharedSample = (state, account) => Boolean(state.public?.enabled && state.
 function whyNow(state, account) {
   const verdicts = state.verdicts ?? [];
   const fixed = sharedSample(state,account);
+  const out = leftOut(account,verdicts,fixed);
+  if (!account.signals.length && out) {
+    return panel('Why now','<div class="none-found"><h3>No signal is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
+      ' for this company. Apart from what people here marked wrong, nothing in ' + (account.evidence.length === 1 ? 'it shows' : 'them shows') + ' an initiative or a business event worth writing about.</p>' + out + '</div>');
+  }
   if (!account.signals.length) {
     return panel('Why now','<div class="none-found"><h3>No signal traces to a source, so none is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
-      ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p>' + leftOut(account,verdicts,fixed) + '</div>');
+      ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p></div>');
   }
   const fresh = freshEvidence(state);
   const used = new Set(account.signals.flatMap(signal => signal.evidence_ids.map(String)));
@@ -41,7 +46,7 @@ function whyNow(state, account) {
       const ground = signal.grounds?.find(found => found.evidence_id === item.id);
       return quoteBlock(account,item,{fresh:fresh.has(String(item.id)),ground:ground?.quote,note:groundNote(ground)});
     }).join('') +
-    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : '') + verdictLine(account,signal,verdicts,fixed))).join('') + leftOut(account,verdicts,fixed),
+    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : '') + verdictLine(account,signal,verdicts,fixed))).join('') + out,
     {text:count(account.signals.length,'signal') + ' from ' + count(used.size,'source') + '. Buying intent is unknown.'});
 }
 

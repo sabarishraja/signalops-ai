@@ -9,7 +9,7 @@ function person(account, contact, demo, listed, fixed) {
   const profile = demo ? '' : safeLink(contact.linkedin);
   const seen = contact.sources.map(item => ({ url:safeLink(item.url), day:item.seen_on })).filter(item => item.url);
   return '<li data-testid="contact"><h3>' + html(name) + (contact.chosen ? ' <span class="status ok">Chosen</span>' : '') + '</h3><p>' + html(contact.title || 'Title unknown') + '</p><p class="break">' + html(contact.email) + '</p>' +
-    '<p class="fine"><span class="status ' + tone + '">' + word + '</span>' + (contact.verified_on ? ' <span class="muted">on ' + shortDay(contact.verified_on) + '</span>' : '') + (contact.confidence === null ? '' : ' <span class="muted">· ' + (demo ? 'Confidence ' : 'Hunter’s confidence ') + html(contact.confidence) + '%</span>') + '</p>' +
+    '<p class="fine"><span class="status ' + tone + '">' + word + '</span>' + (contact.verified_on ? ' <span class="muted">· checked ' + shortDay(contact.verified_on) + '</span>' : '') + (contact.confidence === null ? '' : ' <span class="muted">· ' + (demo ? 'Confidence ' : 'Hunter’s confidence ') + html(contact.confidence) + '%</span>') + '</p>' +
     (seen.length && !demo ? '<details class="reasons"><summary>Seen on ' + count(seen.length,'page') + '</summary><ul class="text-list">' + seen.map(item => '<li><a class="link plain break" href="' + html(item.url) + '" target="_blank" rel="noopener noreferrer">' + html(new URL(item.url).hostname) + '</a>' + (item.day ? ' <span class="muted">' + shortDay(item.day) + '</span>' : '') + '</li>').join('') + '</ul></details>' : '') +
     (profile ? '<p class="fine"><a class="link plain" href="' + html(profile) + '" target="_blank" rel="noopener noreferrer">LinkedIn profile, from Hunter</a></p>' : '') +
     (isReadOnly() || fixed ? '' : '<div class="cluster">' + (contact.verification === 'invalid' && !contact.chosen ? '' : button(contact.chosen ? 'Undo choice' : 'Choose',{action:contact.chosen ? 'unchoose-contact' : 'choose-contact',value:contact.id,small:true})) +
@@ -40,7 +40,7 @@ export function contactsPanel(state, account, view, fixed = false) {
 /** `list` is null when this workspace has no list, as in the public demo. */
 export function doNotContactPanel(list) {
   if (!list) return '';
-  return panel('Do not contact','<div class="panel-body stack"><p class="muted fine">Nobody here is kept as a contact or exported. Add an address, or a domain to cover everyone at it.</p>' +
+  return panel('Do not contact','<div class="panel-body stack"><p class="muted fine">Nobody here is kept as a contact or exported.' + (isReadOnly() ? '' : ' Add an address, or a domain to cover everyone at it.') + '</p>' +
     (list.length ? '<ul class="people">' + list.map(item => '<li data-testid="suppressed"><div><strong>' + html(item.value) + '</strong><small class="muted">Added ' + shortDay(item.added_at) + '</small></div>' + button('Take off',{action:'allow-contact',value:item.value,small:true}) + '</li>').join('') + '</ul>' : '') +
     (isReadOnly() ? '' : '<form id="suppress-form" class="inline-form"><label class="field"><span>Address or domain</span><input name="value" required minlength="3" maxlength="254" autocomplete="off" placeholder="name@company.com"></label>' + button('Add',{type:'submit'}) + '</form><p class="form-error" id="suppress-error" role="alert"></p>') + '</div>');
 }

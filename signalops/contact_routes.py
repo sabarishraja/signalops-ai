@@ -220,8 +220,10 @@ def add_do_not_contact(payload: SuppressionInput, request: Request, workflow: Wo
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     with workflow.store.connect(write=True) as connection:
+        known = value in {item.value for item in workflow.store.suppressions(connection, workspace_id)}
         added = workflow.store.suppress(connection, workspace_id, value)
-    record(request, "contact.suppressed", "", kind(value) + " was added to the do-not-contact list")
+    if not known:
+        record(request, "contact.suppressed", "", kind(value) + " was added to the do-not-contact list")
     return added
 
 

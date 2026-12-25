@@ -201,6 +201,7 @@ export const productOptions = (state, sellerId) => {
 };
 
 export function newCampaignPage(state, query) {
+  if (isReadOnly()) return empty('Viewers cannot make campaigns','Ask an owner or member of this workspace.',anchor('All campaigns','#campaigns'));
   const sellers = state.settings.sellers ?? [];
   const wanted = query.get('seller');
   const seller = sellers.some(item => item.id === wanted) ? wanted : sellers.some(item => item.id === 'kong') ? 'kong' : sellers[0]?.id ?? '';

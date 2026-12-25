@@ -171,6 +171,7 @@ class Verdict(Record):
 
     account_id: str
     signal_id: str
+    signal: str = ""  # Its name, so the mark can still be explained once the signal is gone.
     agent_id: str  # "signals" for the built-in agent, or a scout's id.
     verdict: Literal["right", "wrong"]
     evidence_ids: list[str]

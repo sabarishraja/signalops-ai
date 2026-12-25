@@ -31,7 +31,7 @@ def catalog(search: bool, model: bool, hunter: bool) -> list[dict[str, str]]:
             "By following links from the company's pages.", "on", "They count towards the three pages."),
         row("news_search", "News search (Tavily)", "Excerpts of articles from the last year that name the company, and coverage used to find companies.",
             "Through a search provider. An agent you make can add one search of its own for each account.", on(search),
-            f"The articles themselves are not opened. {names}" if search else "Needs a Tavily key on the server."),
+            f"The articles themselves are not opened. {names}" if search else "Needs a search provider, which whoever runs this server connects."),
         row("job_boards", "Job boards (Greenhouse, Lever, Ashby)", "Open roles: title, team, location, and the date when Ashby states one.",
             "Through each vendor's public API, when the company's own pages link to the board. One careers page is opened to look for it.", "on",
             "Up to two relevant roles are kept for each account. Other job boards are not read."),

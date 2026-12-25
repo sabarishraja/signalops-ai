@@ -8,7 +8,7 @@ import { companiesFromCsv } from './csv.js';
 import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
-import { agentPage, agentsPage, chooseAgentsForm, fillScout, readScout, scoutPage, trialResult } from './agents.js';
+import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, readScout, scoutPage, scoutProblem, trialResult } from './agents.js';
 import { keepsList } from './contacts.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
@@ -89,11 +89,18 @@ async function api(url, { method = 'GET', body } = {}) {
       selectWorkspace('default');
       message = 'That workspace no longer exists. Select Try again to open My workspace.';
     }
-    else if (Array.isArray(detail)) message = detail.map(issue => label(issue.loc?.at(-1) ?? 'input') + ' ' + issue.msg).join('. ');
+    else if (Array.isArray(detail)) message = [...new Set(detail.map(problem))].join('. ') + '.';
     else if (detail?.message) message = detail.message;
     throw new Error(message);
   }
   return data;
+}
+
+/** A refused value in words. In a list, the last part of `loc` is a position, so the list's name goes first. */
+function problem({ loc = [], msg }) {
+  const at = loc.at(-1);
+  const name = typeof at === 'number' && loc.length > 1 ? label(loc.at(-2)) + ' ' + (at + 1) : label(at ?? 'input');
+  return name + ' ' + msg.replace(/^(String|List|Input) should/,'should').replace(/^Value error, /,'').replace(/ after validation, not \d+$/,'').replace(/\.$/,'');
 }
 
 function navLink([page, title, glyph], current) {
@@ -140,7 +147,35 @@ function notify(message, type = 'success', back = null) {
   setTimeout(() => item.remove(),back ? 9000 : 5600);
 }
 
+// Where the person was, so the keyboard keeps its place when a control is redrawn, disabled or gone.
+let acting = null;  // Of the action under way.
+let opener = null;  // Of the dialog on screen.
+
+function placeOf(element) {
+  if (!element || !main.contains(element)) return null;
+  return { hash:location.hash, id:element.id, form:element.form?.id, action:element.dataset.action, value:element.dataset.value,
+    panel:element.closest('.panel')?.querySelector('h2')?.textContent };
+}
+
+/** Focus what took the place of the control, or the heading over it. Leaves a focus that is already somewhere alone. */
+function keepPlace(place) {
+  if (!place || dialog.open || location.hash !== place.hash) return;
+  if (document.activeElement && document.activeElement !== document.body && !document.activeElement.disabled) return;
+  const panel = place.panel && [...main.querySelectorAll('.panel')].find(item => item.querySelector('h2')?.textContent === place.panel);
+  const controls = [...(panel || main).querySelectorAll('button[data-action]:not(:disabled)')];
+  const signal = place.action === 'judge-signal' ? place.value.split('~').slice(0,2).join('~') + '~' : '';
+  const found = (place.id && document.getElementById(place.id))
+    || (place.action && (controls.find(item => item.dataset.action === place.action && item.dataset.value === place.value)
+      || (place.value !== undefined && controls.find(item => item.dataset.value === place.value))
+      || (signal && controls.find(item => item.dataset.value?.startsWith(signal)))))
+    || (place.form && document.getElementById(place.form)?.querySelector('[type="submit"]:not(:disabled)'));
+  const target = found || panel?.querySelector('h2') || main.querySelector('h1') || main;
+  if (!found && target !== main) target.tabIndex = -1;
+  target.focus({preventScroll:true});
+}
+
 function showDialog(title, text, body, formId = '', wide = false) {
+  opener = placeOf(document.activeElement) ?? acting ?? opener;
   if (dialog.open) dialog.close();
   dialog.classList.toggle('wide',wide);
   dialog.innerHTML = '<header class="dialog-head"><div><h2 id="dialog-title">' + html(title) + '</h2>' +
@@ -150,7 +185,11 @@ function showDialog(title, text, body, formId = '', wide = false) {
 }
 
 // Leave nothing behind, such as a new API key. A dialog replaced by another is already open again by now.
-dialog.addEventListener('close',() => { if (!dialog.open) dialog.replaceChildren(); });
+dialog.addEventListener('close',() => {
+  if (dialog.open) return;
+  dialog.replaceChildren();
+  keepPlace(opener);
+});
 
 function field(title, input, { full = false, hint = '' } = {}) {
   return '<label class="field' + (full ? ' full' : '') + '"><span>' + html(title) + '</span>' + input +
@@ -414,6 +453,8 @@ async function reload() {
 async function mutation(callback, trigger, errorTarget) {
   if (state.busy) return;
   state.busy = true;
+  const place = trigger && dialog.contains(trigger) ? opener : placeOf(trigger);
+  acting = place;
   if (trigger) trigger.disabled = true;
   if (errorTarget) errorTarget.textContent = '';
   try {
@@ -423,7 +464,12 @@ async function mutation(callback, trigger, errorTarget) {
     else notify(error.message,'error');
   } finally {
     state.busy = false;
-    if (trigger?.isConnected) trigger.disabled = false;
+    acting = null;
+    if (trigger?.isConnected) {
+      trigger.disabled = false;
+      if (document.activeElement === document.body && (!dialog.open || dialog.contains(trigger))) trigger.focus({preventScroll:true});
+    }
+    keepPlace(place);
   }
 }
 
@@ -519,7 +565,7 @@ async function runAction(action, value, trigger) {
       await startRun(sample.id);
       return;
     }
-    case 'agent-template': fillScout(document.getElementById('scout-form'),state.templates[value]); document.getElementById('scout-name').focus(); return;
+    case 'agent-template': fillScout(document.getElementById('scout-form'),state.templates[value]); document.getElementById('scout-trial').replaceChildren(); document.getElementById('scout-name').focus(); return;
     case 'pause-agent': {
       const paused = !state.agent.scout.enabled;
       await api(scoutUrl(value),{method:'PATCH',body:{enabled:paused}});
@@ -559,9 +605,16 @@ async function runAction(action, value, trigger) {
     case 'find-contacts':
     case 'confirm-find-again': {
       if (dialog.open) dialog.close();
-      const found = await post(accountUrl(value) + '/contacts/find',{again:action === 'confirm-find-again'});
+      let found;
+      try {
+        found = await post(accountUrl(value) + '/contacts/find',{again:action === 'confirm-find-again'});
+      } catch(error) {  // Someone else may have searched since this page loaded, so show what they found and offer to search again.
+        const latest = await api(accountUrl(value) + '/contacts').catch(() => null);
+        if (latest) showContacts(value,latest);
+        throw error;
+      }
       showContacts(value,found);
-      notify(found.contacts.length ? 'Found ' + found.contacts.length + (found.contacts.length === 1 ? ' person.' : ' people.') : 'Nobody was found for these roles.');
+      notify(found.contacts.length ? 'Found ' + found.contacts.length + (found.contacts.length === 1 ? ' person.' : ' people.') : found.reason || 'Nobody was found for these roles.');
       return;
     }
     case 'choose-contact':
@@ -1050,6 +1103,7 @@ function updateAccountResults() {
 document.addEventListener('input',event => {
   const target = event.target;
   if (target.form?.id === 'feedback-form') state.feedbackText[target.form.dataset.draftId] = target.value;  // Kept if the page redraws.
+  if (target.form?.id === 'scout-form') document.getElementById('scout-trial')?.replaceChildren();  // It was about the old words.
   if (target.id === 'account-search') {
     state.filters.search = target.value;
     updateAccountResults();
@@ -1099,6 +1153,7 @@ document.addEventListener('change',event => {
     case 'studio-account': navigate('outreach',target.value); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
+  if (target.name === 'agents') limitAgents(target.closest('.agent-checks'));
   if (target.dataset?.memberRole) void changeRole(target);
 });
 
@@ -1128,8 +1183,8 @@ document.addEventListener('submit',event => {
     const scout = readScout(form);
     const { id } = form.dataset;
     const error = document.getElementById('scout-error');
-    if (!scout.sources.length) { error.textContent = 'Choose at least one place to look.'; return; }
-    if (scout.phrases.length > 10) { error.textContent = 'Use up to 10 phrases. Remove ' + (scout.phrases.length - 10) + '.'; return; }
+    error.textContent = scoutProblem(scout);
+    if (error.textContent) return;
     void mutation(async () => {
       if (event.submitter?.value === 'try') {
         const trial = await post('/api/scouts/try',scout);
@@ -1154,9 +1209,10 @@ document.addEventListener('submit',event => {
   } else if (form.id === 'suppress-form') {
     event.preventDefault();
     void mutation(async () => {
-      await post('/api/do-not-contact',{value:new FormData(form).get('value')});
+      const added = await post('/api/do-not-contact',{value:new FormData(form).get('value')});
+      const known = state.doNotContact?.some(item => item.value === added.value);
       await refreshPage();
-      notify('Added to do not contact.');
+      notify(known ? added.value + ' was already on the list.' : 'Added to do not contact.');
     },event.submitter,document.getElementById('suppress-error'));
   } else if (form.id === 'feedback-form') {
     event.preventDefault();
@@ -1437,7 +1493,9 @@ setInterval(async () => {
     if (completed && !writing && ['overview','signals','account','outreach','review','agents'].includes(current.page)) {
       const line = document.activeElement?.dataset?.line;
       const at = line === undefined ? null : getSelection().focusOffset;
+      const place = placeOf(document.activeElement);
       await refreshPage();
+      keepPlace(place);
       if (line !== undefined && route().page === 'outreach') focusLine(Number(line),at);
     }
   } catch(error) {
