@@ -1,12 +1,13 @@
 """Typed business stages and deterministic verification."""
 
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from .models import (
-    Account, Action, Campaign, Channel, Draft, Evidence, LineCheck, Persona, Product,
-    QualityReview, Recommendation, ScorePart, Signal, now,
+    Account, Action, Campaign, Channel, Draft, Evidence, Ground, LineCheck, NearMiss, Persona, Product,
+    QualityReview, Recommendation, Scout, ScorePart, Signal, Verdict, now,
 )
 from .providers import DEMO_DATE, Classification, is_match
 from .store import identifier
@@ -69,13 +70,55 @@ AMBIGUOUS = re.compile(
 ADDRESSED = re.compile(r"\b(?:you|your|yours)\b|\bour (?:customers|clients|users)\b", re.I)
 
 
-def _explicit(category: str, excerpt: str) -> bool:
+MAX_NEAR_MISSES = 10
+
+
+def sentences(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"[.!?\n]+", text) if part.strip()]
+
+
+# Scouts match looser phrases than the rules do, so more ways of speaking about the future are turned down for them.
+# "may" is matched in lower case only, because of the month.
+STRICTER = re.compile(r"\bmay\b|\b(?i:consider|would|plan(?:s|ned|ning)? (?:to|for)|hop(?:e|es|ing) to|aim(?:s|ing)? to|intend(?:s|ing)? to)\b")
+
+
+def objection(sentence: str, timing: bool, strict: bool = False) -> str:
+    """Why a sentence that matches a signal still does not count. Empty when it does."""
+    hedge = AMBIGUOUS.search(sentence) or (STRICTER.search(sentence) if strict else None)
+    if hedge:
+        return f"“{hedge.group()}” makes it a plan, a forecast or something that stopped."
+    if timing and ADDRESSED.search(sentence):
+        return "It speaks to the reader or about customers, not about the company itself."
+    return ""
+
+
+def judge(pattern: str, timing: bool, text: str, strict: bool = False) -> tuple[list[str], list[tuple[str, str]]]:
+    """(sentences that count, sentences that match but were turned down, with the reason)."""
+    accepted, refused = [], []
+    for sentence in sentences(text):
+        if re.search(pattern, sentence, re.I):
+            reason = objection(sentence, timing, strict)
+            if reason:
+                refused.append((sentence, reason))
+            else:
+                accepted.append(sentence)
+    return accepted, refused
+
+
+def _rule_quotes(category: str, excerpt: str) -> list[str]:
     rule = RULES[category]
-    return any(
-        re.search(rule.pattern, sentence, re.I) and not AMBIGUOUS.search(sentence)
-        and not (rule.kind == "timing" and ADDRESSED.search(sentence))
-        for sentence in re.split(r"[.!?\n]+", excerpt)
-    )
+    return judge(rule.pattern, rule.kind == "timing", excerpt)[0]
+
+
+def near_misses(account: Account) -> list[NearMiss]:
+    """Sentences the rules matched and turned down, where nothing else in that source supports the signal."""
+    found = []
+    for source in account.evidence:
+        for key, rule in RULES.items():
+            accepted, refused = judge(rule.pattern, rule.kind == "timing", source.excerpt)
+            if refused and not accepted and not (source.simulated and source.category_hint == key):
+                found.append(NearMiss(category=rule.label, evidence_id=source.id, quote=refused[0][0][:350], reason=refused[0][1]))
+    return found[:MAX_NEAR_MISSES]
 
 
 def _age(published_at: str, mode: str) -> int | None:
@@ -87,7 +130,16 @@ def _age(published_at: str, mode: str) -> int | None:
         return None
 
 
-def detect_signals(account: Account, classifications: list[Classification] | None = None) -> list[Signal]:
+def _judged_wrong(verdicts: Iterable[Verdict]) -> dict[str, set[str]]:
+    return {item.signal_id: set(item.evidence_ids) for item in verdicts if item.verdict == "wrong"}
+
+
+def detect_signals(
+    account: Account, classifications: list[Classification] | None = None, scouts: Sequence[Scout] = (),
+    verdicts: Iterable[Verdict] = (),
+) -> list[Signal]:
+    """Signals from the rules, the model's votes and the scouts' findings. Sources a person judged wrong are left out."""
+    wrong = _judged_wrong(verdicts)
     # Model votes are grounded: the quote is verbatim in its source (checked by the classifier) and unhedged.
     excerpts = {source.id: source.excerpt for source in account.evidence}
     quotes: dict[tuple[str, str], str] = {}
@@ -103,7 +155,7 @@ def detect_signals(account: Account, classifications: list[Classification] | Non
         if source.simulated:
             categories = [source.category_hint] if source.category_hint in RULES else []
         else:
-            by_rule = {key for key in RULES if _explicit(key, source.excerpt)}
+            by_rule = {key for key in RULES if _rule_quotes(key, source.excerpt)}
             by_model = {key for (evidence_id, key) in quotes if evidence_id == source.id}
             agreed |= by_rule & by_model
             model_only |= by_model - by_rule
@@ -114,6 +166,10 @@ def detect_signals(account: Account, classifications: list[Classification] | Non
     result = []
     for key, sources in grouped.items():
         rule = RULES[key]
+        signal_id = identifier(account.id, key)
+        sources = [source for source in sources if source.id not in wrong.get(signal_id, ())]
+        if not sources:
+            continue
         ages = [_age(source.published_at, account.mode) for source in sources if source.published_at]
         days = min((value for value in ages if value is not None), default=None)
         quote = next((quotes[(source.id, key)] for source in sources if (source.id, key) in quotes), None)
@@ -122,18 +178,58 @@ def detect_signals(account: Account, classifications: list[Classification] | Non
             explanation = f"The source states: “{quote}”"
         high = (account.mode == "demo" and rule.points >= 8) or key in agreed
         result.append(Signal(
-            id=identifier(account.id, key), category=rule.label, evidence_ids=[source.id for source in sources],
+            id=signal_id, category=rule.label, evidence_ids=[source.id for source in sources],
             explanation=explanation,
             relevance="Timing trigger" if rule.kind == "timing" else (
                 "Direct technical initiative" if rule.points >= 8 else "Supporting context"),
             recency=f"{days} days ago" if days is not None else "Unknown",
             confidence="High" if high else ("Low" if key in model_only - agreed and len(sources) == 1 else "Medium"),
-            implication=rule.implication,
+            implication=rule.implication, points=rule.points,
+            grounds=[_ground(key, source, quotes.get((source.id, key))) for source in sources],
         ))
+    result += scout_signals(account, scouts, wrong)
     return sorted(result, key=lambda signal: (-rule_for(signal).points, signal.category))
 
 
+def _ground(key: str, source: Evidence, voted: str | None) -> Ground:
+    by_rule = _rule_quotes(key, source.excerpt)
+    quote = (by_rule or ([voted] if voted else sentences(source.excerpt)) or [source.excerpt])[0]
+    found_by: str = "sample label" if source.simulated else "rule and model" if by_rule and voted else "rule" if by_rule else "model"
+    return Ground(evidence_id=source.id, quote=quote[:600], found_by=found_by)  # type: ignore[arg-type]
+
+
+def scout_signal_id(account_id: str, scout_id: str) -> str:
+    return identifier(account_id, "scout", scout_id)
+
+
+def scout_signals(account: Account, scouts: Sequence[Scout], wrong: dict[str, set[str]]) -> list[Signal]:
+    """One signal for each scout that found something. It carries its own points and topic, so later stages need no scout."""
+    sources = {item.id: item for item in account.evidence}
+    result = []
+    for scout in scouts:
+        signal_id = scout_signal_id(account.id, scout.id)
+        found = [item for item in account.findings if item.agent_id == scout.id and item.evidence_id in sources
+                 and item.quote in sources[item.evidence_id].excerpt and item.evidence_id not in wrong.get(signal_id, ())]
+        if not found:
+            continue
+        ages = [_age(sources[item.evidence_id].published_at or "", account.mode) for item in found]
+        days = min((value for value in ages if value is not None), default=None)
+        agreed = any(item.found_by == "phrase and model" for item in found)
+        result.append(Signal(
+            id=signal_id, category=scout.name, evidence_ids=[item.evidence_id for item in found],
+            explanation=f"The source states: “{found[0].quote}”",
+            relevance="Timing trigger" if scout.timing else "Found by your agent",
+            recency=f"{days} days ago" if days is not None else "Unknown",
+            confidence="High" if agreed else "Low" if len(found) == 1 and found[0].found_by == "model" else "Medium",
+            implication=scout.why_it_matters, points=scout.points, agent_id=scout.id, topic=scout.topic, timing=scout.timing,
+            grounds=[Ground(evidence_id=item.evidence_id, quote=item.quote, found_by="agent") for item in found],
+        ))
+    return result
+
+
 def rule_for(signal: Signal) -> SignalRule:
+    if signal.agent_id:
+        return SignalRule(signal.category, "", signal.points or 0, signal.topic, signal.implication, "timing" if signal.timing else "technical")
     return next(rule for rule in RULES.values() if rule.label == signal.category)
 
 
@@ -142,7 +238,7 @@ def _valid_signals(account: Account) -> list[Signal]:
     categories = {rule.label for rule in RULES.values()}
     return [
         signal for signal in account.signals
-        if signal.category in categories and set(signal.evidence_ids) <= evidence_ids
+        if (signal.agent_id or signal.category in categories) and set(signal.evidence_ids) <= evidence_ids
     ]
 
 
@@ -151,7 +247,8 @@ def match_products(account: Account, campaign: Campaign, products: list[Product]
     valid = _valid_signals(account)
     items = []
     for product in products:
-        support = [signal for signal in valid if any(labels.get(key) == signal.category for key in product.categories)]
+        # A scout's signal supports any product: the company chose to look for it.
+        support = [signal for signal in valid if signal.agent_id or any(labels.get(key) == signal.category for key in product.categories)]
         if not support:
             continue
         weight = sum(rule_for(signal).points for signal in support)

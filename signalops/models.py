@@ -839,3 +839,81 @@ class SsoState(Record):
     token_endpoint: str
     jwks_uri: str
     secret_in_body: bool
+
+
+# ---- What people see of the agents -------------------------------------------------------------------
+
+class AgentStats(Record):
+    """Counted from a workspace's own steps. `turns` is one agent on one account, or on one campaign for discovery."""
+
+    turns: int = 0
+    failed: int = 0
+    fell_back: int = 0  # A model turn that rules or phrases finished.
+    found: int | None = None  # Turns that found something. None for agents that do not look for signals.
+    median_ms: int | None = None
+    model_calls: int = 0
+    tokens: int = 0
+    searches: int = 0
+    last_at: str | None = None
+    right: int | None = None  # Signals people marked. None for agents that do not find signals.
+    wrong: int | None = None
+    approved: int | None = None  # Drafts people approved. None for agents that do not write.
+    unedited: int | None = None
+
+
+class AgentView(Record):
+    key: str
+    name: str
+    scout: Scout | None = None  # Set on an agent the company made.
+    job: str
+    reads: str
+    grounds: str  # What it bases a result on.
+    limits: str
+    uses_model: bool
+    campaigns: list[str] = Field(default_factory=list)  # For a scout: the names of the campaigns it runs in.
+    stats: AgentStats
+
+
+class AgentTurn(Record):
+    account_id: str | None
+    account: str
+    campaign: str
+    status: StepStatus
+    summary: str
+    error: str | None
+    at: str
+    duration_ms: int | None
+    trace: list[AgentMessage]
+
+
+class SignalRuleView(Record):
+    key: str
+    label: str
+    points: int
+    timing: bool
+    implication: str
+
+
+class AgentDetail(AgentView):
+    turns: list[AgentTurn]
+    rules: list[SignalRuleView] = Field(default_factory=list)
+
+
+class Match(Record):
+    account_id: str
+    account: str
+    title: str
+    url: str
+    quote: str
+    reason: str = ""  # Why it was turned down. Empty when it counts.
+
+
+class ScoutTrial(Record):
+    accounts: int
+    sources: int  # Stored sources of the kinds the scout reads.
+    matches: list[Match]
+    turned_down: list[Match]
+
+
+class CampaignAgents(Record):
+    agents: list[str] = Field(max_length=5)

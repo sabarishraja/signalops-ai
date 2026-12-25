@@ -1,5 +1,15 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
+
+
+def pytest_collection_modifyitems(items):
+    """tools/check_all.py runs a long file as several processes. CHECK_SHARD=2/3 is every third test, from the second."""
+    shard = os.getenv("CHECK_SHARD")
+    if shard:
+        part, parts = map(int, shard.split("/"))
+        items[:] = items[part - 1::parts]
 
 
 @pytest.fixture(autouse=True)

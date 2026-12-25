@@ -11,8 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from . import agents, crew, monitor
-from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, SellerProfile, Step, now
+from . import agents, crew, monitor, providers, scouts
+from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import SERVICE, Store, identifier
 
@@ -78,12 +78,16 @@ def evidence_fingerprint(account: Account) -> str:
 
 
 def drafts_basis(account: Account) -> str:
-    """Everything the drafts are written from: sources, product hypotheses and roles."""
-    return hashlib.sha256(json.dumps([
+    """Everything the drafts are written from: sources, product hypotheses, roles and what scouts call their signals."""
+    basis: list = [
         evidence_fingerprint(account),
         [(item.product_id, sorted(item.signal_ids)) for item in account.recommendations],
         [item.role for item in account.personas],
-    ]).encode()).hexdigest()
+    ]
+    found = [(item.id, item.topic, item.points) for item in account.signals if item.agent_id]
+    if found:  # Left out otherwise, so accounts without scouts keep the fingerprint they were reviewed with.
+        basis.append(found)
+    return hashlib.sha256(json.dumps(basis).encode()).hexdigest()
 
 
 class Workflow:
@@ -244,10 +248,20 @@ class Workflow:
         except Exception as exc:  # Delivery is best effort and never changes the run.
             LOG.warning("Alert delivery failed (%s).", type(exc).__name__)
 
+    def scouts(self, campaign: Campaign) -> list[Scout]:
+        """The company's own agents in this campaign, without paused ones."""
+        if not campaign.agents:
+            return []
+        return [item for item in self.store.scouts(campaign.workspace_id) if item.enabled and item.id in campaign.agents]
+
     def run_account(self, run_id: str, campaign: Campaign, account_id: str) -> bool:
         for stage in STAGES:
             if not self.run_stage(run_id, campaign, stage, account_id):
                 return False
+            if stage == RESEARCH:
+                for scout in self.scouts(campaign):
+                    if not self.run_stage(run_id, campaign, "scout:" + scout.id, account_id, scout):
+                        return False
         return True
 
     def finish(self, run_id: str, outcome: RunStatus) -> None:
@@ -259,7 +273,7 @@ class Workflow:
             run.finished_at = now()
             self.store.write_run(connection, run)
 
-    def run_stage(self, run_id: str, campaign: Campaign, stage: str, account_id: str | None = None) -> bool:
+    def run_stage(self, run_id: str, campaign: Campaign, stage: str, account_id: str | None = None, scout: Scout | None = None) -> bool:
         step_id = identifier(run_id, stage, account_id or "campaign")
         with self.store.connect(write=True) as connection:
             run = self.store.read_run(connection, run_id)
@@ -269,21 +283,24 @@ class Workflow:
             if prior and prior.status in ("completed", "awaiting_review"):
                 return True
             step = Step(
-                id=step_id, name=stage, account_id=account_id, status="running", started_at=now(),
+                id=step_id, name=scout.name if scout else stage, agent_id=scout.id if scout else None, account_id=account_id, status="running", started_at=now(),
                 attempts=prior.attempts + 1 if prior else 1,
                 summary="Fetching public sources." if stage == RESEARCH and campaign.mode == "live" else "",
                 inputs={"mode": campaign.mode, "campaign_id": campaign.id, "account_limit": campaign.account_limit},
             )
             if account_id:
                 step.inputs["account_id"] = account_id
+            if scout:
+                step.inputs["agent_version"] = scout.version
             self.store.write_step(connection, run_id, step)
         started = time.perf_counter()
+        providers.start_meter()
         try:
-            result = self.compute(campaign, stage, account_id, run_id)
+            result = self.look(campaign, scout, account_id or "") if scout else self.compute(campaign, stage, account_id, run_id)
             step.duration_ms = round((time.perf_counter() - started) * 1000)
             step.finished_at = now()
             step.summary = result.summary
-            step.outputs = result.outputs
+            step.outputs = {**result.outputs, **providers.read_meter()}
             step.trace = result.trace
             step.status = "awaiting_review" if stage == HUMAN else "completed"
             with self.store.connect(write=True) as connection:
@@ -307,6 +324,7 @@ class Workflow:
                 LOG.error("Stage %s failed (%s).", stage, type(exc).__name__)
                 step.error = "This stage could not finish. Retry the run after checking inputs and provider settings."
             step.summary = ""
+            step.outputs = dict(providers.read_meter())
             step.status = "failed"
             step.duration_ms = round((time.perf_counter() - started) * 1000)
             step.finished_at = now()
@@ -358,6 +376,23 @@ class Workflow:
             self.store.write_account(connection, account)
         return count
 
+    def look(self, campaign: Campaign, scout: Scout, account_id: str) -> StageResult:
+        """One scout's turn on one account."""
+        account = self.store.account(account_id)
+        if account is None:
+            raise ProviderError("The selected account no longer exists.")
+        model = self.model if campaign.mode == "live" else None
+        findings, problem = scouts.look(scout, account.evidence, model)
+        account.findings = [item for item in account.findings if item.agent_id != scout.id] + findings
+        summary = f"Found {len(findings)} sentence(s) in {len(scouts.readable(scout, account.evidence))} source(s)." if findings else "Found nothing."
+        trace = [AgentMessage(agent=scout.name, action="found", detail=item.quote[:300], at=now()) for item in findings]
+        outputs: dict[str, int | str] = {"found": len(findings)}
+        if problem:
+            outputs["fell_back"] = 1
+            summary += " Model unavailable. Phrases used."
+            trace.append(AgentMessage(agent=scout.name, action="fell back", detail=problem, at=now()))
+        return StageResult(summary, outputs, account, trace=trace)
+
     def compute(self, campaign: Campaign, stage: str, account_id: str | None, run_id: str = "") -> StageResult:
         provider = self.provider(campaign)
         if stage == CREATED:
@@ -380,7 +415,10 @@ class Workflow:
             raise ProviderError("The selected account no longer exists.")
         if stage == RESEARCH:
             before = evidence_fingerprint(account) if account.evidence else None
-            account.evidence, account.research_notes = provider.research(account)
+            asked = self.scouts(campaign)
+            account.evidence, account.research_notes = provider.research(account, asked) if asked else provider.research(account)
+            account.findings = []
+            account.near_misses = []
             unchanged = before == evidence_fingerprint(account)
             if unchanged and account.drafts and account.drafts_basis is None:
                 account.drafts_basis = SAME_SOURCES  # Written before fingerprints: unchanged sources are enough.
@@ -415,7 +453,8 @@ class Workflow:
                 except ProviderError as exc:
                     provider_failure = str(exc)
                     account.research_notes.append(provider_failure)
-            account.signals = agents.detect_signals(account, votes)
+            account.signals = agents.detect_signals(account, votes, self.scouts(campaign), self.store.verdicts(account.id))
+            account.near_misses = agents.near_misses(account)
             alerts = monitor.diff(account, run_id)
             summary = f"{len(account.signals)} evidence-backed signal(s)."
             if alerts:
@@ -425,7 +464,7 @@ class Workflow:
             return StageResult(summary, {
                 "signals": len(account.signals),
                 "classifier": "schema-validated model and rules" if votes is not None else "rules",
-                "changes": len(alerts),
+                "changes": len(alerts), **({"fell_back": 1} if provider_failure else {}),
             }, account, alerts=alerts)
         if stage == PRODUCT:
             account.recommendations = agents.match_products(account, campaign, self.seller(campaign).products)
@@ -459,7 +498,8 @@ class Workflow:
             return StageResult(
                 f"{len(account.drafts)} unsent drafts written and fact-checked in {rounds} round(s); "
                 f"{traced}/{claims} claim lines traced.",
-                {"drafts": len(account.drafts), "rounds": rounds, "lines_traced": traced, "claim_lines": claims},
+                {"drafts": len(account.drafts), "rounds": rounds, "lines_traced": traced, "claim_lines": claims,
+                 **({"fell_back": 1} if any(item.action == "fell back" for item in trace) else {})},
                 account, trace=trace,
             )
         if stage == QUALITY:

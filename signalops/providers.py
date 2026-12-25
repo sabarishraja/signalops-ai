@@ -491,7 +491,35 @@ class DemoResearch:
         ], []
 
 
+_meter = threading.local()
+
+
+def start_meter() -> None:
+    """Count this thread's provider calls from here. A stage runs in one thread, so the count is that stage's."""
+    _meter.counts = {}
+
+
+def read_meter() -> dict[str, int]:
+    return dict(getattr(_meter, "counts", {}))
+
+
+def _count(name: str, amount: int = 1) -> None:
+    counts = getattr(_meter, "counts", None)
+    if counts is not None:
+        counts[name] = counts.get(name, 0) + amount
+
+
 def _provider_post(url: str, key: str, payload: dict, service: str, timeout: float = HTTP_TIMEOUT) -> dict:
+    _count("model_calls" if service == "Model provider" else "searches")
+    result = _post_once_more(url, key, payload, service, timeout)
+    used = result.get("usage")
+    tokens = used.get("total_tokens") if isinstance(used, dict) else None
+    if isinstance(tokens, int) and tokens > 0:
+        _count("tokens", tokens)
+    return result
+
+
+def _post_once_more(url: str, key: str, payload: dict, service: str, timeout: float) -> dict:
     for attempt in range(2):
         try:
             with httpx.Client(timeout=timeout, trust_env=False) as client:

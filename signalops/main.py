@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
+from . import account_routes, agent_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
@@ -185,6 +185,7 @@ app = FastAPI(title="SignalOps AI", description="Local account research and huma
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
+app.include_router(agent_routes.router)
 app.include_router(update_routes.router)
 app.include_router(sso_routes.router)
 
@@ -492,6 +493,7 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
         raise HTTPException(422, "Unknown seller profile.")
     if payload.mode == "demo" and is_customer(request, workflow):
         raise HTTPException(422, "Sample data is not available here. Choose live research.")
+    agent_routes.check_agents(request, workflow, payload.agents)
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)
     config = config_of(request)

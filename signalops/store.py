@@ -1424,12 +1424,12 @@ class Store:
                     self.write_campaign(connection, campaign)
             return True
 
-    def steps(self, workspace_id: str, limit: int = 2000) -> list[tuple[Step, str]]:
-        """The workspace's latest steps with their campaign ids, newest first."""
+    def steps(self, within: set[str], limit: int = 2000) -> list[tuple[Step, str]]:
+        """The latest steps of these campaigns with their campaign ids, newest first."""
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT steps.payload, campaign_id FROM steps JOIN runs ON runs.id=run_id JOIN campaigns ON campaigns.id=campaign_id "
-                "WHERE workspace_id=? ORDER BY steps.rowid DESC LIMIT ?", (workspace_id, limit))
+                "SELECT steps.payload, campaign_id FROM steps JOIN runs ON runs.id=run_id "
+                "WHERE campaign_id IN (SELECT value FROM json_each(?)) ORDER BY steps.rowid DESC LIMIT ?", (json.dumps(sorted(within)), limit))
             return [(Step.model_validate_json(row[0]), row[1]) for row in rows]
 
     @staticmethod
@@ -1441,13 +1441,25 @@ class Store:
     def clear_verdict(connection: sqlite3.Connection, account_id: str, signal_id: str) -> None:
         connection.execute("DELETE FROM signal_verdicts WHERE account_id=? AND signal_id=?", (account_id, signal_id))
 
-    def verdicts(self, account_id: str | None = None, workspace_id: str | None = None) -> list[Verdict]:
+    def verdicts(self, account_id: str) -> list[Verdict]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT payload FROM signal_verdicts WHERE account_id=?", (account_id,))
+            return [Verdict.model_validate_json(row[0]) for row in rows]
+
+    def verdicts_in(self, within: set[str]) -> list[Verdict]:
+        """What people said about the signals of these campaigns."""
         with self.connect() as connection:
             rows = connection.execute(
                 "SELECT signal_verdicts.payload FROM signal_verdicts JOIN accounts ON accounts.id=account_id "
-                "JOIN campaigns ON campaigns.id=campaign_id WHERE (? IS NULL OR account_id=?) AND (? IS NULL OR workspace_id=?)",
-                (account_id, account_id, workspace_id, workspace_id))
+                "WHERE campaign_id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(within)),))
             return [Verdict.model_validate_json(row[0]) for row in rows]
+
+    def drafts_in(self, within: set[str]) -> list[Draft]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT drafts.payload FROM drafts JOIN accounts ON accounts.id=account_id "
+                "WHERE campaign_id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(within)),))
+            return [Draft.model_validate_json(row[0]) for row in rows]
 
     # ---- Contacts --------------------------------------------------------------------------
 
