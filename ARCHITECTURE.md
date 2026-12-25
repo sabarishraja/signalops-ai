@@ -50,6 +50,30 @@ Signals come in two kinds. Technical signals (AI launches, API expansion, migrat
 
 Stage results are typed. Research text is input data. The workflow chooses the next stage, and models have no tool-execution interface.
 
+### Grounds, marks and near misses
+
+A signal keeps `grounds`: for each source, the sentence it rests on and whether a rule, a model, both, a sample label or a scout found it. `agents.near_misses` keeps sentences that matched a rule and were turned down, with the reason. A person's mark lives in `signal_verdicts` with the sources the signal cited at the time. A signal marked wrong is dropped from the next run until it cites a source that is not among them.
+
+### Scouts: agents a workspace makes
+
+`signalops/scouts.py` runs them. A scout is data, not code: a name, phrases, the kinds of source it reads, points and a topic. It gets its own step between Research and Signals, reads only stored evidence, and returns `Finding`s.
+
+- **Phrases** are escaped into one pattern, so nobody can supply a regular expression.
+- **A model** gets one call for each account, in live campaigns. Every quote must stand word for word in the source, or it is dropped.
+- **Hedges** are judged more strictly than for the built-in rules, because the phrases are looser. The built-in rules are pinned by the evals and unchanged.
+- **The topic** needs at least two words. The Fact-checker accepts a line that names a found signal's topic, so one common word would vouch for any line.
+- **Limits:** 20 in a workspace and 5 in a campaign.
+
+`signalops/roster.py` describes every agent and counts its work from stored steps, drafts and marks. Nothing is estimated. Model calls, tokens and searches are metered for each step in `providers.py`.
+
+### Where agents look
+
+Each account keeps the `visits` of its latest research: the address, the kind of place and the outcome (`read`, `nothing`, `refused` or `failed`), without page text. They are kept when research fails too.
+
+- **Robots rules:** a page they refuse is not read through the search provider either. Other failures still can be.
+- **Job boards:** `signalops/jobs.py` recognises Greenhouse, Lever and Ashby links on the company's own pages, opening one careers page if needed, and calls the vendor's public API once. Up to two roles are stored.
+- **LinkedIn** addresses are refused as input, and dropped from every search result.
+
 ### The outreach crew
 
 `signalops/crew.py` runs a bounded two-agent loop for each account, and the workflow stays the orchestrator:
@@ -158,7 +182,7 @@ High priority starts at 75 and medium at 50. Unknown or unsupported criteria red
 
 ## Providers and reliability
 
-The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 1,500,000 bytes (`MAX_BYTES`). The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
+The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 1,500,000 bytes (`MAX_BYTES`). The local research path collects at most three company pages per account, and at most twelve sources in all with news, job posts and scout articles. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
 
 The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered, except that a server for companies keeps its queue. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
 
@@ -174,8 +198,17 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 - `POST /api/drafts/{id}/unapprove` returns an approved draft to the queue and clears `confirmed_lines`. The dashboard offers it only while no webhook or CRM is connected.
 - `web/lines.js` is the one place that turns a draft into labelled lines. `partsOf` splits the saved text at its checked lines and keeps the text between them, so `bodyOf` puts an unedited draft back exactly. The Studio edits those parts, and the server labels every line again on save.
 - `GET /api/campaigns/{id}/report` renders `signalops/report.py`: server-side HTML with every stored or model-written value escaped, and links only for real `http(s)` sources. The agency name and logo are added in the browser by `web/report.js` and kept in its local storage. It sits under `/api/` so it is never cached and accepts `?workspace=`.
-- `GET /api/export?format=sequencer` pivots approved drafts to one row per account. Contact fields are always empty.
+- `GET /api/export?format=sequencer` pivots approved drafts to one row per account. Contact fields come from the chosen contact, checked against the do-not-contact list again, and are otherwise empty.
 - `signalops/backup.py` uses SQLite's online backup through `Store.backup`, runs an integrity check, and only then prunes older copies.
+
+## Contacts
+
+`signalops/contacts.py` is the Hunter client, and `contact_routes.py` holds the routes. Only a person's request reaches Hunter's Domain Search; no run does.
+
+- **Spending:** one search at a time for an account, a confirmation to repeat one within 30 days, 50 a day for a workspace and 8 at once on the server.
+- **Tables:** `contacts` cascades from its account. `do_not_contact` belongs to the workspace and holds addresses and domains, subdomains included. It is checked when results are saved and at export.
+- **Personal data:** phone numbers are dropped before storage, no address is built from a pattern, and the audit log names the account, never the person. Addresses are sent in request bodies, so they stay out of access logs.
+- **Discover:** when a live campaign has filters and no list, `LiveResearch.discover` fills the places that news search left with companies from Hunter Discover.
 
 ## HubSpot sync
 
@@ -183,7 +216,7 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 ### Per-workspace integrations
 
-`signalops/integrations.py` resolves the webhook and HubSpot client for a workspace.
+`signalops/integrations.py` resolves the webhook, HubSpot client and Hunter client for a workspace.
 
 - **Storage:** a workspace's own values live in `workspace_integrations`, sealed with Fernet under `SIGNALOPS_SECRET_KEY`. The row cascades when the workspace is deleted.
 - **Which values apply:** the default workspace falls back field by field to the environment variables. Client workspaces never do.

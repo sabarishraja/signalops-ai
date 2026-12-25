@@ -15,8 +15,8 @@ It's built for founders who still do the selling, and for small GTM agencies who
 ## How it works
 
 1. **Pick a seller and an audience.** A campaign names the seller profile (whose products you're selling) and filters such as industry, geography, company size, or a list of companies and URLs.
-2. **Discover and research.** The agents find candidate companies, then fetch public pages and recent news for each one. Every source is stored with its URL, excerpt and retrieval time.
-3. **Detect signals.** Rules find fifteen kinds of buying signals. Ten are technical, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. Five are timing signals, business events that say why now: a funding round, a new leader, a compliance program, a market expansion or an acquisition. An optional model can add signals, but only with an exact quote that it can tie to a stored source.
+2. **Discover and research.** The agents find candidate companies, then fetch public pages and recent news for each one. Every source is stored with its URL, excerpt and retrieval time. When a company's own site links to a public job board (Greenhouse, Lever or Ashby), up to two relevant open roles are read too. The account page lists every place the agents looked and what came of it, including pages a site's robots rules refused.
+3. **Detect signals.** Rules find fifteen kinds of buying signals. Ten are technical, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. Five are timing signals, business events that say why now: a funding round, a new leader, a compliance program, a market expansion or an acquisition. An optional model can add signals, but only with an exact quote that it can tie to a stored source. The account page marks the sentence each signal rests on, says whether a rule or a model found it, and lists sentences that looked like a signal but were turned down, with the reason. [Agents you make](#agents) can look for more.
 4. **Match and prioritize.** Signals map to the seller's products, with a problem hypothesis, a discovery question, a disqualifier and the roles to contact. A six-part score ranks the accounts.
 5. **Draft, fact-check, revise.** An agent crew writes and checks the outreach. A **Writer** drafts six channels: email, LinkedIn, cold call, follow-up, objection handling and handoff. An independent **Fact-checker** then labels every line:
    - **Source:** the line comes from a stored source, and links to it.
@@ -34,6 +34,32 @@ It's built for founders who still do the selling, and for small GTM agencies who
    There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
 
 Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
+
+## Agents
+
+The **Agents** page shows who works on a campaign: the eight built-in agents, what each one reads, what it bases a result on, its limits, and what it has done in this workspace. Results are counts, such as "found something in 7 of 9 turns", never a score.
+
+**Make your own agent** to look for one thing that matters to you, such as a pricing change or a new partner:
+
+- **What it does.** It reads the pages the Research agent stored and quotes the sentence it found. It cannot open pages, run tools or contact anyone. If you allow it, it gets one news search of its own for each account.
+- **How it decides.** You give it up to ten phrases. With a model connected, the model may add sentences, but only ones that stand word for word in the source. Plans, forecasts and hedged statements are turned down.
+- **Try it first.** Trying an agent on the pages already stored is free and shows what it would find and what it would turn down.
+- **Put it to work.** Choose up to five agents on a campaign. What they find counts towards the score and can be used in drafts, with its source.
+
+**Marks.** On an account, mark a signal **Right** or **Wrong**. From the next run a wrong signal is left out, until it has a source it had not cited. Marks are counted for the agent that found the signal. They show whether your team agrees with an agent. They are not a measured accuracy, and the evals below don't cover agents you make.
+
+## Contacts
+
+Research suggests roles, and **Find contacts** on an account asks [Hunter](https://hunter.io) who holds them. Each workspace connects its own Hunter key in **Settings → Integrations**, and a search uses that account's credits. Check Hunter's terms for your use before you rely on it.
+
+- **Only when you ask.** No run ever searches for people, and a repeat search within 30 days asks first.
+- **What you see:** the name, title and address, Hunter's confidence, whether the address was checked, and the pages where Hunter saw it. SignalOps never works out an address.
+- **You choose.** The sequencer file is addressed to the person you chose, and to nobody if you chose nobody.
+- **Do not contact.** An address or a whole domain on this list is never stored or exported.
+- **LinkedIn is never read.** Each role has a link that opens a LinkedIn people search in your own browser.
+- **Finding companies.** With a Hunter key and no list of companies, a campaign's filters also go to Hunter Discover.
+
+Sample companies have simulated contacts. Real ones are off in the public demo.
 
 ## Accuracy
 
@@ -60,7 +86,7 @@ That's why every signal links to its source and a person approves every draft. T
 **Export** in the top bar offers:
 
 - **Approved drafts** as CSV or JSON, one row per draft.
-- **A sequencer file,** one row per account, with separate subject and body columns for the email and follow-up, plus the LinkedIn message. It holds approved drafts only. The contact name and email columns are empty: add them from your own data, because SignalOps doesn't guess people.
+- **A sequencer file,** one row per account, with separate subject and body columns for the email and follow-up, plus the LinkedIn message. It holds approved drafts only. The name and email are those of the [contact](#contacts) you chose. They are empty when you chose nobody, because SignalOps doesn't guess people.
 
 **Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the approved drafts with a label on every line, and what is still to confirm. Type your agency's name and choose a logo at the top; both stay in your browser and are never uploaded. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
 
@@ -233,8 +259,9 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
+| `HUNTER_API_KEY` | Hunter key for the default workspace: contacts, and companies that match a campaign's filters. Other workspaces save their own |
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, email updates and data retention, 60 by default |
-| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token, and companies' single sign-on secrets. Without it, only the variables above are used |
+| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook, HubSpot token and Hunter key, and companies' single sign-on secrets. Without it, only the variables above are used |
 | `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
 | `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
 | `SIGNALOPS_BASE_URL` | The server's own https address, used in emailed links. Required |
@@ -268,7 +295,7 @@ When `HUBSPOT_TOKEN` is set, every newly approved draft from **live research** i
 
 ### One set of integrations per client
 
-With `SIGNALOPS_SECRET_KEY` set, **Settings → Integrations** saves a webhook URL, a signing secret and a HubSpot token for the open workspace. They are encrypted in the database, and the app never shows them again: Settings shows only the webhook's host, whether it is signed, and the last delivery.
+With `SIGNALOPS_SECRET_KEY` set, **Settings → Integrations** saves a webhook URL, a signing secret, a HubSpot token and a Hunter key for the open workspace. They are encrypted in the database, and the app never shows them again: Settings shows only the webhook's host, whether it is signed, and the last delivery.
 
 - **The default workspace** uses its saved values and falls back to the variables above.
 - **Client workspaces never fall back,** so client B's approvals can't reach the agency's own Slack or HubSpot by accident.
@@ -346,7 +373,8 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 
 ## Limits
 
-- **Sources:** live research sees only accessible public pages. It can miss pages rendered with JavaScript or blocked to crawlers, and public claims may be outdated.
+- **Sources:** live research sees only accessible public pages. It can miss pages rendered with JavaScript or blocked to crawlers, and public claims may be outdated. Job boards other than Greenhouse, Lever and Ashby are not read, and only Ashby says when a role was published.
+- **Contacts:** they are only as good as Hunter's data, and a person may have left. Hunter and the job boards were built against their published documentation and tested with simulated answers, not yet with live accounts.
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
 - **Generated profiles:** a profile reflects only what the website says, and it can only use the fifteen known signal types. Review it before running a campaign.
