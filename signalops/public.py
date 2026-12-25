@@ -135,11 +135,15 @@ def charge(connection: sqlite3.Connection, visitor: str) -> None:
         Store.add_usage(connection, today(), key)
 
 
+def visitor_cutoffs(now: datetime | None = None) -> tuple[str, str]:
+    """Delete what visitors made before the first, and usage rows of days before the second."""
+    moment = now or datetime.now(UTC)
+    return (moment - timedelta(hours=24)).isoformat(), (moment - timedelta(days=2)).date().isoformat()
+
+
 def cleanup(workflow: "Workflow", reseed: Callable[[], Any], now: datetime | None = None) -> int:
     """Delete visitor campaigns older than a day, old usage rows, and restore the sample if it is gone."""
-    moment = now or datetime.now(UTC)
-    cutoff = (moment - timedelta(hours=24)).isoformat()
-    oldest_day = (moment - timedelta(days=2)).date().isoformat()
+    cutoff, oldest_day = visitor_cutoffs(now)
     with workflow.store.connect(write=True) as connection:
         deleted = workflow.store.delete_visitor_data(connection, cutoff, oldest_day)
         has_sample = workflow.store.has_sample(connection)

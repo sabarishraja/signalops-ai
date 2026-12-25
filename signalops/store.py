@@ -1326,6 +1326,24 @@ class Store:
         )
         return deleted
 
+    def delete_left_visitors(self, created_before: str, usage_before: str) -> int:
+        """On a server that used to be the public demo: what its visitors made, and old usage rows. A visitor's
+        workspace has no row, so nothing that belongs to a real workspace can match."""
+        theirs = "created_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces)"
+        with self.connect() as connection:
+            if not any(connection.execute(query, (value,)).fetchone() for query, value in (
+                    (f"SELECT 1 FROM campaigns WHERE {theirs}", created_before), (f"SELECT 1 FROM seller_profiles WHERE {theirs}", created_before),
+                    ("SELECT 1 FROM usage WHERE day < ?", usage_before))):
+                return 0
+        with self.connect(write=True) as connection:
+            deleted = connection.execute(
+                f"DELETE FROM campaigns WHERE {theirs} AND json_extract(payload, '$.is_sample')=0 "
+                "AND id NOT IN (SELECT campaign_id FROM runs WHERE status IN ('queued', 'running'))", (created_before,)).rowcount
+            connection.execute(f"DELETE FROM seller_profiles WHERE {theirs} AND id NOT IN "
+                               "(SELECT json_extract(payload, '$.seller_profile') FROM campaigns)", (created_before,))
+            connection.execute("DELETE FROM usage WHERE day < ?", (usage_before,))
+        return deleted
+
     # ---- CRM -------------------------------------------------------------------------------
 
     def save_crm_sync(self, sync: CrmSync) -> None:

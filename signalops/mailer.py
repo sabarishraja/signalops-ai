@@ -5,6 +5,8 @@ import os
 import re
 import smtplib
 import ssl
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -35,6 +37,21 @@ class Mailer:
                    user=os.getenv("SIGNALOPS_SMTP_USER", "").strip(), sender=sender,
                    password=os.getenv("SIGNALOPS_SMTP_PASSWORD", "").strip(), console=not host)
 
+    @contextmanager
+    def connect(self) -> Iterator[smtplib.SMTP]:
+        """An encrypted, signed-in connection to the mail server."""
+        context = ssl.create_default_context()
+        if self.port == 465:
+            connection: smtplib.SMTP = smtplib.SMTP_SSL(self.host, self.port, timeout=15, context=context)
+        else:
+            connection = smtplib.SMTP(self.host, self.port, timeout=15)
+        with connection as server:
+            if self.port != 465:
+                server.starttls(context=context)
+            if self.user:
+                server.login(self.user, self.password)
+            yield server
+
     def send(self, to: str, subject: str, body: str, unsubscribe: str = "") -> bool:
         """Send one message. A failure is logged without the address and never raised: the visitor must not learn
         from an error whether an address has an account. `unsubscribe` is a link that mail apps can offer as a button."""
@@ -49,16 +66,7 @@ class Mailer:
         message["From"], message["To"], message["Subject"] = self.sender, to, subject
         message.set_content(body)
         try:
-            context = ssl.create_default_context()
-            if self.port == 465:
-                connection: smtplib.SMTP = smtplib.SMTP_SSL(self.host, self.port, timeout=15, context=context)
-            else:
-                connection = smtplib.SMTP(self.host, self.port, timeout=15)
-            with connection as server:
-                if self.port != 465:
-                    server.starttls(context=context)
-                if self.user:
-                    server.login(self.user, self.password)
+            with self.connect() as server:
                 server.send_message(message)
         except (OSError, smtplib.SMTPException) as exc:
             LOG.error("An email could not be sent (%s).", type(exc).__name__)

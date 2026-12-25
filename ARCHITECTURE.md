@@ -122,6 +122,7 @@ With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.
 - **Daily cap:** `Workflow.spend` also counts each live run in one `usage` row for the whole server, in the same transaction, and raises `ServiceFull` at `SIGNALOPS_SERVICE_DAILY_RUNS`. `return_live_run` undoes both counts.
 - **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
 - **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
+- **Coming from the demo:** a visitor's workspace has no row in `workspaces`. `delete_left_visitors` deletes what such workspaces made once it is a day old, so switching a server from demo to service leaves nothing behind.
 - **Webhooks** saved in the app are resolved and checked again before each delivery, and the connection goes only to the address that was checked. A delivery reads the status, never the body, and is cut off after five seconds.
 
 The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.

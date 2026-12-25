@@ -1,0 +1,106 @@
+"""Check the settings before customers arrive: python -m signalops.check [--send-test]
+
+It reads the same settings as the server, signs in to the mail server, and prints what is wrong and what to do about it.
+It never prints a secret and changes nothing. The exit code is 1 when something would stop customers.
+"""
+
+import argparse
+import os
+import shutil
+import smtplib
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+from .accounts import AccountsConfig
+from .integrations import Vault
+from .mailer import Mailer
+from .public import PublicConfig, allowed_hosts
+
+ROOT = Path(__file__).resolve().parents[1]
+Finding = tuple[str, str]  # "ok", "note" or "problem", and what to say.
+
+
+def _set(name: str) -> bool:
+    return bool(os.getenv(name, "").strip())
+
+
+def settings() -> tuple[AccountsConfig | None, list[Finding]]:
+    """What the settings alone show."""
+    try:
+        public, people = PublicConfig.from_env(), AccountsConfig.from_env()
+    except (RuntimeError, ValueError) as exc:
+        return None, [("problem", f"The server will not start: {exc}")]
+    if not people.enabled:
+        return people, [("note", "Accounts are off. Set SIGNALOPS_ACCOUNTS=1 to ask people to sign in.")]
+    found: list[Finding] = [("ok", "Companies can register." if people.companies else "People sign in, and companies cannot register.")]
+    host = urlsplit(people.base_url).hostname or ""
+    hosts = allowed_hosts()
+    if "*" not in hosts and host not in hosts:
+        found.append(("problem", f"SIGNALOPS_ALLOWED_HOSTS does not include {host}, so the site would refuse its own address."))
+    try:
+        vault = Vault.from_env()
+    except (RuntimeError, ValueError) as exc:
+        found.append(("problem", str(exc)))
+    else:
+        found.append(("ok", "Customers' tokens can be stored encrypted.") if vault else
+                     ("problem" if people.companies else "note", "SIGNALOPS_SECRET_KEY is not set, so nobody can connect HubSpot, a webhook or single sign-on."))
+    if _set("FLY_APP_NAME") and not public.trust_proxy:
+        found.append(("problem", "Set SIGNALOPS_TRUST_PROXY=1. Without it, all visitors look like one address and share one limit on sign-in emails."))
+    if people.companies:
+        found.append(("ok" if people.support_email else "note",
+                      f"Customers are told to write to {people.support_email}." if people.support_email else
+                      "SIGNALOPS_SUPPORT_EMAIL is not set, so customers see no address to write to."))
+        found.append(("ok" if people.service_daily else "note", f"All companies together can start {people.service_daily} live runs a day."))
+    for name, missing in (("TAVILY_API_KEY", "Search is off, so customers must paste page links."),
+                          ("OPENAI_API_KEY", "No AI model is set. Drafts use the built-in templates.")):
+        found.append(("ok", f"{name} is set. Check that the provider has a spending limit.") if _set(name) else ("note", missing))
+    return people, found
+
+
+def database(path: Path) -> list[Finding]:
+    folder = path.resolve().parent
+    if not folder.is_dir() or not os.access(folder, os.W_OK):
+        return [("problem", f"The database folder {folder} is missing or read-only.")]
+    free = shutil.disk_usage(folder).free // (1024 * 1024)
+    return [("problem" if free < 100 else "ok", f"The database disk has {free} MB free.")]
+
+
+def mail(mailer: Mailer, owner: str, send_test: bool) -> list[Finding]:
+    if mailer.console:
+        return [("note", "Email is printed to the log instead of sent. That is only for your own computer.")]
+    try:
+        with mailer.connect():
+            pass
+    except (OSError, smtplib.SMTPException) as exc:
+        return [("problem", f"The mail server {mailer.host} did not accept the connection or login ({type(exc).__name__}).")]
+    found: list[Finding] = [("ok", f"The mail server {mailer.host} accepts the login.")]
+    if send_test:
+        sent = mailer.send(owner, "SignalOps test email", "Email from SignalOps works. Check that this did not land in spam.\n")
+        found.append(("ok", "A test email is on its way to SIGNALOPS_OWNER_EMAIL.") if sent else
+                     ("problem", "The mail server refused the test email. Check that the domain in SIGNALOPS_SMTP_FROM is verified."))
+    elif owner:
+        found.append(("note", "Run this again with --send-test to receive an email."))
+    return found
+
+
+def main(arguments: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m signalops.check", description="Check the settings before customers arrive.")
+    parser.add_argument("--send-test", action="store_true", help="also email SIGNALOPS_OWNER_EMAIL")
+    options = parser.parse_args(arguments)
+    load_dotenv(ROOT / ".env")
+    people, found = settings()
+    found += database(Path(os.getenv("SIGNALOPS_DB", "").strip() or ROOT / "data" / "signalops.sqlite3"))
+    if people and people.mailer:
+        found += mail(people.mailer, people.owner_email, options.send_test and bool(people.owner_email))
+    for kind, text in found:
+        print(f"{kind.upper():8}{text}")
+    problems = sum(kind == "problem" for kind, _ in found)
+    print(f"\n{problems} problem{'' if problems == 1 else 's'} to fix." if problems else "\nReady.")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
