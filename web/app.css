@@ -54,7 +54,7 @@
   .round {display:grid; place-items:center; flex:none; width:44px; height:44px; padding:0; border:0; border-radius:50%; background:none}
   .round:hover {background:var(--wash)}
   .main {flex:1; min-width:0; padding:28px 32px 48px; outline:none}
-  .phone-only {display:none}
+  .phone-only,.phone-label {display:none}
   .page-head {display:flex; justify-content:space-between; align-items:flex-end; gap:24px; margin-bottom:24px}
   .page-head p {margin-top:8px; max-width:640px; font-size:15px; color:var(--mute)}
   .page-actions,.cluster {display:flex; flex-wrap:wrap; align-items:center; gap:8px}
@@ -468,6 +468,7 @@
     :root {font-size:15px}
     .app-shell {display:block}
     .phone-only {display:grid}
+    .phone-label {display:inline}
     .desk-only,.crumb-workspace,.crumb-within {display:none}
     .sidebar {position:fixed; inset:0 auto 0 0; width:264px; height:100dvh; visibility:hidden; transform:translateX(-101%)}
     .sidebar.open {visibility:visible; transform:none; box-shadow:0 0 0 100vmax rgb(34 38 43 / 55%)}

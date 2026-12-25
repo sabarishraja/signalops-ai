@@ -25,7 +25,7 @@ function roster(agents, name) {
       const [first, ...rest] = work(agent);
       return '<tr data-testid="agent-row"><td><a href="' + link(agent.key) + '">' + html(agent.name) + '</a>' + (agent.scout && !agent.scout.enabled ? ' ' + badge('paused','Paused') : '') + '<small>' + html(agent.job) + '</small></td>' +
         '<td>' + html(first) + rest.map(line => '<small>' + html(line) + '</small>').join('') + '</td><td>' + (html(judged(agent)) || '<span class="sr-only">Not judged by people</span>') + '</td><td>' +
-        (agent.stats.median_ms === null ? '<span class="sr-only">Unknown</span>' : duration(agent.stats.median_ms)) + '</td></tr>';
+        (agent.stats.median_ms === null ? '<span class="sr-only">Unknown</span>' : '<span class="phone-label">Typical time </span>' + duration(agent.stats.median_ms)) + '</td></tr>';
     }).join('') + '</tbody></table>';
 }
 

@@ -16,6 +16,9 @@ function person(account, contact, demo, listed) {
       button('Remove',{action:'remove-contact',value:contact.id + '~' + account.id,small:true}) + (listed ? button('Do not contact',{action:'never-contact',value:contact.id + '~' + account.id,small:true}) : '') + '</div>') + '</li>';
 }
 
+/** A hosted demo server keeps no list, not even for people who sign in. */
+export const keepsList = state => !state.public?.enabled && !state.session?.hosted;
+
 /** The roles research suggests, and the people found for them. `view` is null when it could not be loaded. */
 export function contactsPanel(state, account, view) {
   if (!account.personas.length) return '';
@@ -29,7 +32,7 @@ export function contactsPanel(state, account, view) {
   const find = view.available ? button(view.searched_at ? 'Search again' : 'Find contacts',{action:view.searched_at && !demo ? 'find-again' : 'find-contacts',value:account.id,small:true}) : '';
   const cost = demo ? 'These people are simulated.' : view.available ? 'Uses your Hunter account: up to 5 credits a search.' : '';
   return panel('Who to talk to','<div class="section-text">' + roles + '</div>' +
-    (view.contacts.length ? '<ul class="contacts">' + view.contacts.map(item => person(account,item,demo,!state.public?.enabled)).join('') + '</ul>' : '') +
+    (view.contacts.length ? '<ul class="contacts">' + view.contacts.map(item => person(account,item,demo,keepsList(state))).join('') + '</ul>' : '') +
     '<div class="section-text stack">' + (view.reason ? '<p class="fine muted" role="status">' + html(view.reason) + '</p>' : '') + (find ? '<div>' + find + '</div>' : '') + (cost ? '<p class="fine muted">' + cost + '</p>' : '') +
     (view.contacts.some(item => item.chosen) ? '<p class="fine muted">The sequencer export is addressed to the person you chose.</p>' : '') + '</div>' + searches);
 }

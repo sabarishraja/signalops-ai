@@ -9,6 +9,7 @@ import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './li
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
 import { agentPage, agentsPage, chooseAgentsForm, fillScout, readScout, scoutPage, trialResult } from './agents.js';
+import { keepsList } from './contacts.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -325,7 +326,7 @@ async function refreshPage() {
       else if (current.id) state.templates = first;
       else [state.agents,state.sources] = [first,second];
     } else if (current.page === 'settings') {
-      const [sso,doNotContact] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,state.public?.enabled ? null : api('/api/do-not-contact')]);
+      const [sso,doNotContact] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null]);
       if (token !== navigationVersion) return;
       Object.assign(state,{ sso, doNotContact });
     } else if (current.page === 'campaigns') {

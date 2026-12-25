@@ -384,7 +384,7 @@ class Workflow:
         model = self.model if campaign.mode == "live" else None
         findings, problem = scouts.look(scout, account.evidence, model)
         account.findings = [item for item in account.findings if item.agent_id != scout.id] + findings
-        summary = f"Found {len(findings)} sentence(s) in {len(scouts.readable(scout, account.evidence))} source(s)." if findings else "Found nothing."
+        summary = f"Matching sentences: {len(findings)}. Sources read: {len(scouts.readable(scout, account.evidence))}." if findings else "Found nothing."
         trace = [AgentMessage(agent=scout.name, action="found", detail=item.quote[:300], at=now()) for item in findings]
         outputs: dict[str, int | str] = {"found": len(findings)}
         if problem:
