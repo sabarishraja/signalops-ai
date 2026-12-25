@@ -183,10 +183,14 @@ def post_public(url: str, body: bytes, headers: dict[str, str], timeout: float) 
     follows no redirect, reads no body, and is cut off after `timeout` seconds however slowly the other side answers."""
     target = resolve_public_url(url)
     host = f"[{target.host}]" if ":" in target.host else target.host
+    deadline = time.monotonic() + timeout
     try:
-        with open_connection(target, time.monotonic() + timeout) as connection:
+        with open_connection(target, deadline) as connection:
             connection.request("POST", target.path, body=body, headers=headers | {"Host": host, "Connection": "close"})
-            return connection.getresponse().status
+            status = connection.getresponse().status
+            if time.monotonic() >= deadline:  # On Linux, headers that were cut off look complete.
+                raise TimeoutError
+            return status
     except (OSError, http.client.HTTPException) as exc:
         raise ProviderError("The webhook's address did not answer in time.") from exc
 
