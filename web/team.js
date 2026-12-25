@@ -73,6 +73,7 @@ const events = {
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
+  'company.suspended': 'Suspended the company', 'company.reactivated': 'Reactivated the company', 'company.limit_changed': 'Changed the company’s live run limit',
   'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'export.downloaded': 'Exported'
 };
 const areas = [['', 'Everything'], ['draft', 'Drafts and approvals'], ['campaign', 'Campaigns'], ['member', 'People'], ['key', 'API keys'], ['integrations', 'Integrations'],
@@ -125,6 +126,10 @@ export function invitationList(state) {
 
 /** Signed in, but in no workspace: they left, or were removed. */
 export function noWorkspacePage(state) {
+  const { suspended = [], support } = state.session;
+  if (suspended.length) return '<section class="first-run"><h1>Access for ' + html(suspended.join(' and ')) + ' is paused</h1><p>Your work is safe and nothing was deleted. ' +
+    (support ? 'Write to ' + html(support) + ' to restore access.' : 'Contact SignalOps to restore access.') + '</p><div class="cluster">' + button('Sign out', { action: 'sign-out', always: true }) + '</div></section><div class="narrow">' + invitationList(state) + '</div>';
+  if (state.session.signups === 'company' && !state.session.invitations.length) return '<section class="first-run"><h1>You are not in a company</h1><p>Register yours, or ask a colleague to invite you.</p><div class="cluster"><a class="button primary" href="/register">Register your company</a>' + button('Sign out', { action: 'sign-out', always: true }) + '</div></section>';
   return '<section class="first-run"><h1>You are not in a workspace</h1><p>' +
     (state.session.invitations.length ? 'Join one below.' : state.session.signups === 'open' ? 'Create one to start, or ask someone to invite you.' : 'Ask the person who runs SignalOps at your company to invite you.') + '</p></section><div class="narrow">' + invitationList(state) +
     (state.session.signups === 'open' ? '<form id="workspace-form" class="stack"><label class="field"><span>Workspace name</span><input name="name" required maxlength="80"></label><p class="form-error" id="workspace-error" role="alert"></p><div>' +

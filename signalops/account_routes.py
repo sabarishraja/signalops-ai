@@ -9,21 +9,22 @@ from fastapi.responses import JSONResponse, Response
 
 from . import accounts
 from .access import (
-    SESSION_COOKIE, accounts_config, accounts_of, actor_of, config_of, current, identity, owned_scope, person, record,
+    SESSION_COOKIE, accounts_config, accounts_of, actor_of, config_of, current, identity, is_operator, owned_scope, person, record,
     require_role, require_visible_draft, scope_of,
 )
 from .accounts import Refused
 from .export import csv_value, slug
 from .models import (
-    ApiKey, ApiKeyInput, AuditEvent, Draft, EmailInput, Feedback, Invitation, InvitationInput, Member, NameInput, NewApiKey, RoleInput,
+    ApiKey, ApiKeyInput, AuditEvent, Draft, EmailInput, Feedback, Invitation, InvitationInput, Member, NameInput, NewApiKey, RegisterInput, RoleInput,
     SessionInfo, TokenInput, User, Workspace, now,
 )
+from .providers import normalize_domain, parse_public_url
 from .public import visitor_hash
 from .store import LastOwner, WorkspaceBusy
 from .workflow import Workflow
 
 router = APIRouter()
-Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export"]
+Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export", "company"]
 
 
 def accounts_on(request: Request) -> None:
@@ -38,12 +39,15 @@ def session(request: Request, workflow: Workflow = Depends(current)) -> dict:
     """What the page needs to know before anything else: is there sign-in here, and who is this?"""
     config, who = accounts_config(request), identity(request)
     waiting: list[Invitation] = []
+    suspended: list[str] = []
     if who and who.user:
+        suspended = workflow.store.suspended_companies(who.user.id)
         with workflow.store.connect() as connection:
             waiting = workflow.store.open_invitations(connection, accounts.moment().isoformat(), email=who.user.email)
     return {
         "accounts": config.enabled, "hosted": config_of(request).enabled,  # Integrations and live watches are off.
-        "signups": "open" if config.open_signups else "invite", "user": who.user if who else None,
+        "signups": "company" if config.companies else "open" if config.open_signups else "invite",
+        "operator": is_operator(request), "suspended": suspended, "support": config.support_email if who else "", "user": who.user if who else None,
         "invitations": [{key: getattr(item, key) for key in ("id", "workspace_name", "role")} for item in waiting],
     }
 
@@ -57,14 +61,31 @@ def request_link(payload: EmailInput, request: Request, background_tasks: Backgr
     return {"requested": True}
 
 
+@router.post("/api/auth/register", status_code=202, dependencies=[Depends(accounts_on)])
+def register(payload: RegisterInput, request: Request, background_tasks: BackgroundTasks) -> dict[str, bool]:
+    """Ask to register a company. It exists once the emailed link is used. The answer is the same for a known address."""
+    service = accounts_of(request)
+    if not service.config.companies:
+        raise HTTPException(404, "Companies cannot register on this server.")
+    website = f"https://{normalize_domain(payload.website)}/"
+    parse_public_url(website)  # Refuses IP addresses and internal names. Nothing is fetched.
+    service.limit_requests(payload.email, visitor_hash(request, config_of(request)))
+    background_tasks.add_task(service.send_registration, payload.model_copy(update={"website": website, "company": " ".join(payload.company.split())}))
+    return {"requested": True}
+
+
 @router.post("/api/auth/verify", dependencies=[Depends(accounts_on)])
-def verify_link(payload: TokenInput, request: Request) -> JSONResponse:
-    secret = accounts_of(request).verify(payload.token, request.headers.get("user-agent", ""))
-    if secret is None:
+def verify_link(payload: TokenInput, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
+    verified = accounts_of(request).verify(payload.token, request.headers.get("user-agent", ""))
+    if verified is None:
         raise HTTPException(400, "This link was already used or has expired. Ask for a new one.")
+    secret, registered = verified
+    if registered:
+        background_tasks.add_task(accounts_of(request).announce, registered)
     response = JSONResponse({"signed_in": True})
     response.set_cookie(SESSION_COOKIE, secret, max_age=int(accounts.SESSION_LIFETIME.total_seconds()), httponly=True,
                         samesite="lax", secure=accounts_config(request).secure, path="/")
+    response.background = background_tasks  # A response made here would otherwise drop them.
     return response
 
 

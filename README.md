@@ -147,6 +147,21 @@ SIGNALOPS_OWNER_EMAIL=you@example.com
 SIGNALOPS_EMAIL_CONSOLE=1
 ```
 
+## Run it as a service for companies
+
+Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a service that companies register for. The person in `SIGNALOPS_OWNER_EMAIL` is the operator. The public demo must be off: the server refuses to start with both.
+
+1. **Register.** A company gives its name, website and a work email at `/register`. It is created when the emailed link is used, and the operator gets an email.
+2. **Set up.** The owner describes one product, or has it drafted from the website when a model is configured, then names the companies to research.
+3. **Research starts.** The agents read the companies' public pages, now and every week if chosen, and drafts arrive in the review queue. Customers never see sample data or another company's work.
+
+**The operator** opens the app on **Companies**: who registered, how far they got, people, live runs used and last activity. From there they can change a company's monthly runs, suspend it or reactivate it. The console shows account details and counts, never research or drafts, and each change appears in the customer's own audit log.
+
+- **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces.
+- **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running.
+- **Live research needs sources.** Without `TAVILY_API_KEY`, customers should paste page links: a bare domain finds little.
+- **Not included yet:** billing, terms and single sign-on.
+
 ## Ask an assistant: MCP server
 
 `python -m signalops.mcp_server` starts a read-only [MCP](https://modelcontextprotocol.io) server over stdio. It lets an assistant such as Claude Desktop or Claude Code answer "what changed at my accounts this week?" or "brief me on Harbor Ledger" with the source URLs behind each answer. It calls a running SignalOps (`SIGNALOPS_URL`, `http://127.0.0.1:8784` by default) and needs no extra packages. Set `SIGNALOPS_WORKSPACE` to a workspace id to read a client workspace instead of the default one, and `SIGNALOPS_API_KEY` to a viewer key when the server has accounts.
@@ -207,7 +222,9 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
 | `SIGNALOPS_BASE_URL` | The server's own https address, used in emailed links. Required |
 | `SIGNALOPS_OWNER_EMAIL` | The first owner. Required unless sign-ups are open |
-| `SIGNALOPS_SIGNUPS` | `invite` (default) or `open` |
+| `SIGNALOPS_SIGNUPS` | `invite` (default), `open`, or `company` to [run it as a service](#run-it-as-a-service-for-companies) |
+| `SIGNALOPS_COMPANY_RUNS` | Live runs a month for a new company, 25 by default |
+| `SIGNALOPS_SUPPORT_EMAIL` | Shown to customers who need more runs, or whose access is suspended |
 | `SIGNALOPS_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | Any SMTP service. The port is 587 by default, always with TLS. Host and From are required |
 | `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |
 | `SIGNALOPS_ACCOUNT_DAILY_RUNS` | Live runs a day for each customer when accounts and public mode are both on, 10 by default |

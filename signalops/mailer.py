@@ -61,7 +61,7 @@ class Mailer:
         return True
 
 
-def safe_name(name: str) -> str:
-    """A workspace name for an email. People choose these names, so one that looks like a link is left out."""
+def safe_name(name: str, instead: str = "a workspace") -> str:
+    """A workspace or company name for an email. People choose these names, so one that looks like a link is left out."""
     name = " ".join(name.split())
-    return "a workspace" if re.search(r"://|www\.|\w\.\w{2,}|/", name, re.IGNORECASE) else name
+    return instead if re.search(r"://|www\.|\w\.\w{2,}|/", name, re.IGNORECASE) else name

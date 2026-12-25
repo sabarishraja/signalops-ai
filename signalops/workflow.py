@@ -33,11 +33,16 @@ class WorkflowConflict(ValueError):
     """A local operation conflicts with a queued or active campaign run."""
 
 
+COMPANY_ACTIVE_RUNS = 3  # Waiting or running at once, so one company cannot hold up the rest.
+
+
 class BudgetReached(Exception):
     """The workspace has used its live runs for the month."""
 
-    def __init__(self, limit: int) -> None:
-        super().__init__(
+    def __init__(self, limit: int, company: bool = False) -> None:
+        super().__init__((
+            f"Your company has used its {limit} live run{'' if limit == 1 else 's'} for this month. They start again next month. "
+            "Contact SignalOps if you need more." if limit else "Live research is off for your company. Contact SignalOps.") if company else
             f"This workspace has used this month's limit of {limit} live run{'' if limit == 1 else 's'}. It starts again next month, "
             "or an owner can raise it in Settings." if limit else "Live research is paused for this workspace. An owner can turn it on in Settings.")
 
@@ -79,6 +84,7 @@ class Workflow:
     ) -> None:
         self.store = store
         self.max_concurrent = max_concurrent
+        self.queueing = False  # With companies: a run over the limit waits for its turn instead of being refused.
         self.sellers = sellers
         self.live = live
         self.model = model
@@ -112,7 +118,10 @@ class Workflow:
                     self.live.require_discovery_input(campaign)
                 if self.active(connection, campaign_id):
                     raise WorkflowConflict("This campaign is already running. Wait or cancel it before starting it again.")
-                if self.store.active_run_count(connection) >= self.max_concurrent:
+                company = self.store.company_of(connection, campaign.workspace_id) if self.queueing else None
+                if company and self.store.company_active_runs(connection, company) >= COMPANY_ACTIVE_RUNS:
+                    raise SiteBusy(f"Your company has {COMPANY_ACTIVE_RUNS} runs waiting or running. Start this one when one of them finishes.")
+                if not self.queueing and self.store.active_run_count(connection) >= self.max_concurrent:
                     raise SiteBusy("A campaign is already running. Wait or cancel it before starting another.")
                 if campaign.mode == "live":
                     self.spend(connection, campaign.workspace_id)
@@ -135,9 +144,9 @@ class Workflow:
 
     def spend(self, connection: sqlite3.Connection, workspace_id: str) -> None:
         """Take one live run from the workspace's month. In `enqueue` a failure later rolls it back."""
-        limit = self.store.use_live_run(connection, workspace_id)
-        if limit is not None:
-            raise BudgetReached(limit)
+        used_up = self.store.use_live_run(connection, workspace_id)
+        if used_up is not None:
+            raise BudgetReached(*used_up)
 
     def cancel(self, run_id: str) -> Run:
         with self.store.connect(write=True) as connection:
@@ -153,22 +162,29 @@ class Workflow:
         return self.store.has_active_run(connection, campaign_id)
 
     def execute(self, run_id: str) -> None:
+        """Run it. When runs queue, one that finds every slot taken stays queued, and each finishing run starts the next."""
+        next_id: str | None = run_id
+        while next_id and self._execute(next_id):
+            next_id = self.store.next_queued_run() if self.queueing else None
+
+    def _execute(self, run_id: str) -> bool:
+        """False when it was not this call's to run: already taken, or no slot is free."""
         with self.store.connect(write=True) as connection:
             run = self.store.read_run(connection, run_id)
-            if run is None or run.status != "queued":
-                return
+            if run is None or run.status != "queued" or (self.queueing and self.store.running_count(connection) >= self.max_concurrent):
+                return False
             campaign = self.store.read_campaign(connection, run.campaign_id)
             run.status = "running"
             self.store.write_run(connection, run)
         if not campaign:
-            return
+            return True
         try:
             if not self.run_stage(run_id, campaign, CREATED):
                 self.finish(run_id, "failed")
-                return
+                return True
             if not self.run_stage(run_id, campaign, DISCOVERY):
                 self.finish(run_id, "failed")
-                return
+                return True
             accounts = self.store.accounts(campaign.id)
             with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="signalops-account") as workers:
                 outcomes = list(workers.map(lambda item: self.run_account(run_id, campaign, item.id), accounts))
@@ -184,6 +200,7 @@ class Workflow:
             LOG.error("Campaign worker stopped unexpectedly (%s).", type(exc).__name__)
             self.finish(run_id, "failed")
         self.report_alerts(run_id, campaign)
+        return True
 
     def report_alerts(self, run_id: str, campaign: Campaign) -> None:
         # Handed over even with no receiver, so a webhook added later never receives old alerts.

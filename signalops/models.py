@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 Mode = Literal["demo", "live"]
 Channel = Literal["email", "linkedin", "cold_call", "follow_up", "objections", "handoff"]
@@ -47,6 +47,13 @@ class WorkspaceInput(Record):
     name: str = Field(min_length=1, max_length=80)
 
 
+class CompanyRef(Record):
+    name: str
+    website: str
+    runs_used: int = 0  # Live runs this calendar month, in all its workspaces.
+    run_limit: int = 0
+
+
 class Workspace(WorkspaceInput):
     id: str
     created_at: str
@@ -55,6 +62,7 @@ class Workspace(WorkspaceInput):
     role: Literal["owner", "member", "viewer"] = "owner"  # What the caller may do here.
     live_used: int = 0  # Live runs this calendar month.
     live_limit: int | None = None  # The most it may use in a month. None for no limit.
+    company: CompanyRef | None = None  # The customer it belongs to, where companies register.
 
 
 class ImportInput(Record):
@@ -121,6 +129,19 @@ class Product(Record):
 
 class SellerRequest(Record):
     website: str = Field(min_length=3, max_length=200)
+
+
+class ProductInput(Record):
+    """One product in a person's own words: what setup asks for. The rest of the profile gets plain defaults."""
+
+    company: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=400)
+    product: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=3, max_length=500)
+    problem: str = Field(min_length=1, max_length=300)
+    value: str = Field(min_length=1, max_length=300)
+    buyer: str = Field(min_length=1, max_length=80)
+    categories: list[str] = Field(min_length=1, max_length=15)
 
 
 class SellerProfile(Record):
@@ -517,3 +538,56 @@ class AuditEvent(Record):
     action: str
     target_id: str
     summary: str
+
+
+# ---- Companies that register, and their operator ---------------------------------------------------
+
+CompanyStatus = Literal["active", "suspended"]
+
+
+class RegisterInput(EmailInput):
+    company: str = Field(min_length=1, max_length=80)
+    website: str = Field(min_length=3, max_length=200)
+    name: str = Field(default="", max_length=80)
+
+
+class Company(Record):
+    """What the operator sees of a customer: the account, never its work."""
+
+    id: str
+    name: str
+    website: str
+    status: CompanyStatus
+    created_at: str
+    registered_by: str  # An email address, or "" once that person deleted their account.
+    run_limit: int
+    runs_used: int  # Live runs this calendar month, in all its workspaces.
+    people: int
+    workspaces: int
+    campaigns: int
+    accounts: int
+    stage: Literal["registered", "product_added", "researching"]
+    active_at: str
+
+
+class CompanyMember(Record):
+    email: str
+    name: str
+    role: Role  # Their highest, when they are in several workspaces.
+    seen_at: str | None
+
+
+class CompanyDetail(Company):
+    members: list[CompanyMember]
+    history: list[AuditEvent]
+
+
+class CompanyChange(Record):
+    status: CompanyStatus | None = None
+    run_limit: int | None = Field(default=None, ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def something(self) -> "CompanyChange":
+        if self.status is None and self.run_limit is None:
+            raise ValueError("Send a status or a run_limit.")
+        return self

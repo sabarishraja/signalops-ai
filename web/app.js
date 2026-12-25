@@ -1,4 +1,6 @@
-import { button, empty, html, icon, label, options, setReadOnly } from './ui.js';
+import { button, empty, html, icon, label, options, setCustomer, setReadOnly } from './ui.js';
+import { companiesPage, companyDetailPage } from './operator.js';
+import { companyOf, readProduct, setupPage, setupStep } from './setup.js';
 import { accountPage, canUndo, channels, citeDialog, evidenceRecord, studioActions, studioPage } from './account.js';
 import { companyPage, profileEditForm, readProfileEdit, setSignalTypes } from './company.js';
 import { monitoringPage, unreadCount } from './monitoring.js';
@@ -28,14 +30,15 @@ const state = {
   review: [], reviewId: '', reviewIndex: 0, campaignMetrics: {},
   filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
+  companies: [], companyDetail: null,  // The operator's console.
   busy: false
 };
 
 function route() {
-  const value = (location.hash.slice(1) || 'overview').split('?');
+  const value = (location.hash.slice(1) || (state.session?.operator ? 'companies' : 'overview')).split('?');
   const [page, id] = value[0].split('/');
   return {
-    page: page === 'account' || pages.some(([key]) => key === page) && !(['me','team'].includes(page) && !state.session?.user) ? page : 'overview',
+    page: page === 'account' || pages.some(([key]) => key === page) && !(['me','team'].includes(page) && !state.session?.user) && !(page === 'companies' && !state.session?.operator) ? page : 'overview',
     id: id ? decodeSafe(id) : '',
     query: new URLSearchParams(value[1])
   };
@@ -108,7 +111,7 @@ function renderShell(current, account) {
   sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',20) + '</span>SignalOps</a>' +
     workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menuFor(state).map(([group, ...items]) =>
       '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
-    '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + '<p>Independent portfolio project</p></div>';
+    '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + (state.session?.signups === 'company' ? '' : '<p>Independent portfolio project</p>') + '</div>';
   const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
   const within = current === 'account' && account ? account.name : current === 'campaigns' && route().id === 'new' ? 'New' : '';
   document.title = (within || name) + ' · SignalOps';
@@ -221,6 +224,7 @@ async function fetchSession() {
 async function fetchBase() {
   if (!await fetchSession()) return;
   setReadOnly(isViewer(state));
+  setCustomer(Boolean(companyOf(state)));
   if (state.session.user) [state.members,state.feedback] = await Promise.all([api(workspaceUrl('/members')),api('/api/feedback')]);
   const [accounts,campaigns,runs,settings,metrics,publicMode,watches,alerts,review] = await Promise.all([
     api('/api/accounts'), api('/api/campaigns'), api('/api/runs'), api('/api/settings'), api('/api/metrics').catch(() => null),
@@ -277,6 +281,10 @@ async function refreshPage() {
       const sessions = await api('/api/me/sessions');
       if (token !== navigationVersion) return;
       state.sessions = sessions;
+    } else if (current.page === 'companies') {
+      const found = await api('/api/operator/companies' + (current.id ? '/' + encodeURIComponent(current.id) : '')).catch(error => { if (current.id) return null; throw error; });
+      if (token !== navigationVersion) return;
+      if (current.id) state.companyDetail = found; else state.companies = found;
     } else if (current.page === 'campaigns') {
       state.campaignMetrics = await campaignMetrics();
       if (token !== navigationVersion) return;
@@ -313,7 +321,7 @@ function render(current = route(), { preserve = false } = {}) {
     switch (current.page) {
       case 'account': return state.account ? accountPage(state,state.account) : empty('Account not found','Choose one from the account list.',anchor('All accounts',path('accounts')));
       case 'company': return companyPage(state);
-      case 'campaigns': return current.id === 'new' ? newCampaignPage(state,current.query) : campaignsPage(state);
+      case 'campaigns': return current.id === 'new' && setupStep(state) ? setupPage(state) : current.id === 'new' ? newCampaignPage(state,current.query) : campaignsPage(state);
       case 'accounts': return accountsPage(state);
       case 'signals': return signalsPage(state);
       case 'monitoring': return monitoringPage(state);
@@ -324,7 +332,8 @@ function render(current = route(), { preserve = false } = {}) {
       case 'team': return teamPage(state);
       case 'audit': return auditPage(state);
       case 'me': return accountSettingsPage(state);
-      default: return overview(state);
+      case 'companies': return current.id ? companyDetailPage(state) : companiesPage(state);
+      default: return setupStep(state) ? setupPage(state) : overview(state);
     }
   };
   main.innerHTML = (current.page === 'overview' ? viewerNote(state) : '') + view();
@@ -441,6 +450,12 @@ async function startRun(campaignId) {
 }
 
 const splitList = raw => String(raw ?? '').split(/[\n,]/).map(item => item.trim()).filter(Boolean);
+/** A pasted page link is a page to read. Anything else names a company. */
+function splitTargets(raw) {
+  const entries = splitList(raw);
+  const urls = entries.filter(item => /^https?:\/\/[^/]+\/./i.test(item));
+  return { urls, companies:entries.filter(item => !urls.includes(item)) };
+}
 const splitUrls = raw => String(raw ?? '').split(/\r?\n/).map(url => url.trim()).filter(Boolean);
 const post = (url,body) => api(url,{method:'POST',body});
 const draftUrl = id => '/api/drafts/' + encodeURIComponent(id);
@@ -569,6 +584,15 @@ async function runAction(action, value, trigger) {
       await switchWorkspace(joined.id);
       return;
     }
+    case 'suspend-company':
+      showDialog('Suspend ' + (state.companyDetail?.name ?? 'this company') + '?','Its people, API keys and scheduled checks stop at once. Nothing is deleted, and you can undo this.',
+        '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) + button('Suspend',{action:'confirm-suspend-company',value,style:'danger'}) + '</div>');
+      return;
+    case 'confirm-suspend-company':
+    case 'reactivate-company':
+      if (dialog.open) dialog.close();
+      await changeCompany(value,{status:action === 'reactivate-company' ? 'active' : 'suspended'},action === 'reactivate-company' ? 'Company reactivated.' : 'Company suspended.');
+      return;
     case 'resolve-feedback':
       await post('/api/feedback/' + encodeURIComponent(value) + '/resolve');
       state.feedback = await api('/api/feedback');
@@ -777,6 +801,12 @@ async function approveDraft(id, acceptUnsourced = false) {
   notify('Approved: ' + channelLabel(draft.channel) + ' to ' + name,'success',canUndo(state) ? () => undoApproval(id) : null);
 }
 
+async function changeCompany(id, change, message) {
+  state.companyDetail = await api('/api/operator/companies/' + encodeURIComponent(id),{method:'PATCH',body:change});
+  render(route(),{preserve:true});
+  notify(message);
+}
+
 async function undoApproval(id) {
   await post(draftUrl(id) + '/unapprove');
   state.reviewId = id;
@@ -814,7 +844,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['remove-member','revoke-key','copy-key','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['suspend-company','remove-member','revoke-key','copy-key','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -937,6 +967,39 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify(change ? 'Your team will see your request.' : 'Comment added.');
     },event.submitter,document.getElementById('feedback-error'));
+  } else if (form.id === 'company-limit-form') {
+    event.preventDefault();
+    void mutation(() => changeCompany(form.dataset.company,{run_limit:Number(new FormData(form).get('run_limit'))},'Limit saved.'),
+      event.submitter,document.getElementById('company-limit-error'));
+  } else if (form.id === 'product-form') {
+    event.preventDefault();
+    const product = readProduct(form);
+    const error = document.getElementById('product-error');
+    if (!product.categories.length) { error.textContent = 'Choose at least one signal for the agents to look for.'; return; }
+    void mutation(async () => {
+      const saved = await post('/api/sellers',product);
+      await fetchBase();
+      render();
+      window.scrollTo(0,0);
+      main.focus({preventScroll:true});
+      notify('Saved ' + saved.products[0].name + '.');
+    },event.submitter,error);
+  } else if (form.id === 'targets-form') {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const { companies, urls } = splitTargets(fields.get('companies'));
+    void mutation(async () => {
+      const total = companies.length + urls.length;
+      if (total > 12) throw new Error('Start with up to 12 companies. Remove ' + (total - 12) + '.');
+      const campaign = await post('/api/campaigns',{ name:'First research for ' + form.dataset.name.slice(0,70), mode:'live', companies, urls, seller_profile:form.dataset.profile,
+        account_limit:Math.max(1,Math.min(12,total || 6)), industry:String(fields.get('industry') || 'Any industry'), geography:String(fields.get('geography') || 'Any geography') });
+      if (fields.get('weekly')) await api('/api/campaigns/' + encodeURIComponent(campaign.id) + '/watch',{method:'PUT',body:{interval_hours:168}});
+      try { await startRun(campaign.id); } catch(error) {
+        await fetchBase();
+        navigate('campaigns');
+        notify('Saved, but not started. ' + error.message,'error');
+      }
+    },event.submitter,document.getElementById('targets-error'));
   } else if (form.id === 'budget-form') {
     event.preventDefault();
     const value = new FormData(form).get('live_limit');
@@ -1062,10 +1125,8 @@ document.addEventListener('submit',event => {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(form));
     const live = fields.mode === 'live';
-    // A pasted page link is a page to read. Anything else names a company.
     const entries = splitList(fields.companies);
-    const urls = live ? entries.filter(item => /^https?:\/\/[^/]+\/./i.test(item)) : [];
-    const companies = entries.filter(item => !urls.includes(item));
+    const { companies, urls } = live ? splitTargets(fields.companies) : { companies:entries, urls:[] };
     const limit = Number(form.elements.account_limit.max);
     const values = { ...fields, companies, urls, account_limit:Math.min(limit,Math.max(Number(fields.account_limit),entries.length)) };
     const run = event.submitter?.value !== 'save';

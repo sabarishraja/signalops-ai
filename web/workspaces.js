@@ -36,7 +36,7 @@ export const initials = name => name.split(/\s+/).filter(Boolean).slice(0, 2).ma
 
 export function workspaceSwitch(state) {
   const workspace = currentWorkspace(state);
-  const body = '<span class="initials" aria-hidden="true">' + html(initials(workspace.name)) + '</span><span class="client-name"><small>Client</small><strong>' + html(workspace.name) + '</strong></span>';
+  const body = '<span class="initials" aria-hidden="true">' + html(initials(workspace.name)) + '</span><span class="client-name"><small>' + (workspace.company ? 'Workspace' : 'Client') + '</small><strong>' + html(workspace.name) + '</strong></span>';
   if (state.public?.enabled) return '<p class="client-switch static">' + body + '</p>';
   return '<button type="button" class="client-switch" data-action="workspaces" aria-haspopup="dialog" aria-label="Switch client. Current client: ' + html(workspace.name) + '">' + body + icon('updown', 18) + '</button>';
 }
@@ -80,6 +80,7 @@ export function workspacePanel(state) {
     '<div><a class="button secondary" href="' + html(scopedUrl('/api/workspaces/' + encodeURIComponent(workspace.id) + '/download')) + '">Download all data</a></div>' +
     (workspace.deletable
       ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, style: 'danger' }) + '</div>'
+      : workspace.company ? '<p class="muted fine">This is your company’s only workspace. To close your account, open Your account.</p>'
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
     '</div>');
 }
@@ -90,8 +91,9 @@ export function budgetPanel(state) {
   if (state.public?.enabled) return '';
   const { live_used: used = 0, live_limit: limit = null } = workspace;
   const left = limit === null ? 'No monthly limit is set.' : limit === 0 ? 'Live research is paused.' : Math.max(0, limit - used) + ' left this month.';
-  const facts = '<p><strong>' + used + (used === 1 ? ' live run' : ' live runs') + '</strong> this month. ' + html(left) + '</p>' +
-    '<p class="muted fine">A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too. Sample data is free.</p>';
+  const company = workspace.company;
+  const facts = (company ? '<p>Your company has used <strong>' + company.runs_used + ' of ' + company.run_limit + ' live runs</strong> this month, in all its workspaces.' + (state.session?.support ? ' To add more, write to ' + html(state.session.support) + '.' : '') + '</p>' : '') + '<p>' + (company ? 'This workspace: ' : '') + '<strong>' + used + (used === 1 ? ' live run' : ' live runs') + '</strong> this month. ' + html(left) + '</p>' +
+    '<p class="muted fine">A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too.' + (company ? '' : ' Sample data is free.') + '</p>';
   if (workspace.role && workspace.role !== 'owner') return panel('Live research', '<div class="panel-body stack">' + facts + '</div>');
   return panel('Live research', '<div class="panel-body stack">' + facts + '<form id="budget-form" class="inline-form"><label class="field"><span>Most live runs a month</span>' +
     '<input name="live_limit" type="number" min="0" max="10000" step="1" inputmode="numeric" placeholder="No limit" value="' + html(limit ?? '') + '"></label>' + button('Save limit', { type: 'submit' }) + '</form>' +

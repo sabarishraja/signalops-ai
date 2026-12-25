@@ -11,7 +11,7 @@ from signalops import accounts
 from signalops.providers import LiveResearch
 from tests.people import ORIGIN, OWNER, accounts_env, ask, invite, join, mail_to, person, sign_in, token_in
 
-OPEN = {"/api/health", "/api/public", "/api/session", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"}
+OPEN = {"/api/health", "/api/public", "/api/session", "/api/auth/register", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"}
 # Feedback is the one change a viewer may make to a workspace; tests/test_feedback.py covers it.
 PERSONAL = {"/api/drafts/{draft_id}/feedback", "/api/me", "/api/me/sessions", "/api/me/sessions/end-others", "/api/invitations/{invitation_id}/accept"}
 
@@ -51,7 +51,7 @@ def test_a_viewer_can_change_nothing(team):
     account = owner.get("/api/accounts").json()[0]["id"]
     draft = owner.get(f"/api/accounts/{account}").json()["drafts"][0]["id"]
     known = {"campaign_id": campaign, "account_id": account, "draft_id": draft, "workspace_id": "default",
-             "run_id": owner.get("/api/runs").json()[0]["id"], "user_id": member_id(owner, OWNER), "feedback_id": "x"}
+             "run_id": owner.get("/api/runs").json()[0]["id"], "user_id": member_id(owner, OWNER), "feedback_id": "x", "company_id": "x"}
     checked = 0
     for method, path in api_routes():
         if method == "GET" or path in OPEN | PERSONAL:

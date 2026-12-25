@@ -22,7 +22,8 @@ WORKSPACE_HEADER = "x-signalops-workspace"
 WORKSPACE_COOKIE = "signalops_workspace"
 SESSION_COOKIE = "signalops_session"
 # Routes that answer without a session on a private server.
-OPEN_PATHS = frozenset({"/api/health", "/api/public", "/api/session", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"})
+OPEN_PATHS = frozenset({"/api/health", "/api/public", "/api/session", "/api/auth/register", "/api/auth/request",
+                        "/api/auth/verify", "/api/auth/signout"})
 READ = ("GET", "HEAD", "OPTIONS")
 VIEWER_MAY = "/api/drafts/{draft_id}/feedback"  # The one change a viewer may make to a workspace.
 LOG = logging.getLogger("signalops.access")
@@ -70,6 +71,8 @@ def _identify(request: Request) -> Identity | None:
         if found is None:
             raise HTTPException(401, "This API key is not valid. An owner can make a new one on the Team page.")
         key, workspace_id = found
+        if store.is_suspended(workspace_id):
+            raise HTTPException(403, "This company's access to SignalOps is suspended.")
         return Identity({workspace_id: key.role}, ("key", key.id, key.name))
     cookie = request.cookies.get(SESSION_COOKIE)
     if not cookie:
@@ -143,6 +146,10 @@ def gate(request: Request) -> None:
         if config_of(request).enabled:
             return  # The anonymous demo.
         raise HTTPException(401, "Sign in to use SignalOps.")
+    if path.startswith("/api/operator/"):
+        if not is_operator(request):
+            raise HTTPException(403, "Only the operator of this service can do that.")
+        return
     if path == "/api/me" or path.startswith(("/api/me/", "/api/invitations/")):
         person(request)
         return
@@ -157,6 +164,12 @@ def gate(request: Request) -> None:
             raise HTTPException(403, "Only a member or an owner can create a workspace.")
     else:
         scope_of(request)
+
+
+def is_operator(request: Request) -> bool:
+    """The signed-in person who runs this service for other companies."""
+    who, config = identity(request), accounts_config(request)
+    return config.companies and who is not None and who.user is not None and who.user.email == config.owner_email
 
 
 def person(request: Request) -> User:

@@ -3,6 +3,7 @@ import { button, html } from './ui.js';
 const main = document.querySelector('#signin');
 // The link carries its token after the #, so it never reaches a server log. Take it out of the address bar at once.
 const token = new URLSearchParams(location.hash.slice(1)).get('token');
+const registering = location.pathname === '/register';
 if (token) history.replaceState(null, '', location.pathname);
 
 async function send(url, body) {
@@ -36,14 +37,39 @@ function handle(form, action) {
 
 function askForEmail(session, problem = '') {
   main.innerHTML = '<h1>Sign in to SignalOps</h1><p>We email you a link. There is no password.' +
-    (session.signups === 'open' ? ' If you are new, this makes your account.' : ' Accounts here are by invitation.') + '</p>' +
+    (session.signups === 'company' ? '' : session.signups === 'open' ? ' If you are new, this makes your account.' : ' Accounts here are by invitation.') + '</p>' +
     '<form class="stack"><label class="field"><span>Work email</span><input name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email"></label>' +
     '<p class="form-error" role="alert">' + html(problem) + '</p>' + button('Email me a link', { type: 'submit', style: 'primary' }) + '</form>' +
+    (session.signups === 'company' ? '<p class="signin-other">New to SignalOps? <a href="/register">Register your company</a></p>' : '') +
     (session.hosted ? '<p class="signin-other"><a href="/app">Try the demo without an account</a></p>' : '');
   handle(main.querySelector('form'), async fields => {
     const email = String(fields.get('email')).trim();
     await send('/api/auth/request', { email });
     checkEmail(session, email);
+  });
+  main.querySelector('input').focus();
+}
+
+function askToRegister(session) {
+  document.title = 'Register your company · SignalOps';
+  const field = (title, attributes) => '<label class="field"><span>' + title + '</span><input ' + attributes + '></label>';
+  main.innerHTML = '<h1>Register your company</h1><p>We email you a link to finish. There is no password.</p><form class="stack">' +
+    field('Company name','name="company" required maxlength="80" autocomplete="organization"') +
+    field('Company website','name="website" required minlength="3" maxlength="200" autocomplete="url" placeholder="yourcompany.com"') +
+    field('Your name','name="name" maxlength="80" autocomplete="name"') +
+    field('Work email','name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email"') +
+    '<p class="form-error" role="alert"></p>' + button('Register', { type: 'submit', style: 'primary' }) + '</form>' +
+    '<p class="signin-other">Already registered? <a href="/signin">Sign in</a>. Read how we handle <a href="/privacy">your data</a>.</p>';
+  handle(main.querySelector('form'), async fields => {
+    const details = Object.fromEntries([...fields].map(([key, value]) => [key, String(value).trim()]));
+    await send('/api/auth/register', details);
+    main.innerHTML = '<h1>Check your email</h1><p>We sent a link to <strong>' + html(details.email) + '</strong>. Open it to finish registering. It works once, for 24 hours.</p>' +
+      '<p>Nothing after a few minutes? Look in spam, or try again.</p><div>' + button('Change the details') + '</div>';
+    main.querySelector('button').addEventListener('click', () => {
+      askToRegister(session);
+      for (const [key, value] of Object.entries(details)) main.querySelector('[name="' + key + '"]').value = value;
+    });
+    main.focus();
   });
   main.querySelector('input').focus();
 }
@@ -76,4 +102,5 @@ const session = await fetch('/api/session').then(response => response.json()).ca
 if (!session) main.innerHTML = '<h1>SignalOps is unavailable</h1><p role="alert">Try again in a minute.</p>';
 else if (token) confirm(session);
 else if (!session.accounts || session.user) location.replace('/app');
+else if (registering && session.signups === 'company') askToRegister(session);
 else askForEmail(session);

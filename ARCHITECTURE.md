@@ -110,6 +110,20 @@ Sign-in links, session ids and API keys are random values stored only as SHA-256
 
 `audit_events` is append-only as far as the app is concerned: deleting a workspace deletes its log, and deleting an account replaces that person's address in it. Draft changes write their event in the same transaction. Names are looked up when the log is read, so the log keeps no name of its own.
 
+### Companies and the operator
+
+With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.company_id` names the customer, and a new workspace joins the company of the one it was made from.
+
+- **Registration** stores the answers beside a hashed sign-in link. Using the link creates the company, its first workspace and its owner in one transaction, so an address nobody controls registers nothing.
+- **Isolation** is the workspace scope as before. Company workspaces also lose the built-in seller profiles, and sample campaigns are refused.
+- **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run.
+- **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back.
+- **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
+- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one. A company may have three runs queued or running.
+- **Webhooks** saved in the app are resolved and checked again before each delivery, because the address behind a name can change after it was saved.
+
+The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`.
+
 ## Score and uncertainty
 
 The rubric awards up to 100 points. Evidence confidence describes support for an observed signal. The score is a heuristic for ordering a seller’s research queue. It has no validated interpretation as a purchase or conversion probability.

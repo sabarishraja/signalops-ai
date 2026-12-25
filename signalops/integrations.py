@@ -69,12 +69,16 @@ def check_webhook_url(url: str) -> None:
         raise ValueError("The webhook URL must be an https address.")
 
 
+def private_webhooks_allowed() -> bool:
+    return os.getenv("SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS", "").strip().casefold() in ("1", "true", "yes", "on")
+
+
 def check_public_webhook(url: str) -> None:
     """A URL saved through the app must reach a public address: without accounts, anyone who can open the app could
     otherwise aim deliveries (and Send test) at internal services. The operator's own env URL is not checked, and
     SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS=1 lifts this for self-hosters with an internal n8n."""
     check_webhook_url(url)
-    if os.getenv("SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS", "").strip().casefold() in ("1", "true", "yes", "on"):
+    if private_webhooks_allowed():
         return
     try:
         resolve_public_url(url)
@@ -173,7 +177,7 @@ class Integrations:
             cached = self._webhooks.get(workspace_id)
             if cached and cached[0] == key:
                 return cached[1]
-            hook = notify.Webhook(url=url, secret=secret)
+            hook = notify.Webhook(url=url, secret=secret, public_only=source == "workspace" and not private_webhooks_allowed())
             self._webhooks[workspace_id] = (key, hook)
             return hook
 

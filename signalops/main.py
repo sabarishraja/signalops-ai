@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import threading
 from contextlib import asynccontextmanager
@@ -20,9 +21,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, profiles, public, report
+from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report
 from .access import (
-    accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
+    accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
 )
 from .account_routes import accounts_on, draft_label
@@ -30,17 +31,18 @@ from .accounts import Accounts, AccountsConfig
 from .export import EXPORT_FIELDS, SEQUENCER_FIELDS, csv_file, sequencer_row, slug
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit,
+    ProductInput, Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit,
     Feedback, FeedbackInput, ImportInput, IntegrationsInput, ResetResult, ReviewAccount, Run, SellerEdit, SellerProfile,
     SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
-from .store import DEFAULT_WORKSPACE, Actor, Store, WorkspaceBusy
+from .store import DEFAULT_WORKSPACE, Actor, LastWorkspace, Store, WorkspaceBusy
 from .workflow import HUMAN, BudgetReached, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
+MAX_PROFILES = 20  # Written by hand, in one workspace.
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 load_dotenv(ROOT / ".env")  # Before anything reads the environment, including the allowed-hosts middleware below.
@@ -94,11 +96,14 @@ def seed_demo(workflow: Workflow, replace: bool = False) -> ResetResult:
 async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
-    accounts_config = AccountsConfig.from_env()
+    people = AccountsConfig.from_env()
     workflow = load_workflow(config.max_concurrent)
     app.state.public = config
     app.state.workflow = workflow
-    app.state.accounts = Accounts(workflow.store, accounts_config)
+    app.state.accounts = Accounts(workflow.store, people)
+    workflow.queueing = people.companies
+    if people.companies:
+        workflow.max_concurrent = public._number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3)
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
     integrations = Integrations(workflow.store, config.enabled)
     app.state.integrations = integrations
@@ -107,7 +112,7 @@ async def lifespan(app: FastAPI):
     if not config.enabled:
         workflow.on_alerts = lambda campaign, alerts: deliver_alerts(
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
-    if not any(item.is_sample for item in workflow.store.campaigns()):
+    if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
     tasks = [asyncio.create_task(watch_loop(workflow))]
     if config.enabled:
@@ -152,6 +157,7 @@ async def clean_daily(workflow: Workflow) -> None:
 app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan,
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
+app.include_router(operator_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -235,11 +241,12 @@ def create_workspace(payload: WorkspaceInput, request: Request, workflow: Workfl
     if not may_create_workspace(request):
         raise HTTPException(403, "The public demo gives each visitor one workspace. Sign in or self-host SignalOps for client workspaces.")
     who = identity(request)
-    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None)
+    company = workflow.store.workspace_company(scope_of(request).workspace_id) if who and who.roles else None  # The one they work in now.
+    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None, company)
     if created is None:
         raise HTTPException(409, f"SignalOps keeps up to {MAX_WORKSPACES} workspaces. Delete one you no longer need.")
     record(request, "workspace.created", created.id, created.name, created.id)
-    return created
+    return (workflow.store.workspace(created.id) or created).model_copy(update={"role": created.role})
 
 
 @app.patch("/api/workspaces/{workspace_id}")
@@ -308,6 +315,8 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
         raise HTTPException(409, "The default workspace can be renamed but not deleted.")
     try:
         deleted = workflow.store.delete_workspace(workspace_id)
+    except LastWorkspace as exc:
+        raise HTTPException(409, "This is your company's only workspace. To close your account, open Your account and choose Delete account.") from exc
     except WorkspaceBusy as exc:
         raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
     if not deleted:
@@ -345,15 +354,36 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
             "max_accounts": 12, "max_sources_per_account": MAX_SOURCES, "concurrent_accounts": WORKERS,
             "request_timeout_seconds": HTTP_TIMEOUT, "max_response_bytes": MAX_BYTES, "max_provider_attempts": 2,
         },
-        products=workflow.sellers["kong"].products,
+        products=[] if is_customer(request, workflow) else workflow.sellers["kong"].products,
         sellers=visible_sellers(request, workflow),
         signal_types=signal_types(),
     )
 
 
+def is_customer(request: Request, workflow: Workflow) -> bool:
+    """The current workspace belongs to a company that registered: no built-in profiles, and no sample data."""
+    return workflow.store.workspace_company(scope_of(request).workspace_id) is not None
+
+
 def visible_sellers(request: Request, workflow: Workflow) -> list[SellerProfile]:
-    """Built-in profiles plus the current workspace's generated ones."""
-    return [*workflow.sellers.values(), *workflow.store.seller_profiles(scope_of(request).workspace_id)]
+    """The current workspace's own profiles, after the built-in ones unless it is a customer's."""
+    built_in = [] if is_customer(request, workflow) else workflow.sellers.values()
+    return [*built_in, *workflow.store.seller_profiles(scope_of(request).workspace_id)]
+
+
+@app.post("/api/sellers", status_code=201)
+def write_seller(payload: ProductInput, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
+    """A profile from a person's own answers. It needs no model and costs nothing."""
+    scope = scope_of(request)
+    if len(workflow.store.seller_profiles(scope.workspace_id)) >= MAX_PROFILES:
+        raise HTTPException(409, f"A workspace keeps up to {MAX_PROFILES} profiles. Delete one you no longer need.")
+    try:
+        profile = profiles.written_profile(payload)
+    except profiles.EditRejected as exc:
+        raise HTTPException(422, str(exc)) from exc
+    workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
+    record(request, "profile.created", profile.id, profile.name)
+    return profile
 
 
 @app.post("/api/sellers/generate", status_code=201)
@@ -419,6 +449,8 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
     validate_inputs(payload.companies, payload.urls)
     if payload.seller_profile not in {item.id for item in visible_sellers(request, workflow)}:
         raise HTTPException(422, "Unknown seller profile.")
+    if payload.mode == "demo" and is_customer(request, workflow):
+        raise HTTPException(422, "Sample data is not available here. Choose live research.")
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)
     config = config_of(request)
@@ -913,8 +945,11 @@ def fixture_evidence(evidence_id: str, request: Request, workflow: Workflow = De
 
 
 @app.get("/", include_in_schema=False)
-def home() -> FileResponse:
-    return FileResponse(WEB / "home.html", headers={"Cache-Control": "no-cache"})
+def home(request: Request) -> HTMLResponse:
+    """One page, two offers: registering where companies can, the demo elsewhere. The other one's blocks are cut."""
+    other = "demo" if accounts_config(request).companies else "service"
+    page = (WEB / "home.html").read_text(encoding="utf-8")
+    return HTMLResponse(re.sub(rf"[ \t]*<!--{other}-->.*?<!--/{other}-->\n?", "", page, flags=re.S), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -934,6 +969,11 @@ def privacy_page() -> FileResponse:
 
 @app.get("/signin", include_in_schema=False)
 def sign_in() -> FileResponse:
+    return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/register", include_in_schema=False)
+def register_page() -> FileResponse:
     return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})
 
 

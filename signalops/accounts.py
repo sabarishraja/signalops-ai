@@ -14,12 +14,13 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .mailer import Mailer, safe_name
-from .models import ApiKeyInput, Invitation, NewApiKey, Role, User, normal_email
+from .models import ApiKeyInput, Invitation, NewApiKey, RegisterInput, Role, User, normal_email
 from .public import LimitExceeded, _flag, _number
 from .store import DEFAULT_WORKSPACE, Store
 
 LINK_LIFETIME = timedelta(minutes=15)
 INVITATION_LIFETIME = timedelta(days=7)
+REGISTRATION_LIFETIME = timedelta(hours=24)
 SESSION_LIFETIME = timedelta(days=30)
 PER_ADDRESS_HOURLY = 5
 PER_PLACE_HOURLY = 30
@@ -46,6 +47,9 @@ class AccountsConfig:
     base_url: str = ""
     owner_email: str = ""
     open_signups: bool = False
+    companies: bool = False  # Companies register, and owner_email is the operator who runs the service.
+    company_runs: int = 25  # Live runs a month a new company starts with.
+    support_email: str = ""  # Shown to signed-in customers.
     daily_runs: int = 10
     public: bool = False
     mailer: Mailer | None = field(default=None, repr=False)
@@ -66,9 +70,13 @@ class AccountsConfig:
         if parts.scheme != "https" and not (local and parts.scheme == "http"):
             raise RuntimeError("SIGNALOPS_BASE_URL must be an https address, except on localhost.")
         signups = os.getenv("SIGNALOPS_SIGNUPS", "").strip().casefold() or "invite"
-        if signups not in ("invite", "open"):
-            raise RuntimeError("SIGNALOPS_SIGNUPS is either invite or open.")
+        if signups not in ("invite", "open", "company"):
+            raise RuntimeError("SIGNALOPS_SIGNUPS is either invite or open, or company to run SignalOps as a service.")
+        if signups == "company" and _flag("SIGNALOPS_PUBLIC"):
+            raise RuntimeError("SIGNALOPS_SIGNUPS=company cannot run with SIGNALOPS_PUBLIC=1: turn the public demo off.")
         owner = os.getenv("SIGNALOPS_OWNER_EMAIL", "").strip()
+        if not owner and signups == "company":
+            raise RuntimeError("SIGNALOPS_OWNER_EMAIL is required when companies register: that person runs the service.")
         if not owner and signups == "invite":
             raise RuntimeError("SIGNALOPS_OWNER_EMAIL is required when sign-ups are by invitation: that person invites the rest.")
         if owner:
@@ -77,6 +85,8 @@ class AccountsConfig:
             except ValueError as exc:
                 raise RuntimeError("SIGNALOPS_OWNER_EMAIL is not an email address.") from exc
         return cls(enabled=True, base_url=base, owner_email=owner, open_signups=signups == "open",
+                   companies=signups == "company", company_runs=_number("SIGNALOPS_COMPANY_RUNS", 25),
+                   support_email=os.getenv("SIGNALOPS_SUPPORT_EMAIL", "").strip(),
                    daily_runs=_number("SIGNALOPS_ACCOUNT_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
                    mailer=Mailer.from_env(local))
 
@@ -112,9 +122,31 @@ class Accounts:
             f"Open this link to sign in to SignalOps:\n\n{link}\n\n"
             "It works once, for 15 minutes. If you did not ask for it, ignore this email.\n"))
 
-    def _link(self, connection: sqlite3.Connection, email: str, lifetime: timedelta) -> str:
+    def send_registration(self, payload: RegisterInput) -> None:
+        """Email the link that finishes a registration. The company is made only when the link is used, so nobody can
+        register with an address that is not theirs."""
+        with self.store.connect(write=True) as connection:
+            self.store.purge_expired(connection, moment().isoformat())
+            link = self._link(connection, payload.email, REGISTRATION_LIFETIME, payload)
+        name = safe_name(payload.company, "your company")
+        assert self.config.mailer
+        self.config.mailer.send(payload.email, f"Finish registering {name} on SignalOps", (
+            f"Open this link to finish registering {name} on SignalOps:\n\n{link}\n\n"
+            "It works once, for 24 hours. If you did not ask for it, ignore this email and nothing is created.\n"))
+
+    def announce(self, payload: RegisterInput) -> None:
+        """Tell the operator that a company registered."""
+        assert self.config.mailer
+        self.config.mailer.send(self.config.owner_email, f"{safe_name(payload.company, 'A company')} registered on SignalOps", (
+            f"Company: {payload.company}\nWebsite: {payload.website}\nRegistered by: {payload.name} <{payload.email}>\n\n"
+            f"See it in the console:\n\n{self.config.base_url}/app#companies\n"))
+
+    def _link(self, connection: sqlite3.Connection, email: str, lifetime: timedelta, registration: RegisterInput | None = None) -> str:
         token = secrets.token_urlsafe(32)
-        self.store.add_link(connection, digest(token), email, (moment() + lifetime).isoformat())
+        expires_at = (moment() + lifetime).isoformat()
+        self.store.add_link(connection, digest(token), email, expires_at)
+        if registration:
+            self.store.add_registration(connection, digest(token), registration, expires_at)
         return f"{self.config.base_url}/signin#token={token}"
 
     def _may_sign_in(self, connection: sqlite3.Connection, email: str) -> bool:
@@ -122,19 +154,25 @@ class Accounts:
                 or self.store.has_membership(connection, email)
                 or bool(self.store.open_invitations(connection, moment().isoformat(), email=email)))
 
-    def verify(self, token: str, agent: str) -> str | None:
-        """Use a link once: returns a new session's secret, or None. One transaction, so two uses cannot both win."""
+    def verify(self, token: str, agent: str) -> tuple[str, RegisterInput | None] | None:
+        """Use a link once: returns a new session's secret and the company it registered, if any; or None. One
+        transaction, so two uses cannot both win."""
         time = moment()
         with self.store.connect(write=True) as connection:
             email = self.store.take_link(connection, digest(token), time.isoformat())
-            if email is None or not self._may_sign_in(connection, email):
+            asked = self.store.take_registration(connection, digest(token)) if self.config.companies else None
+            if email is None or not (asked or self._may_sign_in(connection, email)):
                 return None
             user = self.store.ensure_user(connection, email, time.isoformat())
             for invitation in self.store.open_invitations(connection, time.isoformat(), email=email):
                 self._join(connection, user, invitation)
             if email == self.config.owner_email and not self.config.public:
                 self.store.add_member(connection, DEFAULT_WORKSPACE, user.id, "owner", time.isoformat())
-            if not self.store.roles(connection, user.id):
+            if asked and self.store.has_company(connection, user.id):
+                asked = None  # They registered before: this link just signs them in.
+            if asked:
+                self._register(connection, user, asked)
+            elif not self.config.companies and not self.store.roles(connection, user.id):
                 workspace_id = str(uuid4())
                 self.store.add_workspace(connection, workspace_id, "My workspace", time.isoformat())
                 self.store.add_member(connection, workspace_id, user.id, "owner", time.isoformat())
@@ -142,7 +180,17 @@ class Accounts:
             session = secrets.token_urlsafe(32)
             self.store.add_session(connection, digest(session), user.id, time.isoformat(),
                                    (time + SESSION_LIFETIME).isoformat(), agent[:200])
-        return session
+        return session, asked
+
+    def _register(self, connection: sqlite3.Connection, user: User, payload: RegisterInput) -> None:
+        """A company, its first workspace, and the person as that workspace's owner."""
+        time, company_id, workspace_id = moment().isoformat(), str(uuid4()), str(uuid4())
+        self.store.add_company(connection, company_id, payload, self.config.company_runs, user.id, time)
+        self.store.add_workspace(connection, workspace_id, payload.company, time, company_id)
+        self.store.add_member(connection, workspace_id, user.id, "owner", time)
+        if payload.name and not user.name:
+            self.store.name_user(connection, user.id, payload.name)
+        self.store.write_event(connection, workspace_id, ("user", user.id, ""), "workspace.created", workspace_id, payload.company)
 
     def _join(self, connection: sqlite3.Connection, user: User, invitation: Invitation) -> None:
         self.store.add_member(connection, invitation.workspace_id, user.id, invitation.role, moment().isoformat())

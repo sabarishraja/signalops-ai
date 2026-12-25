@@ -1,4 +1,5 @@
-import { button, html, pageHead, panel, safeLink } from './ui.js';
+import { button, html, isCustomer, pageHead, panel, safeLink } from './ui.js';
+import { productForm } from './setup.js';
 
 // Fallback names for older servers; /api/settings sends the current list as signal_types.
 const fallbackNames = {
@@ -12,6 +13,13 @@ const signalName = key => signalTypes.find(item => item.key === key)?.label ?? k
 
 export function setSignalTypes(types) {
   if (Array.isArray(types) && types.length) signalTypes = types;
+}
+
+/** Checkboxes for the signals a product fits. */
+export function signalChecks(name, chosen = []) {
+  const boxes = types => '<div class="checks">' + types.map(item => '<label class="check"><input type="checkbox" name="' + name + '" value="' + html(item.key) + '"' + (chosen.includes(item.key) ? ' checked' : '') + '> ' + html(item.label) + '</label>').join('') + '</div>';
+  const timing = signalTypes.filter(item => item.kind === 'timing');
+  return boxes(signalTypes.filter(item => item.kind !== 'timing')) + (timing.length ? '<p class="fine muted">Events that say why now</p>' + boxes(timing) : '');
 }
 
 function pageLink(url) {
@@ -29,11 +37,11 @@ export function profileCard(profile, { example = false } = {}) {
     (profile.description ? '<p>' + html(profile.description) + '</p>' : '') +
     '<ol class="profile-products">' + profile.products.map(product =>
       '<li><h3>' + html(product.name) + '</h3><p>' + html(product.description) + '</p>' +
-      '<p class="fine muted">Found on ' + pageLink(product.url) + '</p>' +
+      '<p class="fine muted">' + (profile.origin === 'Written by your team' ? 'Product page: ' : 'Found on ') + pageLink(product.url) + '</p>' +
       '<p class="fine"><span class="muted">Buyer roles:</span> ' + html(product.personas.map(item => item.role).join(', ') || 'Not set') + '</p></li>'
     ).join('') + '</ol>' +
     '<p><strong>Signals it will look for:</strong> ' + signals.map(key => html(signalName(key))).join(' · ') + '</p>' +
-    (profile.edited_at ? '<p class="fine muted">Edited by hand after it was generated.</p>' : '') +
+    (profile.edited_at ? '<p class="fine muted">Edited since it was created.</p>' : '') +
     (example ? '' : '<div class="cluster">' + button('Find accounts for this profile',{action:'campaign-for',value:profile.id,style:'primary'}) +
       (profile.origin ? button('Edit profile',{action:'edit-profile',value:profile.id}) +
         button('Delete',{action:'delete-profile',value:profile.id}) : '') + '</div>') +
@@ -45,6 +53,10 @@ export function companyPage(state) {
   const settings = state.settings;
   const generated = (settings.sellers ?? []).filter(seller => seller.origin);
   const head = pageHead('Your company','Build a seller profile from your own website, then find accounts with reasons to talk to you.');
+  if (isCustomer()) {
+    return pageHead('Your company','What you sell, who buys it and the signals the agents look for.') + '<div class="sections">' + generated.map(profile => profileCard(profile)).join('') +
+      panel('Add another product','<div class="panel-body">' + productForm(state,'Save product') + '</div>') + '</div>';
+  }
   if (!settings.model_configured) {
     const example = (settings.sellers ?? []).find(seller => seller.id === 'lumen');
     return head + '<div class="notice warning"><span>Building a profile from a website needs a model, and this server has none configured. ' +
@@ -88,7 +100,7 @@ export function profileEditForm(profile) {
     profile.products.map((product, index) =>
       '<fieldset class="edit-product" data-product="' + index + '"><legend>' + html(product.name) + '</legend>' +
       '<input type="hidden" name="p' + index + '.id" value="' + html(product.id) + '">' +
-      '<p class="fine muted">Found on ' + pageLink(product.url) + '. The source page stays with the product.</p>' +
+      '<p class="fine muted">Product page: ' + pageLink(product.url) + '. It stays with the product.</p>' +
       '<div class="form-grid">' + input('p' + index + '.name',product.name,80,'Product name') +
       '<label class="check keep"><input type="checkbox" name="p' + index + '.keep" checked> Keep this product</label>' +
       PRODUCT_FIELDS.map(([key,title,max]) => input('p' + index + '.' + key,product[key],max,title,{area:true})).join('') + '</div>' +

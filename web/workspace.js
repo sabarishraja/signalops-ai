@@ -1,4 +1,4 @@
-import { alert, badge, button, count, empty, html, icon, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
+import { alert, badge, button, count, empty, html, icon, isCustomer, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
 import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { changeAsked } from './feedback.js';
@@ -11,14 +11,15 @@ export const navigation = [
   ['Research', ['campaigns','Campaigns','campaigns'], ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
   ['Setup', ['company','Your company','company'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
 ];
-export const pages = [...navigation.flatMap(([, ...items]) => items), ['me','Your account']];
+export const pages = [...navigation.flatMap(([, ...items]) => items), ['me','Your account'], ['companies','Companies']];
 
 /** The menu for this person: a team needs accounts, and the audit log is for owners. */
 export function menuFor(state) {
   const hidden = new Set();
   if (!state.session?.user) hidden.add('team');
   if (state.public?.enabled || !isOwner(state)) hidden.add('audit');
-  return navigation.map(([group, ...items]) => [group,...items.filter(([page]) => !hidden.has(page))]);
+  const own = navigation.map(([group, ...items]) => [group,...items.filter(([page]) => !hidden.has(page))]);
+  return state.session?.operator ? [['SignalOps',['companies','Companies','people']],...own] : own;
 }
 
 export const activeRun = run => ['queued', 'running', 'cancelling'].includes(run?.status);
@@ -184,7 +185,7 @@ export const limitNotice = state => state.public?.enabled && state.public.live_r
 export function campaignsPage(state) {
   return pageHead('Campaigns','Choose who to research and what to look for.',newCampaign()) + limitNotice(state) +
     (state.campaigns.length ? '<div class="campaigns">' + state.campaigns.map(campaign => campaignSection(state,campaign)).join('') + '</div>'
-      : empty('No campaigns yet','Create one, or see how it works with sample companies.',button('Try it with sample companies',{action:'try-sample'})));
+      : empty('No campaigns yet',isCustomer() ? 'Create one to start research.' : 'Create one, or see how it works with sample companies.',button('Try it with sample companies',{action:'try-sample'})));
 }
 
 const input = (title, name, attributes = '') => '<label class="field"><span>' + title + '</span><input name="' + name + '" ' + attributes + '></label>';
@@ -207,10 +208,10 @@ export function newCampaignPage(state, query) {
     '<form id="campaign-form" class="stack">' + input('Campaign name','name','placeholder="AI platform teams" required minlength="2" maxlength="100" autocomplete="off"') +
     '<div class="field"><label for="campaign-companies">Companies to research</label><textarea id="campaign-companies" name="companies" rows="4" maxlength="4000" placeholder="One company domain per line" aria-describedby="companies-hint"></textarea>' +
     '<div class="field-foot"><p id="companies-hint"><span data-mode="live">Domains work best. You can also paste page links. Up to ' + most + ' accounts per run. ' + textButton('Use two example pages','suggest-public-urls') + '</span>' +
-    '<span data-mode="demo">Leave empty to research all of the fictional companies.</span></p>' +
+    (isCustomer() ? '' : '<span data-mode="demo">Leave empty to research all of the fictional companies.</span>') + '</p>' +
     '<label class="button secondary small file-button">Import a CSV<input type="file" id="campaign-csv" accept=".csv,text/csv,text/plain" aria-label="Import a CSV"></label></div>' +
     '<p class="fine muted" id="campaign-csv-status" role="status"></p></div>' +
-    '<fieldset class="choices"><legend>Research</legend><div>' + choice('live','Live public pages',spent ? 'Used up for today' : 'Uses search and model credits',live,spent) + choice('demo','Sample companies','Free, with fictional data',!live) + '</div></fieldset>' +
+    (isCustomer() ? '<input type="hidden" name="mode" value="live">' : '<fieldset class="choices"><legend>Research</legend><div>' + choice('live','Live public pages',spent ? 'Used up for today' : 'Uses search and model credits',live,spent) + choice('demo','Sample companies','Free, with fictional data',!live) + '</div></fieldset>') +
     '<details class="more"><summary><span>Narrow the search <span class="muted">· optional</span></span>' + icon('plus',20) + '</summary><div class="form-grid">' +
     input('Industry','industry','placeholder="Any industry" maxlength="80"') + input('Geography','geography','placeholder="Any geography" maxlength="80"') +
     input('Company size','company_size','placeholder="Any size" maxlength="60"') + input('Technology interests','technology_interests','placeholder="Kubernetes, API platforms" maxlength="200"') +
@@ -325,6 +326,7 @@ export function activityPage(state) {
 export function settingsPage(state) {
   const settings = state.settings;
   const products = Array.isArray(settings.products) ? settings.products : Object.values(settings.products ?? {});
+  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + '</div></div>';
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Research providers, integrations, limits and seller profiles.') +
