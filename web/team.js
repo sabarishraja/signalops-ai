@@ -78,9 +78,13 @@ const events = {
   'company.domain_approved': 'Approved an email domain', 'company.domain_removed': 'Removed an email domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'sso.signed_in': 'Signed in with single sign-on', 'sso.refused': 'Refused a single sign-on', 'sso.changed': 'Changed single sign-on', 'sso.required': 'Required single sign-on',
   'sso.optional': 'Stopped requiring single sign-on', 'sso.role_changed': 'Changed the single sign-on role', 'sso.removed': 'Turned off single sign-on',
-  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.retention_changed': 'Changed how long campaigns are kept', 'export.downloaded': 'Exported'
+  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.retention_changed': 'Changed how long campaigns are kept',
+  'agent.created': 'Made an agent', 'agent.changed': 'Edited an agent', 'agent.paused': 'Paused an agent', 'agent.resumed': 'Resumed an agent', 'agent.deleted': 'Deleted an agent',
+  'campaign.agents_changed': 'Changed a campaign’s agents', 'signal.judged': 'Marked a signal', 'contact.searched': 'Looked for contacts', 'contact.chosen': 'Chose a contact',
+  'contact.unchosen': 'Undid a contact choice', 'contact.deleted': 'Removed a contact', 'contact.suppressed': 'Added to do not contact', 'contact.allowed': 'Took off do not contact',
+  'export.downloaded': 'Exported'
 };
-const areas = [['', 'Everything'], ['draft', 'Drafts and approvals'], ['campaign', 'Campaigns'], ['member', 'People'], ['key', 'API keys'], ['integrations', 'Integrations'],
+const areas = [['', 'Everything'], ['draft', 'Drafts and approvals'], ['campaign', 'Campaigns'], ['agent', 'Agents'], ['signal', 'Signal marks'], ['contact', 'Contacts'], ['member', 'People'], ['key', 'API keys'], ['integrations', 'Integrations'],
   ['profile', 'Seller profiles'], ['export', 'Exports'], ['workspace', 'Workspace'], ['sso', 'Single sign-on']];
 
 export function auditPage(state) {

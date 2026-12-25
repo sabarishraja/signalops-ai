@@ -413,6 +413,40 @@
   .checks {display:flex; flex-wrap:wrap; gap:2px 18px}
   .edit-persona summary {font-weight:600; min-height:32px}
   .edit-persona .form-grid {margin-top:8px}
+
+  .agents,.places,.rules {table-layout:fixed}
+  .agents th:nth-child(1) {width:44%} .agents th:nth-child(4) {width:100px}
+  .places th:nth-child(1) {width:20%} .places th:nth-child(4) {width:92px}
+  .rules th:nth-child(1) {width:36%} .rules th:nth-child(2) {width:64px}
+  .agents td,.places td,.rules td {padding-block:12px; vertical-align:top; line-height:1.45}
+  .agents small,.places small,.rules small {display:block; margin-top:2px; font-size:13px; color:var(--mute)}
+  .agents td:first-child a {font-weight:600; text-decoration:none}
+  .agents td:first-child a:hover {text-decoration:underline}
+  .rules strong,.places strong {font-weight:600}
+  .plain-list {display:grid; gap:8px; padding-top:12px; font-size:15px; line-height:1.45}
+  .templates {margin-bottom:24px; padding-bottom:20px; border-bottom:1px solid var(--line)}
+  .templates p {margin-bottom:8px; font-weight:600}
+  .back-link + .narrow {margin-top:8px}
+  .field.short input {max-width:120px}
+  .check-group legend {margin-bottom:6px}
+  .checks.column {flex-direction:column; gap:6px}
+  .agent-checks {display:grid; margin-top:6px}
+  .agent-checks .check {align-items:flex-start; padding:10px 0; border-bottom:1px solid var(--line)}
+  .agent-checks span {font-weight:600}
+  .agent-checks span .muted,.agent-checks small {font-weight:400}
+  .agent-checks small {display:block; font-size:13px; color:var(--mute)}
+  #scout-trial .panel {margin-top:32px}
+  .matches li {padding:12px 0; border-bottom:1px solid var(--line)}
+  .matches p:first-child {font-size:15px; line-height:1.5; overflow-wrap:anywhere}
+  .matches p + p {margin-top:4px}
+  .turned-down {margin-top:20px; font-size:15px}
+  .verdict {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--mute)}
+  .left-out {padding-top:14px}
+  .visits li {display:grid; grid-template-columns:104px minmax(0,1fr); gap:16px; padding:10px 0; border-bottom:1px solid var(--line)}
+  .contacts li {display:grid; gap:2px; padding:14px 0; border-bottom:1px solid var(--line)}
+  .contacts h3 {font-size:15px}
+  .contacts .cluster {margin-top:8px}
+  .contacts .reasons {margin-top:4px}
 }
 @layer responsive {
   @media(max-width:1240px) {
@@ -469,6 +503,13 @@
     .companies td:nth-child(6) {grid-column:2; grid-row:1; text-align:right}
     .companies td:nth-child(n+2):nth-child(-n+5) {grid-column:1/-1; font-size:14px; color:var(--mute)}
     .companies [data-label]::before {content:attr(data-label) ": "}
+    .agents thead,.places thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+    .agents,.agents tbody,.agents tr,.agents td,.places,.places tbody,.places tr,.places td {display:block}
+    .agents tr,.places tr {padding:14px 0; border-bottom:1px solid var(--line)}
+    .agents td,.places td {padding:0; border:0}
+    .agents td + td,.places td + td {margin-top:4px}
+    .check {min-height:44px}
+    .contacts .button.small,.verdict .button.small {min-height:44px}
     .filters .search {grid-column:1/-1}
     .accounts thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
     .accounts,.accounts tbody {display:block}

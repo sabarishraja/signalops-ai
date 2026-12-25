@@ -4,6 +4,8 @@ import { activeRun, anchor, channelLabel, path } from './workspace.js';
 import { freshEvidence } from './monitoring.js';
 import { feedbackPanel, openRequests } from './feedback.js';
 import { approver } from './team.js';
+import { groundNote, leftOut, nearMissPanel, verdictLine, visitsPanel } from './agents.js';
+import { contactsPanel } from './contacts.js';
 
 export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
 
@@ -22,16 +24,24 @@ const row = (name, aside, body) => '<div class="fact-row"><div><h3>' + html(name
 const confidence = value => value == null || value === '' ? 'Confidence unknown'
   : (typeof value === 'number' ? Math.round(value * 100) + '%' : label(value)) + ' confidence';
 
+/** In the public demo everyone shares the sample, so nobody may mark it. */
+const sharedSample = (state, account) => Boolean(state.public?.enabled && state.campaigns.find(item => item.id === account.campaign_id)?.is_sample);
+
 function whyNow(state, account) {
+  const verdicts = state.verdicts ?? [];
+  const fixed = sharedSample(state,account);
   if (!account.signals.length) {
     return panel('Why now','<div class="none-found"><h3>No signal traces to a source, so none is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
-      ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p></div>');
+      ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p>' + leftOut(account,verdicts,fixed) + '</div>');
   }
   const fresh = freshEvidence(state);
   const used = new Set(account.signals.flatMap(signal => signal.evidence_ids.map(String)));
-  return panel('Why now',account.signals.map(signal => row(signal.category,confidence(signal.confidence),
-    account.evidence.filter(item => signal.evidence_ids.map(String).includes(String(item.id))).map(item => quoteBlock(account,item,{fresh:fresh.has(String(item.id))})).join('') +
-    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : ''))).join(''),
+  return panel('Why now',account.signals.map(signal => row(signal.category,confidence(signal.confidence) + (signal.points ? ' · ' + count(signal.points,'point') : ''),
+    account.evidence.filter(item => signal.evidence_ids.map(String).includes(String(item.id))).map(item => {
+      const ground = signal.grounds?.find(found => found.evidence_id === item.id);
+      return quoteBlock(account,item,{fresh:fresh.has(String(item.id)),ground:ground?.quote,note:groundNote(ground)});
+    }).join('') +
+    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : '') + verdictLine(account,signal,verdicts,fixed))).join('') + leftOut(account,verdicts,fixed),
     {text:count(account.signals.length,'signal') + ' from ' + count(used.size,'source') + '. Buying intent is unknown.'});
 }
 
@@ -82,9 +92,9 @@ function scorePanel(account) {
     {action:'<p class="score-total"><strong>' + html(account.score) + '</strong> of 100</p>'});
 }
 
-function sideNotes(account) {
+function sideNotes(state, account) {
   const gaps = account.action?.gaps ?? [];
-  return (account.personas.length ? panel('Who to talk to','<div class="section-text">' + account.personas.map(item => '<p><strong>' + html(item.role) + '.</strong> ' + html(item.responsibilities) + '</p>').join('') + '</div>') : '') +
+  return contactsPanel(state,account,state.contacts) +
     (gaps.length && account.signals.length ? panel('Still to confirm',list(gaps)) : '') +
     (account.research_notes?.length ? panel('Research notes',list(account.research_notes)) : '');
 }
@@ -99,7 +109,7 @@ export function accountPage(state, account) {
   return '<a class="link back-link" href="' + path('accounts') + '">All accounts</a><div class="page-head account-head"><div><h1>' + html(account.name) + '</h1><p>' + html(facts.join(' · ')) + '</p></div><div class="page-actions">' + action + '</div></div>' +
     '<div class="split wide-gap"><div>' + whyNow(state,account) + productFit(account) +
     (account.signals.length ? '' : panel('What to do next',list(['Add a relevant company page, such as a launch, a job post or an engineering note','Run the research again','Leave this account out if nothing turns up']))) +
-    otherPages(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(account) + '</div></div>';
+    nearMissPanel(account,sourceButton) + otherPages(account) + visitsPanel(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(state,account) + '</div></div>';
 }
 
 function channelTabs(account, selected) {

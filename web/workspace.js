@@ -1,4 +1,4 @@
-import { alert, badge, button, count, empty, html, icon, isCustomer, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
+import { alert, badge, button, count, duration, empty, html, icon, isCustomer, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
 import { retentionPanel } from './retention.js';
 import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
@@ -6,12 +6,14 @@ import { changeAsked } from './feedback.js';
 import { needsSource, origin, sourceButton, tally } from './lines.js';
 import { ssoPanel } from './sso.js';
 import { isOwner } from './team.js';
+import { agentLine, agentsField } from './agents.js';
+import { doNotContactPanel } from './contacts.js';
 
 /** The menu: [group, [page, title, icon]...]. */
 export const navigation = [
   ['', ['overview','Overview','overview'], ['review','Review queue','shield'], ['outreach','Outreach Studio','outreach']],
   ['Research', ['campaigns','Campaigns','campaigns'], ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
-  ['Setup', ['company','Your company','company'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
+  ['Setup', ['company','Your company','company'], ['agents','Agents','agents'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
 ];
 export const pages = [...navigation.flatMap(([, ...items]) => items), ['me','Your account'], ['companies','Companies']];
 
@@ -27,7 +29,6 @@ export function menuFor(state) {
 export const activeRun = run => ['queued', 'running', 'cancelling'].includes(run?.status);
 const failedRun = run => ['failed','partial','cancelled','interrupted','partial_failure'].includes(run.status);
 export const path = (page, id) => '#' + page + (id ? '/' + encodeURIComponent(id) : '');
-const duration = ms => ms == null ? '—' : (ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s');
 
 export const channelLabel = channel => ({ email: 'Email', linkedin: 'LinkedIn', cold_call: 'Cold call', follow_up: 'Follow-up', objections: 'Objection handling', handoff: 'AE handoff' })[channel] ?? label(channel);
 
@@ -176,6 +177,8 @@ function campaignSection(state, campaign) {
     if (live && !problem) body += '<p>' + textButton('Add research sources','add-research-sources',campaign.id) + '</p>';
     const watch = watchLine(campaign,state);
     if (watch && !problem) body += '<p>' + watch + '</p>';
+    const agents = agentLine(state,campaign,isReadOnly() || (state.public?.enabled && campaign.is_sample));
+    if (agents) body += '<p>' + agents + '</p>';
   }
   return '<section class="campaign" data-testid="campaign"><div><div class="campaign-title"><h2>' + html(campaign.name) + '</h2>' + status + '</div><p class="muted">' + (campaign.objective ? html(campaign.objective.replace(/([^.!?])$/,'$1.')) + ' ' : '') +
     (live ? 'Live research, limit ' + count(campaign.account_limit,'account') : 'Sample data') + (facts ? '. ' + html(facts) : '') + '</p><div class="campaign-body">' + body + '</div></div><div class="campaign-actions">' + actions + '</div></section>';
@@ -220,7 +223,7 @@ export function newCampaignPage(state, query) {
     '<label class="field"><span>Seller profile</span><select name="seller_profile" id="campaign-seller">' + options(sellers.map(item => [item.id,item.name]),seller) + '</select></label>' +
     '<label class="field"><span>Product focus</span><select name="product_focus" id="campaign-focus">' + productOptions(state,seller) + '</select></label>' +
     input('Account limit','account_limit','type="number" min="1" max="' + html(most) + '" value="' + Math.min(6,most) + '" required') +
-    input('Objective','objective','placeholder="What the outreach is for" maxlength="500"') + '</div></details>' +
+    input('Objective','objective','placeholder="What the outreach is for" maxlength="500"') + '</div></details>' + agentsField(state) +
     '<p class="form-error" id="campaign-error" role="alert"></p><div class="cluster">' + button('Run campaign',{type:'submit',name:'then',value:'run',style:'primary',disabled:state.runs.some(activeRun)}) +
     button('Save for later',{type:'submit',name:'then',value:'save'}) + '</div></form></div>';
 }
@@ -328,7 +331,7 @@ export function activityPage(state) {
 export function settingsPage(state) {
   const settings = state.settings;
   const products = Array.isArray(settings.products) ? settings.products : Object.values(settings.products ?? {});
-  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + retentionPanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + ssoPanel(state) + '</div></div>';
+  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + retentionPanel(state) + doNotContactPanel(state.doNotContact) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + ssoPanel(state) + '</div></div>';
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Research providers, integrations, limits and seller profiles.') +
@@ -338,7 +341,7 @@ export function settingsPage(state) {
       (settings.search_configured ? badge('ready','Configured') : badge('pending','Not configured')) + '</dd><dt>Model provider</dt><dd>' +
       (settings.model_configured ? badge('ready','Configured') : badge('pending','Not configured')) + '</dd><dt>Model</dt><dd>' + html(settings.model || 'Built-in templates') +
       '</dd></dl></div>') +
-    integrationsPanel(state) +
+    integrationsPanel(state) + doNotContactPanel(state.doNotContact) +
     panel('Research limits','<div class="panel-body">' + (limits.length ? '<dl class="facts-grid">' + limits.map(([key,value]) => '<dt>' + html(label(key)) + '</dt><dd>' + html(shortSummary(value) || String(value)) + '</dd>').join('') + '</dl>' : '<p class="muted fine">See the project README for account and provider request limits.</p>') + '</div>') +
     (state.public?.enabled
       ? panel('Demo data','<div class="panel-body"><p class="muted fine">This public demo resets itself daily. Campaigns you create are removed after 24 hours.</p></div>')

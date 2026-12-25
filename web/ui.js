@@ -10,6 +10,7 @@ const drawn = {
   signals: '<path d="M2.500 10h3.500l2-5 3.500 10 2-5h4"/>',
   bell: '<path d="M5 13.500V9a5 5 0 0110 0v4.500l1.500 1.500h-13zM8.500 17.500h3"/>',
   company: '<path d="M3 17V7l7-4 7 4v10zM8 17v-5h4v5"/>',
+  agents: '<rect x="4" y="6.500" width="12" height="9.500" rx="2"/><path d="M10 3v3.500M7.500 10.500v1.500M12.500 10.500v1.500M2 10v3M18 10v3"/>',
   activity: '<path d="M3 5h1M7 5h10M3 10h1M7 10h10M3 15h1M7 15h10"/>',
   people: '<circle cx="7.500" cy="7" r="3"/><path d="M2 16.500c.4-3 2.700-4.500 5.500-4.500s5.100 1.500 5.500 4.500M13 4.300a3 3 0 010 5.400M15 12.300c1.700.7 2.800 2.100 3 4.200"/>',
   log: '<path d="M5 2.500h7l3.500 3.500v11.500H5zM11.500 2.500V6.500h4M7.500 10h5M7.500 13.500h5"/>',
@@ -69,6 +70,8 @@ const day = (value, format) => {
   return Number.isNaN(+date) ? html(value) : new Intl.DateTimeFormat(undefined, format).format(date);
 };
 
+export const duration = ms => ms == null ? '—' : (ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s');
+
 /** "Dec 6", with the year only when it is not this year. */
 export function shortDay(value) {
   if (!value) return 'No date';
@@ -92,7 +95,8 @@ export function badge(value, text = label(value)) {
 // changes anyway; this keeps the page honest.
 const changes = new Set(['try-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
   'read-alerts','run-campaign','retry-run','cancel-run','reset-demo','clear-integration','test-webhook','regenerate-draft','sync-crm','review-remove-line','undo-approval',
-  'review-approve','approve-draft','resolve-feedback','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
+  'review-approve','approve-draft','resolve-feedback','pause-agent','delete-agent','choose-agents','judge-signal','find-contacts','find-again',
+  'choose-contact','unchoose-contact','remove-contact','never-contact','allow-contact','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
 // Companies that registered never see sample data, so its buttons are left out for them.
 const demoOnly = new Set(['try-sample','suggest-public-urls','reset-demo']);
 let customer = false;

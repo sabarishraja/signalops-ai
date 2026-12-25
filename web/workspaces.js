@@ -129,24 +129,26 @@ export function integrationsPanel(state) {
     return panel('Integrations', '<div class="panel-body"><p class="muted fine">Integrations are off on this server. Self-host SignalOps to send approved drafts to Slack, n8n or HubSpot.</p></div>');
   }
   const facts = '<dl class="facts-grid"><dt>Webhook</dt><dd>' + integrationState(settings.webhook, 'webhook') +
-    '</dd><dt>HubSpot</dt><dd>' + integrationState(settings.crm, 'hubspot') + '</dd></dl>' +
+    '</dd><dt>HubSpot</dt><dd>' + integrationState(settings.crm, 'hubspot') + '</dd><dt>Hunter</dt><dd>' + integrationState(settings.hunter, 'hunter') + '</dd></dl>' +
     '<p class="muted fine">Approved drafts, with their sources and line coverage, go to the webhook: Slack, n8n, Zapier, Clay or any HTTPS endpoint. ' +
-    'Approved drafts from live research become notes on the matching HubSpot company. Monitoring changes go to the webhook too.</p>' +
+    'Approved drafts from live research become notes on the matching HubSpot company. Monitoring changes go to the webhook too. Hunter finds people for the roles research suggests, when someone asks, using your own Hunter account.</p>' +
     (settings.webhook?.configured ? '<div>' + button('Send test', { action: 'test-webhook' }) + '</div>' : '');
   const scopeNote = workspace.id === 'default'
-    ? "This workspace uses the server's SIGNALOPS_WEBHOOK_URL and HUBSPOT_TOKEN unless you save its own below."
-    : "Client workspaces never use the server's own webhook or HubSpot token, so one client's drafts can't reach another's tools.";
+    ? "This workspace uses the server's SIGNALOPS_WEBHOOK_URL, HUBSPOT_TOKEN and HUNTER_API_KEY unless you save its own below."
+    : "Client workspaces never use the server's own webhook, HubSpot token or Hunter key, so one client's drafts can't reach another's tools.";
   if (isReadOnly() || (workspace.role && workspace.role !== 'owner')) return panel('Integrations', '<div class="panel-body">' + facts + '</div>');
   const form = settings.integrations_can_store
     ? '<form id="integrations-form" class="stack compact section-space"><p class="muted fine">' + html(scopeNote) + ' Saved tokens are encrypted and never shown again. Leave a field empty to keep it.</p>' +
       '<label class="field"><span>Webhook URL</span><input name="webhook_url" type="url" inputmode="url" autocomplete="off" placeholder="https://hooks.slack.com/services/…" maxlength="500"></label>' +
       '<label class="field"><span>Webhook signing secret</span><input name="webhook_secret" type="password" autocomplete="new-password" maxlength="200"></label>' +
       '<label class="field"><span>HubSpot private-app token</span><input name="hubspot_token" type="password" autocomplete="new-password" maxlength="200" placeholder="pat-…"></label>' +
+      '<label class="field"><span>Hunter API key</span><input name="hunter_key" type="password" autocomplete="new-password" maxlength="200"></label>' +
       '<p class="form-error" id="integrations-error" role="alert"></p><div class="cluster">' +
       button('Save integrations', { type: 'submit', style: 'primary' }) +
       (settings.webhook?.source === 'workspace' ? button('Remove webhook', { action: 'clear-integration', value: 'webhook' }) : '') +
       (settings.webhook?.source !== 'workspace' && settings.webhook?.secret_source === 'workspace' ? button('Remove signing secret', { action: 'clear-integration', value: 'secret' }) : '') +
       (settings.crm?.source === 'workspace' ? button('Remove HubSpot token', { action: 'clear-integration', value: 'hubspot' }) : '') +
+      (settings.hunter?.source === 'workspace' ? button('Remove Hunter key', { action: 'clear-integration', value: 'hunter' }) : '') +
       '</div></form>'
     : '<p class="muted fine section-space">' + html(scopeNote) + ' To save a webhook or HubSpot token for each workspace, set SIGNALOPS_SECRET_KEY (a Fernet key) and restart.</p>';
   const reentry = settings.integrations_need_reentry
