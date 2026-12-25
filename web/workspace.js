@@ -1,4 +1,5 @@
 import { alert, badge, button, count, empty, html, icon, isCustomer, isReadOnly, label, options, pageHead, panel, safeLink, shortDay, textButton, when } from './ui.js';
+import { retentionPanel } from './retention.js';
 import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { changeAsked } from './feedback.js';
@@ -326,11 +327,11 @@ export function activityPage(state) {
 export function settingsPage(state) {
   const settings = state.settings;
   const products = Array.isArray(settings.products) ? settings.products : Object.values(settings.products ?? {});
-  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + '</div></div>';
+  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + retentionPanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + '</div></div>';
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Research providers, integrations, limits and seller profiles.') +
-    '<div class="split even"><div>' + workspacePanel(state) + budgetPanel(state) +
+    '<div class="split even"><div>' + workspacePanel(state) + budgetPanel(state) + retentionPanel(state) +
     panel('Research & model','<div class="panel-body"><dl class="facts-grid"><dt>Default mode</dt><dd>' + badge(settings.mode || 'demo',settings.mode === 'live' ? 'Live research' : 'Sample data') +
       '</dd><dt>Live research</dt><dd>Choose Live research on a campaign and provide authorized public URLs or domains.</dd><dt>Search provider</dt><dd>' +
       (settings.search_configured ? badge('ready','Configured') : badge('pending','Not configured')) + '</dd><dt>Model provider</dt><dd>' +

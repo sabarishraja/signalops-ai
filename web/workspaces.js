@@ -3,6 +3,12 @@ import { badge, button, html, icon, isReadOnly, panel } from './ui.js';
 // Each tab sends its own workspace with every request (a header, or ?workspace= on download links). The cookie only
 // remembers the last choice, so a new tab opens where you left off, and one tab switching never moves another.
 const COOKIE = 'signalops_workspace';
+// A link in an email names its workspace. Remember it, then leave the address as it always looks.
+const linked = new URLSearchParams(location.search).get('workspace');
+if (linked && location.pathname === '/app') {
+  storeWorkspace(linked);
+  history.replaceState(null, '', location.pathname + location.hash);
+}
 let active = storedWorkspace();
 
 export function setActiveWorkspace(id) {

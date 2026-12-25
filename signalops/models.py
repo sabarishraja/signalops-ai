@@ -63,6 +63,7 @@ class Workspace(WorkspaceInput):
     live_used: int = 0  # Live runs this calendar month.
     live_limit: int | None = None  # The most it may use in a month. None for no limit.
     company: CompanyRef | None = None  # The customer it belongs to, where companies register.
+    keep_days: int | None = None  # Campaigns are deleted after this many days without activity. None keeps them.
 
 
 class ImportInput(Record):
@@ -591,3 +592,72 @@ class CompanyChange(Record):
         if self.status is None and self.run_limit is None:
             raise ValueError("Send a status or a run_limit.")
         return self
+
+
+# ---- Email updates and data retention --------------------------------------------------------------
+
+KEEP_DAYS = (30, 90, 180, 365)
+
+
+class DigestInput(Record):
+    weekly: bool
+
+
+class DigestSetting(Record):
+    weekly: bool
+    next_at: str | None
+
+
+class FirstRun(Record):
+    """A person's first run in a workspace, finished: what the one email about it says."""
+
+    email: str
+    workspace_id: str
+    campaign: str
+    status: RunStatus
+    researched: int
+    ready: int  # Drafts a person can review now.
+    held: int  # Accounts with no reason to write yet.
+
+
+class Change(Record):
+    """One alert, without the page text behind it."""
+
+    account: str
+    category: str
+    kind: AlertKind
+    simulated: bool
+
+
+class DigestSection(Record):
+    workspace_id: str
+    name: str
+    changes: list[Change]
+    waiting: int
+    live_used: int
+    live_limit: int | None
+    company_used: int | None  # None where companies do not register.
+    company_limit: int | None
+
+
+class Digest(Record):
+    email: str
+    since: str
+    until: str
+    sections: list[DigestSection]  # Workspaces with changes.
+    quiet: int  # The person's other workspaces.
+
+
+class RetentionInput(Record):
+    keep_days: Literal[30, 90, 180, 365] | None
+
+
+class RetentionPreview(Record):
+    """What the first pass would delete at a setting nobody has saved yet."""
+
+    keep_days: int
+    first_check: str
+    campaigns: int
+    accounts: int
+    drafts: int
+    names: list[str]

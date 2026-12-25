@@ -3,12 +3,13 @@
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
     Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
-    CompanyRef, CrmSync, Draft, Feedback, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
+    Change, CompanyRef, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -28,7 +29,7 @@ CREATE TABLE IF NOT EXISTS company_usage (
 CREATE TABLE IF NOT EXISTS registrations (digest TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, live_limit INTEGER,
-    company_id TEXT REFERENCES companies(id)
+    company_id TEXT REFERENCES companies(id), keep_days INTEGER, retention_at TEXT
 );
 CREATE TABLE IF NOT EXISTS live_usage (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, month TEXT NOT NULL, count INTEGER NOT NULL,
@@ -111,6 +112,19 @@ CREATE TABLE IF NOT EXISTS steps (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
     scheduled INTEGER NOT NULL, payload TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS steps_by_run ON steps(run_id);
+CREATE INDEX IF NOT EXISTS runs_by_campaign ON runs(campaign_id);
+CREATE TABLE IF NOT EXISTS first_runs (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL, claimed_at TEXT, PRIMARY KEY(user_id, workspace_id)
+);
+CREATE TABLE IF NOT EXISTS digests (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, next_at TEXT NOT NULL, covered_to TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS unsubscribe_links (
+    digest TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT NOT NULL
+);
 """
 
 
@@ -180,6 +194,9 @@ class Store:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN live_limit INTEGER")
             if "company_id" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN company_id TEXT REFERENCES companies(id)")
+            for column in ("keep_days INTEGER", "retention_at TEXT"):
+                if column.split()[0] not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
+                    connection.execute(f"ALTER TABLE workspaces ADD COLUMN {column}")
             connection.execute("CREATE INDEX IF NOT EXISTS workspaces_by_company ON workspaces(company_id)")
         # One transaction: a failure part way must not leave the new column without the visitor reassignment, or the
         # next start would skip the migration and show visitors' campaigns in the default workspace.
@@ -225,14 +242,14 @@ class Store:
                           (SELECT count FROM live_usage WHERE workspace_id=workspaces.id AND month=?),
                           companies.name, companies.website, run_limit,
                           (SELECT COUNT(*) FROM workspaces AS others WHERE others.company_id=companies.id),
-                          (SELECT count FROM company_usage WHERE company_usage.company_id=companies.id AND month=?)
+                          (SELECT count FROM company_usage WHERE company_usage.company_id=companies.id AND month=?), keep_days
                    FROM workspaces LEFT JOIN companies ON companies.id=workspaces.company_id
                    LEFT JOIN campaigns ON campaigns.workspace_id=workspaces.id
                    GROUP BY workspaces.id ORDER BY workspaces.id != ?, workspaces.created_at, workspaces.name""",
                 (month(), month(), DEFAULT_WORKSPACE),
             ).fetchall()
         return [Workspace(id=row[0], name=row[1], created_at=row[2], campaigns=row[3],
-                          deletable=row[0] != DEFAULT_WORKSPACE and row[9] != 1, live_limit=row[4], live_used=row[5] or 0,
+                          deletable=row[0] != DEFAULT_WORKSPACE and row[9] != 1, live_limit=row[4], live_used=row[5] or 0, keep_days=row[11],
                           company=CompanyRef(name=row[6], website=row[7], run_limit=row[8], runs_used=row[10] or 0) if row[6] else None) for row in rows]
 
     def has_workspace(self, workspace_id: str) -> bool:
@@ -587,6 +604,199 @@ class Store:
                    WHERE campaigns.workspace_id=? AND (? IS NULL OR feedback.id=?) ORDER BY feedback.created_at, feedback.rowid""",
                 (workspace_id, feedback_id, feedback_id)).fetchall()
         return [Feedback(**dict(row)) for row in rows]
+
+    # ---- Email updates ---------------------------------------------------------------------
+
+    def note_first_run(self, user_id: str, workspace_id: str, run_id: str) -> None:
+        """Remember the first run a person started in a workspace. Call it before the run is in the audit log. A run
+        that was cancelled or deleted before its email went out gives its place to this one."""
+        with self.connect(write=True) as connection:
+            row = connection.execute("SELECT run_id, claimed_at FROM first_runs WHERE user_id=? AND workspace_id=?", (user_id, workspace_id)).fetchone()
+            if row:
+                earlier = self.read_run(connection, row["run_id"])
+                if row["claimed_at"] is None and (earlier is None or earlier.status == "cancelled"):
+                    connection.execute("UPDATE first_runs SET run_id=? WHERE user_id=? AND workspace_id=?", (run_id, user_id, workspace_id))
+            elif connection.execute("SELECT 1 FROM audit_events WHERE workspace_id=? AND actor_kind='user' AND actor_id=? AND action='campaign.run'",
+                                    (workspace_id, user_id)).fetchone() is None:  # Else they started before first runs were noted.
+                connection.execute("INSERT INTO first_runs VALUES (?, ?, ?, NULL)", (user_id, workspace_id, run_id))
+
+    def finished_first_runs(self) -> list[tuple[str, str]]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT user_id, workspace_id FROM first_runs JOIN runs ON runs.id=run_id "
+                                      "WHERE claimed_at IS NULL AND status IN ('completed', 'partial', 'failed') ORDER BY first_runs.rowid").fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    def take_first_run(self, user_id: str, workspace_id: str, time: str) -> FirstRun | None:
+        """Claim the email about a finished first run, once. None when it is taken, or the person may no longer see
+        the workspace: then nobody is told."""
+        with self.connect(write=True) as connection:
+            row = connection.execute("SELECT run_id, email FROM first_runs JOIN users ON users.id=user_id "
+                                     "WHERE user_id=? AND workspace_id=? AND claimed_at IS NULL", (user_id, workspace_id)).fetchone()
+            run = self.read_run(connection, row["run_id"]) if row else None
+            if run is None or run.status not in ("completed", "partial", "failed"):
+                return None
+            connection.execute("UPDATE first_runs SET claimed_at=? WHERE user_id=? AND workspace_id=?", (time, user_id, workspace_id))
+            campaign = self.read_campaign(connection, run.campaign_id)
+            if campaign is None or campaign.workspace_id != workspace_id or workspace_id not in self.roles(connection, user_id):
+                return None
+            found = [account for item in self.account_ids(connection, campaign.id) if (account := self.read_account(connection, item))]
+        passed = {account.id: sum(draft.status == "pending" and draft.review.status == "pass" for draft in account.drafts) for account in found}
+        return FirstRun(
+            email=row["email"], workspace_id=workspace_id, campaign=campaign.name, status=run.status,
+            researched=sum(account.research_status == "researched" for account in found), ready=sum(passed.values()),
+            held=sum(bool(account.drafts) and not account.strongest_signal
+                     and all(draft.review.status != "pass" for draft in account.drafts) for account in found))
+
+    def digest_at(self, user_id: str) -> str | None:
+        """When the person's next weekly digest is due. None when it is off."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT next_at FROM digests WHERE user_id=?", (user_id,)).fetchone()
+        return row[0] if row else None
+
+    def set_digest(self, user_id: str, weekly: bool, time: str, next_at: str) -> None:
+        with self.connect(write=True) as connection:
+            if weekly:
+                connection.execute("INSERT OR IGNORE INTO digests VALUES (?, ?, ?)", (user_id, next_at, time))
+            else:
+                connection.execute("DELETE FROM digests WHERE user_id=?", (user_id,))
+
+    def due_digests(self, time: str) -> list[str]:
+        with self.connect() as connection:
+            return [row[0] for row in connection.execute("SELECT user_id FROM digests WHERE next_at <= ? ORDER BY next_at, rowid", (time,))]
+
+    def take_digest(self, user_id: str, time: str, until: str, next_at: str, link: str, links_before: str) -> Digest | None:
+        """Claim a person's weekly digest: move it to `next_at` and return what changed up to `until`, or None when it is
+        not due or nothing changed. `link` is the hash of its unsubscribe token. One transaction, so what they may see
+        is decided at the moment the email is claimed."""
+        with self.connect(write=True) as connection:
+            row = connection.execute("SELECT email, covered_to FROM digests JOIN users ON users.id=user_id WHERE user_id=? AND next_at <= ?",
+                                     (user_id, time)).fetchone()
+            if row is None:
+                return None
+            since, until = row["covered_to"], max(row["covered_to"], until)
+            connection.execute("UPDATE digests SET next_at=?, covered_to=? WHERE user_id=?", (next_at, until, user_id))
+            connection.execute("DELETE FROM unsubscribe_links WHERE created_at < ?", (links_before,))
+            roles = self.roles(connection, user_id)
+            sections = [section for item in roles if (section := self._digest_section(connection, item, since, until, time[:7])).changes]
+            if not sections:
+                return None
+            connection.execute("INSERT INTO unsubscribe_links VALUES (?, ?, ?)", (link, user_id, time))
+        return Digest(email=row["email"], since=since, until=until, sections=sections, quiet=len(roles) - len(sections))
+
+    @staticmethod
+    def _digest_section(connection: sqlite3.Connection, workspace_id: str, since: str, until: str, in_month: str) -> DigestSection:
+        rows = connection.execute(
+            """SELECT json_extract(alerts.payload, '$.account_name') AS account, json_extract(alerts.payload, '$.category') AS category,
+                      json_extract(alerts.payload, '$.kind') AS kind, mode='demo' AS simulated
+               FROM alerts JOIN campaigns ON campaigns.id=campaign_id
+               WHERE workspace_id=? AND alerts.created_at > ? AND alerts.created_at <= ? ORDER BY alerts.created_at, alerts.rowid""",
+            (workspace_id, since, until)).fetchall()
+        waiting = connection.execute(
+            "SELECT COUNT(*) FROM drafts JOIN accounts ON accounts.id=account_id JOIN campaigns ON campaigns.id=campaign_id "
+            "WHERE workspace_id=? AND json_extract(drafts.payload, '$.status')='pending'", (workspace_id,)).fetchone()[0]
+        about = connection.execute(
+            """SELECT workspaces.name, live_limit, run_limit, companies.id,
+                      (SELECT count FROM live_usage WHERE workspace_id=workspaces.id AND month=?),
+                      (SELECT count FROM company_usage WHERE company_usage.company_id=companies.id AND month=?)
+               FROM workspaces LEFT JOIN companies ON companies.id=workspaces.company_id WHERE workspaces.id=?""",
+            (in_month, in_month, workspace_id)).fetchone()
+        return DigestSection(workspace_id=workspace_id, name=about[0], changes=[Change(**dict(row)) for row in rows], waiting=waiting,
+                             live_limit=about[1], live_used=about[4] or 0, company_limit=about[2], company_used=(about[5] or 0) if about[3] else None)
+
+    def reopen_digest(self, user_id: str, since: str, until: str) -> None:
+        """The mail server refused a digest: let the next one cover the same time."""
+        with self.connect(write=True) as connection:
+            connection.execute("UPDATE digests SET covered_to=? WHERE user_id=? AND covered_to=?", (since, user_id, until))
+
+    def unsubscribe(self, link: str) -> bool:
+        """Turn off the weekly digest of the person this link was sent to. False when nobody has such a link."""
+        with self.connect(write=True) as connection:
+            row = connection.execute("SELECT user_id FROM unsubscribe_links WHERE digest=?", (link,)).fetchone()
+            if row is None:
+                return False
+            connection.execute("DELETE FROM digests WHERE user_id=?", (row[0],))
+        return True
+
+    # ---- Data retention --------------------------------------------------------------------
+
+    @staticmethod
+    def _last_used(connection: sqlite3.Connection, workspace_id: str, before: str, campaign_id: str | None = None) -> list[tuple[str, str]]:
+        """(id, name) of a workspace's campaigns with no activity since `before`, longest unused first. Watched campaigns
+        and the sample are never among them. docs/superpowers/specs/2026-12-25-email-updates-retention-design.md says
+        what counts as activity."""
+        rows = connection.execute(
+            """SELECT id, name FROM (
+                 SELECT campaigns.id, json_extract(campaigns.payload, '$.name') AS name, MAX(
+                   campaigns.created_at,
+                   COALESCE((SELECT MAX(MAX(started_at, COALESCE(json_extract(payload, '$.finished_at'), ''))) FROM runs WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(json_extract(payload, '$.updated_at')) FROM accounts WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(json_extract(drafts.payload, '$.updated_at')) FROM drafts JOIN accounts ON accounts.id=account_id
+                             WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(MAX(feedback.created_at, COALESCE(resolved_at, ''))) FROM feedback JOIN drafts ON drafts.id=draft_id
+                             JOIN accounts ON accounts.id=drafts.account_id WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(json_extract(crm_syncs.payload, '$.synced_at')) FROM crm_syncs JOIN drafts ON drafts.id=draft_id
+                             JOIN accounts ON accounts.id=drafts.account_id WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(at) FROM audit_events WHERE audit_events.workspace_id=campaigns.workspace_id
+                             AND ((action LIKE 'campaign.%' AND target_id=campaigns.id) OR action='company.reactivated')), '')) AS used_at
+                 FROM campaigns WHERE workspace_id=? AND (? IS NULL OR campaigns.id=?) AND json_extract(campaigns.payload, '$.is_sample')=0
+                   AND campaigns.id NOT IN (SELECT campaign_id FROM watches))
+               WHERE used_at < ? ORDER BY used_at, id""", (workspace_id, campaign_id, campaign_id, before)).fetchall()
+        return [(row[0], row[1]) for row in rows]
+
+    @staticmethod
+    def _contents(connection: sqlite3.Connection, campaign_id: str) -> tuple[int, int, int]:
+        """How many accounts, drafts and runs a campaign holds."""
+        row = connection.execute(
+            "SELECT (SELECT COUNT(*) FROM accounts WHERE campaign_id=?), (SELECT COUNT(*) FROM drafts JOIN accounts ON accounts.id=account_id "
+            "WHERE campaign_id=?), (SELECT COUNT(*) FROM runs WHERE campaign_id=?)", (campaign_id, campaign_id, campaign_id)).fetchone()
+        return row[0], row[1], row[2]
+
+    def unused_campaigns(self, workspace_id: str, before: str) -> list[tuple[str, str, int, int]]:
+        """Id, name, accounts and drafts of each campaign that a retention pass with this cutoff would delete."""
+        with self.snapshot() as connection:
+            return [(key, name, *self._contents(connection, key)[:2]) for key, name in self._last_used(connection, workspace_id, before)]
+
+    def set_retention(self, workspace_id: str, keep_days: int | None, first_check: str, actor: "Actor") -> None:
+        """Saving the same choice again changes nothing, so it does not put off the next pass."""
+        with self.connect(write=True) as connection:
+            if connection.execute("UPDATE workspaces SET keep_days=?, retention_at=? WHERE id=? AND keep_days IS NOT ?",
+                                  (keep_days, first_check if keep_days else None, workspace_id, keep_days)).rowcount:
+                self.write_event(connection, workspace_id, actor, "workspace.retention_changed", workspace_id,
+                                 f"Deleted after {keep_days} days without activity" if keep_days else "Kept forever")
+
+    def _retention_due(self, connection: sqlite3.Connection, workspace_id: str, time: str) -> int | None:
+        """The days to keep, when a pass may delete from this workspace right now."""
+        row = connection.execute(
+            "SELECT keep_days FROM workspaces LEFT JOIN companies ON companies.id=company_id WHERE workspaces.id=? AND keep_days IS NOT NULL "
+            "AND retention_at <= ? AND COALESCE(status, '') != 'suspended' AND NOT EXISTS (SELECT 1 FROM runs JOIN campaigns "
+            "ON campaigns.id=campaign_id WHERE workspace_id=workspaces.id AND runs.status IN ('queued', 'running'))", (workspace_id, time)).fetchone()
+        return row[0] if row else None
+
+    def due_retention(self, time: str) -> list[tuple[str, int]]:
+        """Workspaces whose daily pass may start now, with the days each keeps."""
+        with self.connect() as connection:
+            rows = connection.execute("SELECT id FROM workspaces WHERE keep_days IS NOT NULL AND retention_at <= ? ORDER BY retention_at", (time,)).fetchall()
+            return [(row[0], days) for row in rows if (days := self._retention_due(connection, row[0], time))]
+
+    def expire_campaign(self, workspace_id: str, campaign_id: str, time: datetime) -> bool:
+        """Delete one unused campaign with everything under it, and record it, in one short transaction. Checks everything
+        again first: the setting, the campaign's last use and the workspace's runs may have changed since the pass began."""
+        with self.connect(write=True) as connection:
+            days = self._retention_due(connection, workspace_id, time.isoformat())
+            if not days or not (found := self._last_used(connection, workspace_id, (time - timedelta(days=days)).isoformat(), campaign_id)):
+                return False
+            counts = zip(self._contents(connection, campaign_id), ("account", "draft", "run"), strict=True)
+            accounts, drafts, runs = (f"{number} {noun}{'' if number == 1 else 's'}" for number, noun in counts)
+            connection.execute("DELETE FROM campaigns WHERE id=?", (campaign_id,))
+            self.write_event(connection, workspace_id, ("operator", "", ""), "campaign.expired", campaign_id,
+                             f"{found[0][1]}, with {accounts}, {drafts} and {runs}, after {days} days without activity")
+        return True
+
+    def finish_retention(self, workspace_id: str, time: str, next_at: str) -> None:
+        """The pass is done for today, unless a run or a new setting interrupted it."""
+        with self.connect(write=True) as connection:
+            if self._retention_due(connection, workspace_id, time):
+                connection.execute("UPDATE workspaces SET retention_at=? WHERE id=?", (next_at, workspace_id))
 
     # ---- API keys --------------------------------------------------------------------------
 
