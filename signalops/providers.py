@@ -15,15 +15,15 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from collections.abc import Callable, Iterable, Iterator
-from typing import TYPE_CHECKING, Any, Protocol
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
 from pydantic import Field, ValidationError
 
-from .models import Account, Campaign, CampaignInput, Candidate, Evidence, Record, now
+from .models import Account, Campaign, CampaignInput, Candidate, Evidence, Record, Scout, SourceKind, SourceVisit, now
 from .store import identifier
 
 if TYPE_CHECKING:
@@ -35,6 +35,8 @@ MAX_BYTES = 1_500_000
 HTTP_TIMEOUT = 6
 MAX_SOURCES = 3
 MAX_REDIRECTS = 4
+MAX_SCOUT_SEARCHES = 5
+SEARCH_ADDRESS = "https://api.tavily.com/search"
 WORKERS = 3
 HOST_PATTERN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 USER_AGENT = "Mozilla/5.0 (compatible; SignalOpsResearch/1.1; account research demo)"
@@ -42,6 +44,42 @@ USER_AGENT = "Mozilla/5.0 (compatible; SignalOpsResearch/1.1; account research d
 
 class ProviderError(ValueError):
     """A safe, actionable message that may be shown in the run timeline."""
+
+
+class SourceRefused(ProviderError):
+    """A place SignalOps may not read: its robots rules say no, it is LinkedIn, or its address is not public."""
+
+
+class EmptySource(ProviderError):
+    """A page that was read and holds no usable text. Its links can still lead somewhere."""
+
+    def __init__(self, url: str, links: list[str]) -> None:
+        super().__init__("The public source contained no usable text.")
+        self.url = url
+        self.links = links
+
+
+Outcome = Literal["read", "nothing", "refused", "failed"]
+
+
+def outcome_of(exc: ProviderError) -> Outcome:
+    return "refused" if isinstance(exc, SourceRefused) else "nothing" if isinstance(exc, EmptySource) else "failed"
+
+
+def note_visit(account: Account, kind: SourceKind, url: str, outcome: Outcome, detail: str = "") -> SourceVisit:
+    visit = SourceVisit(kind=kind, url=url, outcome=outcome, detail=clean(detail, 300))
+    account.visits.append(visit)
+    return visit
+
+
+def refuse_linkedin(url: str) -> None:
+    """Raise before anything is requested. Kept apart from parse_public_url, which also checks addresses never read for research."""
+    try:
+        host = normalize_domain(url)
+    except ProviderError:
+        return  # Not a web address; the other checks say so.
+    if any(host == name or host.endswith("." + name) for name in ("linkedin.com", "lnkd.in")):
+        raise SourceRefused("SignalOps does not read LinkedIn, which prohibits automated access. Use the company's own website.")
 
 
 def normalize_domain(value: str) -> str:
@@ -92,7 +130,7 @@ def parse_public_url(url: str) -> tuple[str, str, int, str]:
         target = urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
         return parsed.scheme, host, port, target
     except (ValueError, UnicodeError) as exc:
-        raise ProviderError("Only public HTTP or HTTPS sources on standard ports are allowed.") from exc
+        raise SourceRefused("Only public HTTP or HTTPS sources on standard ports are allowed.") from exc
 
 
 @dataclass(frozen=True)
@@ -112,7 +150,7 @@ def resolve_public_url(url: str) -> PublicTarget:
     except OSError as exc:
         raise ProviderError("The public source's hostname could not be resolved.") from exc
     if not addresses or not all(public_address(address) for address in addresses):
-        raise ProviderError("A source resolved to a non-public network address.")
+        raise SourceRefused("A source resolved to a non-public network address.")
     # Prefer IPv4 on typical local networks, and connect only to a vetted address.
     return PublicTarget(scheme, host, port, path, min(addresses, key=lambda value: ":" in value))
 
@@ -236,7 +274,8 @@ def _get_once(url: str, content_types: set[str], deadline: float) -> tuple[int, 
                 charset = charset_match.group(1) if charset_match else "utf-8"
                 encoding = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
                 if content_type not in content_types:
-                    raise ProviderError("Only public HTML and plain text sources are supported.")
+                    raise ProviderError("The public source did not answer with JSON." if "application/json" in content_types
+                                        else "Only public HTML and plain text sources are supported.")
                 if encoding not in ("identity", "gzip"):
                     raise ProviderError("The public source used an unsupported compression format.")
                 body = _read(connection, response, deadline, gzipped=encoding == "gzip")
@@ -269,6 +308,18 @@ def _get_public(url: str, content_types: set[str], follow: bool = True) -> tuple
     raise ProviderError("The public source exceeded the redirect limit.")
 
 
+def fetch_json(url: str) -> Any:
+    """One documented public API endpoint, with the same address checks, size cap and deadline as a page. A web
+    page's robots rules do not govern an API, and redirects are not followed."""
+    status, _, content = _get_once(url, {"application/json"}, time.monotonic() + HTTP_TIMEOUT)
+    if status != 200:
+        raise ProviderError(f"The public source returned HTTP {status}.")
+    try:
+        return json.loads(content)
+    except (ValueError, RecursionError) as exc:
+        raise ProviderError("The answer was too long, cut off or malformed, so none of it was used.") from exc
+
+
 def _honor_robots(url: str) -> None:
     parsed = urlsplit(url)
     robots_url = urlunsplit((parsed.scheme, parsed.netloc, "/robots.txt", "", ""))
@@ -291,7 +342,7 @@ def _honor_robots(url: str) -> None:
     rules = RobotFileParser()
     rules.parse(content.splitlines())
     if not rules.can_fetch("SignalOpsResearch", url):
-        raise ProviderError("The source's robots rules disallow automated access.")
+        raise SourceRefused("The source's robots rules disallow automated access.")
 
 
 class PageText(HTMLParser):
@@ -306,6 +357,7 @@ class PageText(HTMLParser):
         self.skipped: list[str] = []
         self.in_title = False
         self.links: list[str] = []
+        self.embeds: list[str] = []
         self.paragraphs: list[str] = []
         self.prose = 0
 
@@ -317,6 +369,8 @@ class PageText(HTMLParser):
             self.prose += 1
         if tag == "a" and attributes.get("href") and len(self.links) < 400:
             self.links.append(attributes["href"] or "")
+        if tag in ("iframe", "script") and attributes.get("src") and len(self.embeds) < 100:
+            self.embeds.append(attributes["src"] or "")  # A careers page often embeds its job board.
         if tag == "title" and not self.title and not any(item == "svg" for item in self.skipped):
             self.in_title = True
         if tag == "meta":
@@ -363,8 +417,11 @@ def news_links(page_url: str, links: list[str], limit: int = 2) -> list[str]:
     host = urlsplit(page_url).hostname or ""
     found: list[str] = []
     for href in links:
-        url = urljoin(page_url, href).split("#", 1)[0]
-        parsed = urlsplit(url)
+        try:
+            url = urljoin(page_url, href).split("#", 1)[0]
+            parsed = urlsplit(url)
+        except ValueError:  # Such as "http://[".
+            continue
         if parsed.scheme not in ("http", "https") or not same_site(host, parsed.hostname or ""):
             continue
         if NEWS_LINK.search(parsed.path) and url.rstrip("/") != page_url.rstrip("/"):
@@ -383,7 +440,11 @@ def fetch_public_page(url: str, account_id: str) -> Evidence:
 def fetch_page_and_links(
     url: str, account_id: str, pick: Callable[[str, list[str]], list[str]] | None = None,
 ) -> tuple[Evidence, list[str]]:
+    """A page and the links worth following: `pick`'s choice, or news pages, job boards and a careers page."""
+    from .jobs import job_links
+
     parse_public_url(url)
+    refuse_linkedin(url)
     # Same-site redirects are followed; robots rules are checked for every host before it is fetched.
     status, final_url, content = _get_public(url, {"text/html", "text/plain", "application/xhtml+xml"})
     if not 200 <= status < 300:
@@ -400,13 +461,15 @@ def fetch_page_and_links(
     title = parser.title.split(" | ")[0].split(" - ")[0].strip()
     lead = f"{title}." if len(title) > 20 else ""
     excerpt = clean(" ".join(dict.fromkeys([lead, parser.description, *ordered[:6]])), 1500)
+    links = pick(final_url, parser.links) if pick else list(dict.fromkeys(
+        [*news_links(final_url, parser.links), *job_links(final_url, [*parser.links, *parser.embeds])]))
     if not excerpt:
-        raise ProviderError("The public source contained no usable text.")
+        raise EmptySource(final_url, links)
     return Evidence(
         id=identifier(account_id, final_url), title=parser.title or urlsplit(final_url).hostname or "Public source",
         url=final_url, excerpt=excerpt, retrieved_at=now(), source_type="Public webpage",
         published_at=parser.published, origin="Fetched public page",
-    ), (pick or news_links)(final_url, parser.links)
+    ), links
 
 
 def imported_candidate(raw: str) -> Candidate:
@@ -427,8 +490,10 @@ def imported_candidate(raw: str) -> Candidate:
 def validate_inputs(companies: list[str], urls: list[str]) -> None:
     for company in companies:
         imported_candidate(company)
+        refuse_linkedin(company)
     for url in urls:
         parse_public_url(url)
+        refuse_linkedin(url)
         normalize_domain(url)
 
 
@@ -446,7 +511,7 @@ def is_match(actual: str, target: str) -> bool:
 
 class ResearchProvider(Protocol):
     def discover(self, campaign: Campaign) -> list[Candidate]: ...
-    def research(self, account: Account) -> tuple[list[Evidence], list[str]]: ...
+    def research(self, account: Account, scouts: Sequence[Scout] = ()) -> tuple[list[Evidence], list[str]]: ...
 
 
 class DemoResearch:
@@ -473,11 +538,14 @@ class DemoResearch:
             and is_match(item.size, campaign.company_size)
         ]
 
-    def research(self, account: Account) -> tuple[list[Evidence], list[str]]:
+    def research(self, account: Account, scouts: Sequence[Scout] = ()) -> tuple[list[Evidence], list[str]]:
+        from .sources import kind_of
+
+        account.visits = []
         fixture = next((item for item in self.fixtures if item["domain"] == account.domain), None)
         if fixture is None:
             return [], ["No fixture matches this account. Demo mode did not access the public internet."]
-        return [
+        evidence = [
             Evidence(
                 id=identifier(account.id, slug), title=title, url=f"https://{account.domain}/{slug}",
                 excerpt=excerpt, retrieved_at=now(), source_type=kind,
@@ -488,7 +556,10 @@ class DemoResearch:
             for slug, title, excerpt, kind, age, category in [
                 *fixture["sources"], *(fixture.get("followups", []) if account.baseline_at else []),
             ]
-        ], []
+        ]
+        for item in evidence:
+            note_visit(account, kind_of(item), item.url, "read", "Simulated source. Nothing was fetched.")
+        return evidence, []
 
 
 _meter = threading.local()
@@ -788,9 +859,19 @@ class LiveResearch:
 
     # ---- Research --------------------------------------------------------------------------
 
-    def research(self, account: Account) -> tuple[list[Evidence], list[str]]:
+    def research(self, account: Account, scouts: Sequence[Scout] = ()) -> tuple[list[Evidence], list[str]]:
+        """Sources and notes. `account.visits` lists every place tried, also when this raises."""
+        from . import jobs
+
+        account.visits = []
         if account.domain.endswith(".invalid"):
             return [], ["Imported name has no verified domain. Provide a public company URL to research it."]
+        try:
+            refuse_linkedin(account.domain)
+        except SourceRefused as exc:  # Before the searches, which would be spent on nothing.
+            note_visit(account, "company", f"https://{account.domain}/", "refused", str(exc))
+            raise
+        name = account.name if account.name != account.domain else account.domain.split(".")[0]
         urls = list(account.urls)
         errors: list[str] = []
         news: list[SearchHit] = []
@@ -804,19 +885,20 @@ class LiveResearch:
             except ProviderError as exc:
                 errors.append(str(exc))
             try:
-                name = account.name if account.name != account.domain else account.domain.split(".")[0]
-                news = [
-                    hit for hit in self.search_hits(
-                        f"{name} announces AI OR API OR platform OR Kubernetes OR cloud", 4, topic="news", days=365,
-                    )
-                    if not self.owns_url(account.domain, hit.url) and name.casefold() in (hit.title + hit.content).casefold()
-                ][:2]
+                found = self.search_hits(
+                    f"{name} announces AI OR API OR platform OR Kubernetes OR cloud", 4, topic="news", days=365,
+                )
+                news = [hit for hit in found if self.covers(account.domain, name, hit)][:2]
+                note_visit(account, "news", SEARCH_ADDRESS, "read" if news else "nothing",
+                           f"News search. {len(news) or 'None'} of {len(found)} results used." if found else "News search. No results.")
             except ProviderError as exc:
                 errors.append(str(exc))
+                note_visit(account, "news", SEARCH_ADDRESS, "failed", f"News search. {exc}")
         if not urls:
             urls = [f"https://{account.domain}/"]
         sources: list[Evidence] = []
-        failed = []
+        failed: dict[str, SourceVisit] = {}
+        job_links: list[str] = []
         queue = list(dict.fromkeys(urls))
         visited: set[str] = set()
         while queue and len(visited) < MAX_SOURCES + 1 and len(sources) < MAX_SOURCES:
@@ -824,43 +906,100 @@ class LiveResearch:
             if url in visited:
                 continue
             visited.add(url)
+            page = None
             try:
                 page, links = fetch_page_and_links(url, account.id)
+                address = page.url
             except ProviderError as exc:
-                failed.append(url)
                 errors.append(f"{urlsplit(url).hostname or 'Source'}: {exc}")
-                continue
-            if any(item.url == page.url for item in sources):
-                continue
-            sources.append(page)
+                visit = note_visit(account, "company", url, outcome_of(exc), str(exc))
+                if not isinstance(exc, SourceRefused):  # A site that says no is not read another way.
+                    failed[url] = visit
+                if not isinstance(exc, EmptySource):
+                    continue
+                links, address = exc.links, exc.url
+            if page:
+                if any(item.url == page.url for item in sources):
+                    note_visit(account, "company", url, "read", "The same page as one already read.")
+                    continue
+                sources.append(page)
+                note_visit(account, "company", page.url, "read", "Fetched from the site.")
             # A homepage rarely states initiatives. Its own newsroom or blog usually does.
-            queue.extend(link for link in links if link not in visited)
+            for link in links:
+                if jobs.board_of(link) or jobs.is_careers(address, link):
+                    if same_site(account.domain, urlsplit(address).hostname or ""):
+                        job_links.append(link)
+                elif link not in visited:
+                    queue.append(link)
         if failed and self.tavily_key:
             try:
-                for url, text in self.extract(failed).items():
+                for url, text in self.extract(list(failed)).items():
+                    excerpt = clean(text, 1100)
+                    if not excerpt:
+                        continue
                     sources.append(Evidence(
                         id=identifier(account.id, url), title=urlsplit(url).hostname or "Public source", url=url,
-                        excerpt=clean(text, 1100), retrieved_at=now(), source_type="Public webpage",
+                        excerpt=excerpt, retrieved_at=now(), source_type="Public webpage",
                         origin="Extracted by search provider",
                     ))
+                    # The provider may give the address back without its last slash.
+                    known = next((visit for asked, visit in failed.items() if asked.rstrip("/") == url.rstrip("/")), None)
+                    seen = known or note_visit(account, "company", url, "read")
+                    seen.outcome = "read"
+                    seen.detail = clean(f"Read through the search provider. Fetching it directly did not work: {known.detail}"
+                                        if known else "Read through the search provider.", 300)
             except ProviderError as exc:
                 errors.append(str(exc))
         for hit in news:
-            if hit.content:
-                sources.append(Evidence(
-                    id=identifier(account.id, hit.url), title=hit.title or (urlsplit(hit.url).hostname or "News"),
-                    url=hit.url, excerpt=hit.content, retrieved_at=now(), source_type="News coverage",
-                    published_at=hit.published, origin="Search result excerpt",
-                ))
+            sources.append(self.coverage(account, hit))
+            note_visit(account, "news", hit.url, "read", "Excerpt from the search provider. The article was not opened.")
         unique: dict[str, Evidence] = {}
         for item in sources:
             key = item.excerpt[:300].casefold()
             if key not in unique and item.id not in {kept.id for kept in unique.values()}:
                 unique[key] = item
         sources = list(unique.values())[: MAX_SOURCES + 2]
+        # Roles and what agents searched for come on top, so they never push out a page or an article.
+        sources += jobs.research(account, job_links, visited, scouts)
+        if self.tavily_key:
+            for scout in [item for item in scouts if item.search][:MAX_SCOUT_SEARCHES]:
+                sources += self.scout_search(account, name, scout, sources)
         if not sources and errors:
             raise ProviderError("No sources could be collected. " + " ".join(errors))
         return sources, errors
+
+    def scout_search(self, account: Account, name: str, scout: Scout, known: list[Evidence]) -> list[Evidence]:
+        """One search for one agent. It keeps at most one new article, and a failure is only noted."""
+        label = f"Search by “{scout.name}”."
+        try:
+            hits = self.search_hits(f"{name} {' '.join(scout.phrases[:3])}", 3, topic="news", days=365)
+        except ProviderError as exc:
+            note_visit(account, "news", SEARCH_ADDRESS, "failed", f"{label} {exc}")
+            return []
+        urls, texts = {item.url for item in known}, {item.excerpt[:300].casefold() for item in known}
+        for hit in hits:
+            if self.covers(account.domain, name, hit) and hit.url not in urls and hit.content[:300].casefold() not in texts:
+                note_visit(account, "news", hit.url, "read", f"{label} Excerpt from the search provider. The article was not opened.")
+                return [self.coverage(account, hit)]
+        note_visit(account, "news", SEARCH_ADDRESS, "nothing", f"{label} Nothing new that names the company.")
+        return []
+
+    @classmethod
+    def covers(cls, domain: str, name: str, hit: SearchHit) -> bool:
+        """Someone else's text about this company. LinkedIn is left out here too."""
+        try:
+            refuse_linkedin(hit.url)
+        except SourceRefused:
+            return False
+        return bool(hit.content) and not cls.owns_url(domain, hit.url) and name.casefold() in (hit.title + hit.content).casefold()
+
+    @staticmethod
+    def coverage(account: Account, hit: SearchHit) -> Evidence:
+        return Evidence(
+            id=identifier(account.id, hit.url), title=hit.title or (urlsplit(hit.url).hostname or "News"),
+            url=hit.url, excerpt=hit.content, retrieved_at=now(), source_type="News coverage",
+            published_at=hit.published, origin="Search result excerpt",
+        )
 
     @staticmethod
     def owns_url(domain: str, url: str) -> bool:
