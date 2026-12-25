@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
-    Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
+    SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
     Change, CompanyRef, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
 )
 
@@ -36,6 +36,20 @@ CREATE TABLE IF NOT EXISTS closed_allowances (
 );
 CREATE TABLE IF NOT EXISTS closed_suspensions (salt TEXT NOT NULL, digest TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS registrations (digest TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS company_domains (
+    domain TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, approved_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS company_sso (
+    company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, issuer TEXT NOT NULL, client_id TEXT NOT NULL,
+    sealed TEXT NOT NULL, version TEXT NOT NULL, role TEXT NOT NULL, required INTEGER NOT NULL, proven INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sso_states (
+    digest TEXT PRIMARY KEY, company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, payload TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sso_removed (
+    company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, email_digest TEXT NOT NULL, PRIMARY KEY(company_id, email_digest)
+);
 CREATE TABLE IF NOT EXISTS workspaces (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL, live_limit INTEGER,
     company_id TEXT REFERENCES companies(id), keep_days INTEGER, retention_at TEXT
@@ -316,13 +330,18 @@ class Store:
                 raise MainWorkspace(workspace_id)
             return self._delete_workspace(connection, workspace_id)
 
-    @staticmethod
-    def _delete_workspace(connection: sqlite3.Connection, workspace_id: str) -> bool:
+    @classmethod
+    def _delete_workspace(cls, connection: sqlite3.Connection, workspace_id: str) -> bool:
         if connection.execute(
             "SELECT 1 FROM runs JOIN campaigns ON campaigns.id=runs.campaign_id "
             "WHERE campaigns.workspace_id=? AND runs.status IN ('queued', 'running')", (workspace_id,),
         ).fetchone():
             raise WorkspaceBusy(workspace_id)
+        company_id = cls.company_of(connection, workspace_id)
+        if company_id and cls.main_workspace(connection, company_id) == workspace_id:
+            # Another workspace's owner now speaks for the company, so the operator has to approve its domains again.
+            connection.execute("DELETE FROM company_domains WHERE company_id=?", (company_id,))
+            connection.execute("DELETE FROM company_sso WHERE company_id=?", (company_id,))
         connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
         return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
@@ -331,7 +350,7 @@ class Store:
 
     @staticmethod
     def purge_expired(connection: sqlite3.Connection, time: str) -> None:
-        for table in ("signin_links", "sessions", "invitations", "registrations"):
+        for table in ("signin_links", "sessions", "invitations", "registrations", "sso_states"):
             connection.execute(f"DELETE FROM {table} WHERE expires_at <= ?", (time,))
         connection.execute("DELETE FROM usage WHERE visitor LIKE 'signin%' AND day < ?", (time[:10],))
 
@@ -515,6 +534,7 @@ class Store:
                     connection.execute("DELETE FROM api_keys WHERE workspace_id=? AND created_by=?", (place, user_id))
                 if role is None:
                     connection.execute("DELETE FROM memberships WHERE workspace_id=? AND user_id=?", (place, user_id))
+                    self.remember_removal(connection, place, row["email"])
                     self.write_event(connection, place, actor, "member.removed", user_id, row["email"])
                 else:
                     connection.execute("UPDATE memberships SET role=? WHERE workspace_id=? AND user_id=?", (role, place, user_id))
@@ -635,7 +655,7 @@ class Store:
                    WHERE company_id=? GROUP BY users.id ORDER BY MIN(memberships.created_at)""", (company_id,)).fetchall()
             first = connection.execute("SELECT id FROM workspaces WHERE company_id=? ORDER BY created_at, rowid LIMIT 1", (company_id,)).fetchone()
         return CompanyDetail(**found[0].model_dump(), members=[CompanyMember(**dict(row)) for row in members],
-                             history=self.events(first[0], 50, area="company") if first else [])
+                             history=self.events(first[0], 50, area="company") if first else [], **self._sso_facts(company_id))
 
     def change_company(self, company_id: str, change: CompanyChange, user_id: str) -> bool:
         """An operator's change, written to the audit log of each of the company's workspaces."""
@@ -1034,6 +1054,98 @@ class Store:
                    ORDER BY audit_events.id DESC LIMIT ?""",
                 (workspace_id, before, before, area, area, -1 if limit is None else limit)).fetchall()
         return [AuditEvent(**dict(row)) for row in rows]
+
+    # ---- Single sign-on ----------------------------------------------------------------------
+
+    @staticmethod
+    def domains(connection: sqlite3.Connection, company_id: str) -> list[str]:
+        return [row[0] for row in connection.execute("SELECT domain FROM company_domains WHERE company_id=? ORDER BY domain", (company_id,))]
+
+    @staticmethod
+    def sso(connection: sqlite3.Connection, company_id: str) -> SsoConfig | None:
+        row = connection.execute("SELECT * FROM company_sso WHERE company_id=?", (company_id,)).fetchone()
+        return SsoConfig(**dict(row)) if row else None
+
+    def sso_for(self, connection: sqlite3.Connection, domain: str) -> tuple[SsoConfig, bool] | None:
+        """The single sign-on an approved domain uses, and whether its company is active."""
+        row = connection.execute("SELECT company_id, status FROM company_domains JOIN companies ON companies.id=company_id WHERE domain=?",
+                                 (domain,)).fetchone()
+        found = self.sso(connection, row["company_id"]) if row else None
+        return (found, row["status"] == "active") if found else None
+
+    def _sso_facts(self, company_id: str) -> dict:
+        """What the operator sees of it."""
+        with self.connect() as connection:
+            found = self.sso(connection, company_id)
+            return {"domains": self.domains(connection, company_id), "sso_issuer": found.issuer if found else "",
+                    "sso_required": bool(found and found.required)}
+
+    @staticmethod
+    def save_sso(connection: sqlite3.Connection, config: SsoConfig) -> None:
+        connection.execute("INSERT OR REPLACE INTO company_sso(company_id, issuer, client_id, sealed, version, role, required, proven) "
+                           "VALUES (:company_id, :issuer, :client_id, :sealed, :version, :role, :required, :proven)", config.model_dump())
+
+    @staticmethod
+    def delete_sso(connection: sqlite3.Connection, company_id: str) -> bool:
+        return connection.execute("DELETE FROM company_sso WHERE company_id=?", (company_id,)).rowcount > 0
+
+    def write_company_event(self, connection: sqlite3.Connection, company_id: str, actor: "Actor", action: str, summary: str) -> None:
+        """The same event in the audit log of each of a company's workspaces."""
+        for workspace in connection.execute("SELECT id FROM workspaces WHERE company_id=?", (company_id,)).fetchall():
+            self.write_event(connection, workspace[0], actor, action, company_id, summary)
+
+    @staticmethod
+    def domain_holder(connection: sqlite3.Connection, domain: str) -> tuple[str, str] | None:
+        """The id and name of the company a domain is approved for."""
+        row = connection.execute("SELECT id, name FROM company_domains JOIN companies ON companies.id=company_id WHERE domain=?", (domain,)).fetchone()
+        return (row[0], row[1]) if row else None
+
+    @staticmethod
+    def add_domain(connection: sqlite3.Connection, company_id: str, domain: str) -> None:
+        connection.execute("INSERT INTO company_domains VALUES (?, ?, ?)", (domain, company_id, now()))
+
+    @staticmethod
+    def delete_domain(connection: sqlite3.Connection, company_id: str, domain: str) -> bool:
+        return connection.execute("DELETE FROM company_domains WHERE company_id=? AND domain=?", (company_id, domain)).rowcount > 0
+
+    @staticmethod
+    def shorten_sessions(connection: sqlite3.Connection, domain: str, until: str, keep_email: str) -> None:
+        """Sessions of everyone at an email domain, except one address, end by a time at the latest."""
+        connection.execute("UPDATE sessions SET expires_at=? WHERE expires_at > ? AND user_id IN "
+                           "(SELECT id FROM users WHERE substr(email, instr(email, '@') + 1)=? AND email != ?)", (until, until, domain, keep_email))
+
+    @staticmethod
+    def add_sso_state(connection: sqlite3.Connection, digest: str, state: SsoState, expires_at: str) -> None:
+        connection.execute("INSERT INTO sso_states VALUES (?, ?, ?, ?)", (digest, state.company_id, state.model_dump_json(), expires_at))
+
+    @staticmethod
+    def take_sso_state(connection: sqlite3.Connection, digest: str, time: str) -> SsoState | None:
+        """The sign-in a state belongs to. It is gone afterwards, so it works once."""
+        row = connection.execute("SELECT payload, expires_at FROM sso_states WHERE digest=?", (digest,)).fetchone()
+        connection.execute("DELETE FROM sso_states WHERE digest=?", (digest,))
+        return SsoState.model_validate_json(row["payload"]) if row and row["expires_at"] > time else None
+
+    @staticmethod
+    def company_workspaces(connection: sqlite3.Connection, company_id: str, user_id: str) -> list[str]:
+        """The company's workspaces a person belongs to."""
+        return [row[0] for row in connection.execute(
+            "SELECT workspace_id FROM memberships JOIN workspaces ON workspaces.id=workspace_id WHERE company_id=? AND user_id=?", (company_id, user_id))]
+
+    @staticmethod
+    def remember_removal(connection: sqlite3.Connection, workspace_id: str, email: str) -> None:
+        """Someone removed from a company, or who left, is not added again by single sign-on. Only a hash is kept."""
+        connection.execute("INSERT OR IGNORE INTO sso_removed SELECT company_id, ? FROM workspaces WHERE id=? AND company_id IS NOT NULL",
+                           (hashlib.sha256(email.encode()).hexdigest(), workspace_id))
+
+    @staticmethod
+    def forget_removal(connection: sqlite3.Connection, workspace_id: str, email: str) -> None:
+        connection.execute("DELETE FROM sso_removed WHERE email_digest=? AND company_id=(SELECT company_id FROM workspaces WHERE id=?)",
+                           (hashlib.sha256(email.encode()).hexdigest(), workspace_id))
+
+    @staticmethod
+    def was_removed(connection: sqlite3.Connection, company_id: str, email: str) -> bool:
+        return connection.execute("SELECT 1 FROM sso_removed WHERE company_id=? AND email_digest=?",
+                                  (company_id, hashlib.sha256(email.encode()).hexdigest())).fetchone() is not None
 
     # ---- Integrations ----------------------------------------------------------------------
 

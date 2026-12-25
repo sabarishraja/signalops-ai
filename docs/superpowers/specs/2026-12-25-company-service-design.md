@@ -64,7 +64,7 @@ SignalOps sees every company that registered and can act on it. No demo stands i
 ## Limits of this design
 
 - One server and one SQLite file. That fits tens of companies, not thousands. Postgres and separate workers come after that.
-- No billing, plans, terms, single sign-on or company-wide roles yet. The operator sets limits by hand.
+- No billing, plans, terms or company-wide roles yet. Single sign-on is in `2026-12-25-sso-design.md`. The operator sets limits by hand.
 - A run in progress when the server restarts is marked failed and can be retried. Queued runs stay queued and start again
   (`2026-12-25-service-guard-design.md`).
 

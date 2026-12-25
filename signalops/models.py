@@ -588,6 +588,9 @@ class CompanyMember(Record):
 class CompanyDetail(Company):
     members: list[CompanyMember]
     history: list[AuditEvent]
+    domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.
+    sso_issuer: str = ""
+    sso_required: bool = False
 
 
 class CompanyChange(Record):
@@ -668,3 +671,44 @@ class RetentionPreview(Record):
     accounts: int
     drafts: int
     names: list[str]
+
+
+# ---- Single sign-on ----------------------------------------------------------------------------------
+
+class SsoInput(Record):
+    issuer: str = Field(min_length=9, max_length=300)
+    client_id: str = Field(min_length=1, max_length=300)
+    client_secret: str = Field(default="", max_length=500)  # Empty keeps the saved one.
+
+
+class SsoChange(Record):
+    required: bool | None = None
+    role: Literal["viewer", "member"] | None = None  # What someone new joins as.
+
+
+class DomainInput(Record):
+    domain: str = Field(min_length=3, max_length=253)
+
+
+class SsoConfig(Record):
+    """A company's identity provider. `sealed` never leaves the server."""
+
+    company_id: str
+    issuer: str
+    client_id: str
+    sealed: str
+    version: str  # Changes with every save, so a sign-in started with older settings cannot finish.
+    role: Literal["viewer", "member"]
+    required: bool
+    proven: bool  # Someone signed in with these settings.
+
+
+class SsoState(Record):
+    """A sign-in on its way to a provider. It holds no secret: see `Sso.start`."""
+
+    browser: str
+    company_id: str
+    version: str
+    token_endpoint: str
+    jwks_uri: str
+    secret_in_body: bool

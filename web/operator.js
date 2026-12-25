@@ -1,4 +1,5 @@
 import { alert, badge, button, count, empty, html, pageHead, panel, safeLink, shortDay, when } from './ui.js';
+import { domainsPanel } from './sso.js';
 
 const stages = { registered: 'Registered', product_added: 'Product added', researching: 'Researching' };
 const status = company => company.status === 'suspended' ? badge('failed','Suspended') : badge('approved','Active');
@@ -30,7 +31,8 @@ export function companiesPage(state) {
       '<td data-label="People">' + item.people + '</td><td data-label="Live runs">' + usage(item) + '</td><td data-label="Last active">' + shortDay(item.active_at) + '</td><td>' + status(item) + '</td></tr>').join('') + '</tbody></table>';
 }
 
-const changes = { 'company.suspended': 'Suspended', 'company.reactivated': 'Reactivated', 'company.limit_changed': 'Changed the monthly limit' };
+const changes = { 'company.suspended': 'Suspended', 'company.reactivated': 'Reactivated', 'company.limit_changed': 'Changed the monthly limit',
+  'company.domain_approved': 'Approved a domain', 'company.domain_removed': 'Removed a domain', 'company.sso_optional': 'Stopped requiring single sign-on' };
 
 export function companyDetailPage(state) {
   const company = state.companyDetail;
@@ -43,9 +45,9 @@ export function companyDetailPage(state) {
     (company.registered_by && !sameDomain(company) ? alert('The person who registered uses an email address at another domain. Check who they are before you raise the limit.','warning') : '') +
     '<div class="split even"><div>' + panel('Account','<div class="panel-body"><dl class="facts-grid">' + facts.map(([name,value]) => '<dt>' + name + '</dt><dd>' + value + '</dd>').join('') + '</dl></div>') +
     panel('Live runs','<form id="company-limit-form" class="panel-body stack" data-company="' + html(company.id) + '"><p><strong>' + usage(company) + '</strong> used this month, in all its workspaces.</p><div class="inline-form"><label class="field"><span>Live runs a month</span>' +
-      '<input name="run_limit" type="number" min="0" max="100000" step="1" inputmode="numeric" required value="' + company.run_limit + '"></label>' + button('Save limit',{type:'submit'}) + '</div><p class="form-error" id="company-limit-error" role="alert"></p></form>') +
+      '<input name="run_limit" type="number" min="0" max="100000" step="1" inputmode="numeric" required value="' + company.run_limit + '"></label>' + button('Save limit',{type:'submit'}) + '</div><p class="form-error" id="company-limit-error" role="alert"></p></form>') + domainsPanel(company) +
     '</div><div>' + panel('People','<ul class="people">' + company.members.map(item => '<li><div><strong>' + html(item.name || item.email) + '</strong><small class="muted">' + (item.name ? html(item.email) + ' · ' : '') +
       (item.seen_at ? 'Last seen ' + shortDay(item.seen_at) : 'Signed out') + '</small></div>' + badge('plain',item.role.replace(/^./,letter => letter.toUpperCase())) + '</li>').join('') + '</ul>') +
-    panel('Changes you made',company.history.length ? '<ul class="people">' + company.history.map(item => '<li><div><strong>' + (changes[item.action] ?? html(item.action)) + '</strong><small class="muted">' + (item.action === 'company.limit_changed' ? html(item.summary) + ' · ' : '') + when(item.at) + '</small></div></li>').join('') + '</ul>'
+    panel('Changes you made',company.history.length ? '<ul class="people">' + company.history.map(item => '<li><div><strong>' + (changes[item.action] ?? html(item.action)) + '</strong><small class="muted">' + (item.action === 'company.limit_changed' || item.action.startsWith('company.domain_') ? html(item.summary) + ' · ' : '') + when(item.at) + '</small></div></li>').join('') + '</ul>'
       : '<p class="panel-body muted fine">None yet. The company sees your changes in its audit log, as SignalOps.</p>') + '</div></div>';
 }

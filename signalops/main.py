@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, update_routes, updates
+from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
@@ -175,6 +175,7 @@ app = FastAPI(title="SignalOps AI", description="Local account research and huma
 app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
 app.include_router(update_routes.router)
+app.include_router(sso_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):

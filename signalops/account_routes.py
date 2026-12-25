@@ -24,7 +24,7 @@ from .store import LastOwner, OwnsCompany, WorkspaceBusy
 from .workflow import Workflow
 
 router = APIRouter()
-Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export", "company"]
+Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export", "company", "sso"]
 
 
 def accounts_on(request: Request) -> None:
@@ -76,7 +76,10 @@ def register(payload: RegisterInput, request: Request, background_tasks: Backgro
 
 @router.post("/api/auth/verify", dependencies=[Depends(accounts_on)])
 def verify_link(payload: TokenInput, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
-    verified = accounts_of(request).verify(payload.token, request.headers.get("user-agent", ""))
+    try:
+        verified = accounts_of(request).verify(payload.token, request.headers.get("user-agent", ""))
+    except Refused as exc:
+        raise HTTPException(400, str(exc)) from exc
     if verified is None:
         raise HTTPException(400, "This link was already used or has expired. Ask for a new one.")
     secret, registered = verified

@@ -126,6 +126,19 @@ With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.
 
 The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.
 
+### Single sign-on
+
+`oidc.py` speaks the protocol, `sso.py` holds the rules, and `sso_routes.py` the routes, which answer 404 outside service mode. Anyone can register a company and name a provider they control, so a valid ID token proves nothing on its own:
+
+- **Domains:** the address must be in a domain the operator approved for the same company (`company_domains`, one company for each domain). The operator's own address is always refused.
+- **Who sets it up:** owners of the company's first workspace (`Store.main_workspace`), because they own the company.
+- **The sign-in:** `sso_states` holds hashes and the endpoints found by discovery. The nonce and PKCE verifier come from an HttpOnly cookie. A state is deleted when it is presented, and one from another browser fails.
+- **The token:** RS256 or ES256 only, with a key from the provider's JWKS. `check_email_is_verified` explains the two exceptions: Entra ID, which sends no `email_verified`, and Google, whose one issuer covers personal accounts too.
+- **Requests** use the pinned connection from `providers.py`, follow no redirects, and end after six seconds in total.
+- **Requiring it** is checked in `Accounts.verify`, the one place an emailed link becomes a session.
+
+The design is in `docs/superpowers/specs/2026-12-25-sso-design.md`.
+
 ## Score and uncertainty
 
 The rubric awards up to 100 points. Evidence confidence describes support for an observed signal. The score is a heuristic for ordering a seller’s research queue. It has no validated interpretation as a purchase or conversion probability.
@@ -223,4 +236,4 @@ Profiles live in the `seller_profiles` table with their workspace (and, in publi
 
 Use environment variables or a project-local gitignored `.env` for credentials. Bind to loopback locally. A hosted deployment uses public mode and an explicit allowed-hosts list. URL validation and fetching block nonpublic destinations and redirects outside the allowed fetch path. Bounded reads and plain-text extraction limit untrusted page input. The UI treats excerpts and draft bodies as text. Local verification checks references, length and risky patterns before approval. A passing result still needs human source and tone review.
 
-Accounts add sign-in, roles, API keys, an audit log and data retention (see above). A larger deployment would add single sign-on, safe egress and destination policy, a durable queue, secret management, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.
+Accounts add sign-in, roles, API keys, an audit log and data retention (see above). A larger deployment would add SCIM, safe egress and destination policy, a durable queue, secret management, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.

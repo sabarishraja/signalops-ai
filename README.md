@@ -165,7 +165,19 @@ Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a servi
 - **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (100), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
 - **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running. Waiting runs survive a server restart. Suspending a company cancels its waiting runs and returns them, and its running ones stop at the next stage.
 - **Live research needs sources.** Without `TAVILY_API_KEY`, customers should paste page links: a bare domain finds little.
-- **Not included yet:** billing, terms and single sign-on.
+- **Not included yet:** billing and terms.
+
+### Single sign-on
+
+A registered company can sign in through its own OpenID Connect provider. SignalOps uses standard discovery, which Okta, Entra ID and Google Workspace publish. So far it has been tested only against a simulated provider, not against those three.
+
+1. **The operator approves the company's email domain** in the console, after checking that the company owns it. Until then single sign-on stays off. A domain belongs to one company, and mailbox domains such as `gmail.com` are refused.
+2. **An owner of the company's first workspace** adds a web application at the provider with the redirect address shown in **Settings → Single sign-on**, then saves the issuer, client ID and client secret. The server needs `SIGNALOPS_SECRET_KEY` to store the secret.
+3. **People enter their work email** on the sign-in page and choose **Continue with single sign-on**. Someone new joins the first workspace as a viewer, or as a member if the owner chose that. Someone who was removed is not added again until an owner invites them.
+
+- **Issuers:** `https://yourcompany.okta.com` for Okta, `https://login.microsoftonline.com/<tenant id>/v2.0` for Entra ID, `https://accounts.google.com` for Google Workspace. In Entra ID, add the optional `email` claim to the ID token.
+- **Requiring it:** after one successful sign-in, the owner can turn off emailed links for the approved domains. If the provider stops working, the operator can turn them on again from the console.
+- **Sessions** from single sign-on last 24 hours. Turning someone off at the provider therefore takes up to a day. Removing them on the **Team** page is immediate.
 
 ## Ask an assistant: MCP server
 
@@ -222,7 +234,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
 | `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, email updates and data retention, 60 by default |
-| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
+| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token, and companies' single sign-on secrets. Without it, only the variables above are used |
 | `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
 | `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
 | `SIGNALOPS_BASE_URL` | The server's own https address, used in emailed links. Required |
@@ -336,6 +348,6 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
 - **Generated profiles:** a profile reflects only what the website says, and it can only use the fifteen known signal types. Review it before running a campaign.
-- **Not built yet:** Google sign-in, single sign-on, billing, and sending. Sending is deliberately left to your sequencer.
+- **Not built yet:** Google sign-in for everyone, SAML, SCIM, billing, and sending. Sending is deliberately left to your sequencer.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.
