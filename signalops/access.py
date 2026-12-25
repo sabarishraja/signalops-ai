@@ -22,7 +22,9 @@ WORKSPACE_HEADER = "x-signalops-workspace"
 WORKSPACE_COOKIE = "signalops_workspace"
 SESSION_COOKIE = "signalops_session"
 # Routes that answer without a session on a private server.
-OPEN_PATHS = frozenset({"/api/health", "/api/public", "/api/session", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"})
+OPEN_PATHS = frozenset({"/api/health", "/api/public", "/api/session", "/api/auth/register", "/api/auth/request",
+                        "/api/auth/verify", "/api/auth/signout", "/api/auth/sso/lookup", "/api/auth/sso/start",
+                        "/api/auth/sso/callback"})
 READ = ("GET", "HEAD", "OPTIONS")
 VIEWER_MAY = "/api/drafts/{draft_id}/feedback"  # The one change a viewer may make to a workspace.
 LOG = logging.getLogger("signalops.access")
@@ -70,6 +72,8 @@ def _identify(request: Request) -> Identity | None:
         if found is None:
             raise HTTPException(401, "This API key is not valid. An owner can make a new one on the Team page.")
         key, workspace_id = found
+        if store.is_suspended(workspace_id):
+            raise HTTPException(403, "This company's access to SignalOps is suspended.")
         return Identity({workspace_id: key.role}, ("key", key.id, key.name))
     cookie = request.cookies.get(SESSION_COOKIE)
     if not cookie:
@@ -136,6 +140,9 @@ def gate(request: Request) -> None:
     are in `require_role`, which this calls for every change under /api/workspaces/{workspace_id}.
     """
     path = request.url.path
+    if path.startswith("/api/operator/") and not is_operator(request):  # First: closed in every mode but service.
+        signed_out = accounts_config(request).enabled and identity(request) is None
+        raise HTTPException(401 if signed_out else 403, "Sign in to use SignalOps." if signed_out else "Only the operator of this service can do that.")
     if not accounts_config(request).enabled or not path.startswith("/api/") or path in OPEN_PATHS:
         return
     who = identity(request)
@@ -143,6 +150,8 @@ def gate(request: Request) -> None:
         if config_of(request).enabled:
             return  # The anonymous demo.
         raise HTTPException(401, "Sign in to use SignalOps.")
+    if path.startswith("/api/operator/"):
+        return
     if path == "/api/me" or path.startswith(("/api/me/", "/api/invitations/")):
         person(request)
         return
@@ -157,6 +166,12 @@ def gate(request: Request) -> None:
             raise HTTPException(403, "Only a member or an owner can create a workspace.")
     else:
         scope_of(request)
+
+
+def is_operator(request: Request) -> bool:
+    """The signed-in person who runs this service for other companies."""
+    who, config = identity(request), accounts_config(request)
+    return config.companies and who is not None and who.user is not None and who.user.email == config.owner_email
 
 
 def person(request: Request) -> User:
@@ -255,8 +270,13 @@ def allowance(request: Request) -> tuple[str, int] | None:
     return "customer:" + owner, accounts_config(request).daily_runs
 
 
+@dataclass
+class Charge:
+    keep: bool = False  # Set when money was spent although the action failed.
+
+
 @contextmanager
-def paid_action(request: Request, workflow: Workflow, live: bool = True, queued: bool = False) -> Iterator[None]:
+def paid_action(request: Request, workflow: Workflow, live: bool = True, queued: bool = False) -> Iterator[Charge]:
     """Live actions spend search and model credits, so public mode limits them.
 
     A run is reserved atomically before the action and refunded if the action fails, so parallel requests cannot
@@ -268,15 +288,18 @@ def paid_action(request: Request, workflow: Workflow, live: bool = True, queued:
     monthly = live and not queued
     with workflow.store.connect(write=True) as connection:
         if monthly:
-            workflow.spend(connection, workspace_id)
+            day = workflow.spend(connection, workspace_id)
         if share:
             public.reserve(connection, config_of(request), *share)
+    charge = Charge()
     try:
-        yield
+        yield charge
     except BaseException:
+        if charge.keep:
+            raise
         with workflow.store.connect(write=True) as connection:
             if monthly:
-                workflow.store.return_live_run(connection, workspace_id)
+                workflow.store.return_live_run(connection, workspace_id, day)
             if share:
                 public.refund(connection, share[0])
         raise

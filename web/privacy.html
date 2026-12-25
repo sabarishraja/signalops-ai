@@ -41,37 +41,43 @@
     <section class="wash">
       <div class="wrap prose">
         <h2>If you sign in</h2>
-        <ul><li><strong>You:</strong> your email address, the name you choose, and when and in which browser you signed in.</li><li><strong>Your work:</strong> everything in your workspaces, until you or another owner delete it.</li><li><strong>What you did:</strong> each workspace keeps an audit log that its owners can read.</li></ul>
+        <ul><li><strong>You:</strong> your email address, the name you choose, and when and in which browser you signed in.</li><li><strong>Your work:</strong> everything in your workspaces, until you or another owner delete it, or until it reaches the age an owner chose.</li><li><strong>What you did:</strong> each workspace keeps an audit log that its owners can read.</li><li><strong>Emails we send you:</strong> sign-in links, invitations, notices about your drafts and one note when your first research run finishes. A weekly summary comes only if you turn it on, and each one has a link that stops it.</li></ul>
       </div>
     </section>
     <section>
       <div class="wrap prose">
-        <h2>Who else receives data</h2>
-        <ul><li><strong>Fly.io</strong> hosts the site, in the United States.</li><li><strong>Tavily</strong> receives company names, domains and search words, when live search is on.</li><li><strong>OpenAI</strong> receives text from public pages, your seller profile and drafts, when a model is on.</li><li><strong>An email provider</strong> receives your address to deliver sign-in links, invitations and notices about your drafts.</li><li><strong>Nobody else.</strong> There are no ads, no analytics and no data sales.</li></ul>
+        <h2>If your company registers</h2>
+        <ul><li><strong>What we ask for:</strong> your company’s name and website, your name and your work email. Nothing is created until you open the emailed link.</li><li><strong>If it uses single sign-on:</strong> your company’s sign-in provider sends us your work email address and name. After someone is removed, we keep a scrambled code of their address, so single sign-on does not add them again.</li><li><strong>What the operator’s console shows:</strong> your company, the people in it with their roles and when they were last active, how many workspaces, campaigns and accounts you have, and how many live runs you used.</li><li><strong>What it does not show:</strong> the companies you research, your drafts, sources, feedback or saved tokens. Like any hosted service, whoever runs the server could reach the database itself.</li></ul>
       </div>
     </section>
     <section class="wash">
       <div class="wrap prose">
-        <h2>Cookies</h2>
-        <p>Two, both needed for the app to work. <code>signalops_session</code> keeps you signed in for 30 days. <code>signalops_workspace</code> remembers which workspace you had open. Neither tracks you on other sites.</p>
+        <h2>Who else receives data</h2>
+        <ul><li><strong>Fly.io</strong> hosts the site, in the United States.</li><li><strong>Tavily</strong> receives company names, domains and search words, when live search is on.</li><li><strong>OpenAI</strong> receives text from public pages, your seller profile and drafts, when a model is on.</li><li><strong>An email provider</strong> receives your address to deliver sign-in links, invitations, notices about your drafts and the summaries described above. A summary contains company names and counts, not drafts or page text.</li><li><strong>Nobody else.</strong> There are no ads, no analytics and no data sales.</li></ul>
       </div>
     </section>
     <section>
+      <div class="wrap prose">
+        <h2>Cookies</h2>
+        <p>Three, all needed for the app to work. <code>signalops_session</code> keeps you signed in for 30 days. <code>signalops_workspace</code> remembers which workspace you had open. <code>signalops_sso</code> lasts up to 10 minutes, while you sign in through your company. None of them tracks you on other sites.</p>
+      </div>
+    </section>
+    <section class="wash">
       <div class="wrap prose">
         <h2>The companies you research</h2>
         <p>SignalOps stores short quotes from public web pages, with their links and dates. It suggests job titles to contact. It does not look up people, guess email addresses or buy contact lists.</p>
       </div>
     </section>
-    <section class="wash">
-      <div class="wrap prose">
-        <h2>Delete your data</h2>
-        <p>Open <strong>Your account</strong> and choose <strong>Delete account</strong>. That removes your sign-in and every workspace only you belong to. Shared workspaces stay with the other people in them, and their audit log then shows you as a former member. Backups made earlier can hold a copy until they are removed.</p><p>An owner can download everything in a workspace from <strong>Settings</strong>.</p>
-      </div>
-    </section>
     <section>
       <div class="wrap prose">
+        <h2>Delete your data</h2>
+        <p>Open <strong>Your account</strong> and choose <strong>Delete account</strong>. That removes your sign-in and every workspace only you belong to. Shared workspaces stay with the other people in them, and their audit log then shows you as a former member. If your company closes with it, SignalOps keeps scrambled codes made from its website, your email address and the address it was registered with, with the month and how many live runs were left, so that registering again does not start a new monthly allowance. If the company goes on without the person who registered it, the same is kept about them. These codes are deleted when the month ends. If the company was suspended, scrambled codes of those email addresses are kept for a year, so that registering again does not lift the suspension. Backups made earlier can hold a copy until they are removed.</p><p>An owner can download everything in a workspace from <strong>Settings</strong>.</p><p>An owner can also choose there how long campaigns are kept: forever, which is the default, or 30, 90, 180 or 365 days without activity. After that, a daily job deletes the campaign with its companies, sources, drafts, runs and feedback. Runs, edits, approvals and feedback count as activity, and a campaign on a watch schedule always counts as active. The audit log stays, including the names of deleted campaigns and of companies whose drafts were changed. Seller profiles and monthly run counts stay too.</p>
+      </div>
+    </section>
+    <section class="wash">
+      <div class="wrap prose">
         <h2>Questions</h2>
-        <p>Ask in a <a href="https://github.com/sabarishraja/signalops-ai/issues">GitHub issue</a>. Issues are public, so leave personal details out. Last updated December 24, 2026.</p>
+        <p>Ask in a <a href="https://github.com/sabarishraja/signalops-ai/issues">GitHub issue</a>. Issues are public, so leave personal details out. Last updated December 25, 2026.</p>
       </div>
     </section>
   </main>

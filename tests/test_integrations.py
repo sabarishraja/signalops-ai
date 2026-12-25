@@ -27,6 +27,7 @@ def setup(tmp_path, monkeypatch):
         monkeypatch.setattr(notify.httpx, "post", recorder)
         # No DNS in tests: check the URL's form (literal addresses, blocked suffixes) without resolving it.
         monkeypatch.setattr(integrations, "resolve_public_url", parse_public_url)
+        monkeypatch.setattr(notify, "post_public", lambda url, raw, headers, timeout: recorder(url, content=raw, headers=headers, timeout=timeout).status_code)
         monkeypatch.delenv("SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS", raising=False)
         from signalops.main import app
 

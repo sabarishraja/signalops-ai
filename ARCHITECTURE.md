@@ -110,6 +110,37 @@ Sign-in links, session ids and API keys are random values stored only as SHA-256
 
 `audit_events` is append-only as far as the app is concerned: deleting a workspace deletes its log, and deleting an account replaces that person's address in it. Draft changes write their event in the same transaction. Names are looked up when the log is read, so the log keeps no name of its own.
 
+### Companies and the operator
+
+With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.company_id` names the customer, and a new workspace joins the company of the one it was made from.
+
+- **Registration** stores the answers beside a hashed sign-in link. Using the link creates the company, its first workspace and its owner in one transaction, so an address nobody controls registers nothing.
+- **Isolation** is the workspace scope as before. Company workspaces also lose the built-in seller profiles, and sample campaigns are refused.
+- **Company owners** are the owners of the company's first (main) workspace. They own every workspace of it, only they can create another, and losing that place loses the rest. The main workspace cannot be deleted by itself, and its last owner cannot delete their account while others use any of the company's workspaces. Removing or demoting an owner also deletes the invitations they sent or hold.
+- **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run. The same transaction cancels the company's queued runs, returns them to the day and month in `runs.charged_on`, and sets `cancellation_requested` on running ones.
+- **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back. When an account is deleted, `closed_allowances` keeps salted hashes of the company's domain and addresses with the live runs left that month, and a new registration that matches starts with no more than that.
+- **Daily cap:** `Workflow.spend` also counts each live run in one `usage` row for the whole server, in the same transaction, and raises `ServiceFull` at `SIGNALOPS_SERVICE_DAILY_RUNS`. `return_live_run` undoes both counts.
+- **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
+- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. A retry joins the end (`runs.place`). Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
+- **Coming from the demo:** a visitor's workspace has no row in `workspaces`. `delete_left_visitors` deletes what such workspaces made once it is a day old, so switching a server from demo to service leaves nothing behind.
+- **Webhooks** saved in the app are resolved and checked again before each delivery, and the connection goes only to the address that was checked. A delivery reads the status, never the body, and is cut off after five seconds. Deliveries wait in at most eight threads, so slow ones leave the rest of the server alone.
+- **Slow servers:** `open_connection` in `providers.py` closes the socket at a deadline. Pages, webhooks and identity providers all use it, because a socket's own timeout restarts with every byte.
+
+The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.
+
+### Single sign-on
+
+`oidc.py` speaks the protocol, `sso.py` holds the rules, and `sso_routes.py` the routes, which answer 404 outside service mode. Anyone can register a company and name a provider they control, so a valid ID token proves nothing on its own:
+
+- **Domains:** the address must be in a domain the operator approved for the same company (`company_domains`, one company for each domain). The operator's own address is always refused.
+- **Who sets it up:** owners of the company's first workspace (`Store.main_workspace`), because they own the company.
+- **The sign-in:** `sso_states` holds hashes and the endpoints found by discovery. The nonce and PKCE verifier come from an HttpOnly cookie. A state is deleted when it is presented, and one from another browser fails.
+- **The token:** RS256 or ES256 only, with a key from the provider's JWKS. `check_email_is_verified` explains the two exceptions: Entra ID, which sends no `email_verified`, and Google, whose one issuer covers personal accounts too.
+- **Requests** use the pinned connection from `providers.py`, follow no redirects, and end after six seconds in total.
+- **Requiring it** is checked in `Accounts.verify`, the one place an emailed link becomes a session. While the company is suspended, someone who also belongs to an active company may use a link, for a 24-hour session.
+
+The design is in `docs/superpowers/specs/2026-12-25-sso-design.md`.
+
 ## Score and uncertainty
 
 The rubric awards up to 100 points. Evidence confidence describes support for an observed signal. The score is a heuristic for ordering a seller’s research queue. It has no validated interpretation as a purchase or conversion probability.
@@ -129,7 +160,7 @@ High priority starts at 75 and medium at 50. Unknown or unsupported criteria red
 
 The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 1,500,000 bytes (`MAX_BYTES`). The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
 
-The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
+The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered, except that a server for companies keeps its queue. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
 
 ## Accuracy evals and integrations
 
@@ -164,6 +195,17 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 `signalops/monitor.py` keeps a memory on each account: every evidence id each signal has cited (`signal_history`) and when the first check happened (`baseline_at`). The Buying Signal Detection stage calls `diff`, which returns alerts for new signal types and new sources and updates that memory. Alerts are written in the same transaction as the account, with ids derived from the run, account, signal and kind, so a retried stage cannot duplicate them. A `watches` table holds each watched campaign's interval and next check. The server ticks every minute, queues due watches through the normal `enqueue` path, and runs them in worker threads. A watch whose campaign is already running moves to its next interval. A full site waits for the next tick. Both tables cascade when a campaign is deleted, so public-mode cleanup covers them. After a run, alerts go to the operator's webhook as one `signals.new` event.
 
+### Email updates and data retention
+
+With accounts on, the same loop starts `upkeep` after each tick, in a thread of its own and never two at once, so a slow mail server delays neither checks nor runs.
+
+- **`signalops/updates.py`** sends one email after a person's first run in a workspace (`first_runs`) and a weekly digest to people who turned it on (`digests`, where a row means on). Each email is claimed in a transaction that also reads the person's current `store.roles`, so removed members and suspended companies get nothing. It is sent after the commit, so a crash can lose an email but not repeat it. A digest the mail server refused is covered by the next one.
+- **Names in emails** are normalised and passed through `mailer.safe_name`. Page text never goes into an email.
+- **Unsubscribing** uses a random token for each digest, stored hashed in `unsubscribe_links`. `GET /unsubscribe` only asks, and `POST` acts. The digest carries the same address in `List-Unsubscribe` for one-click buttons in mail apps.
+- **`signalops/retention.py`** deletes campaigns that have been unused for `workspaces.keep_days`. `workspaces.retention_at` holds the next daily pass and starts 24 hours after the setting changes. Each campaign goes in its own transaction, which checks the setting, the last activity (`Store._last_used`) and the workspace's active runs again, and writes the counts to the audit log.
+
+The design is in `docs/superpowers/specs/2026-12-25-email-updates-retention-design.md`.
+
 ## Live run budget
 
 Each workspace has an optional monthly limit on live runs, counted in `live_usage`. `Workflow.enqueue` takes a run in the transaction that queues it, so runs by people, API keys and the monitoring schedule share one check, and two at once cannot both take the last. Imports and profile building take one through `paid_action` and return it if they fail. A scheduled check over the limit moves to its next interval and records `skipped_at`.
@@ -196,4 +238,4 @@ Profiles live in the `seller_profiles` table with their workspace (and, in publi
 
 Use environment variables or a project-local gitignored `.env` for credentials. Bind to loopback locally. A hosted deployment uses public mode and an explicit allowed-hosts list. URL validation and fetching block nonpublic destinations and redirects outside the allowed fetch path. Bounded reads and plain-text extraction limit untrusted page input. The UI treats excerpts and draft bodies as text. Local verification checks references, length and risky patterns before approval. A passing result still needs human source and tone review.
 
-Accounts add sign-in, roles, API keys and an audit log (see above). A larger deployment would add single sign-on, safe egress and destination policy, a durable queue, secret management, explicit retention, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.
+Accounts add sign-in, roles, API keys, an audit log and data retention (see above). A larger deployment would add SCIM, safe egress and destination policy, a durable queue, secret management, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.

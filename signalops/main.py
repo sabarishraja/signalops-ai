@@ -3,15 +3,19 @@
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from html import escape
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from anyio import CapacityLimiter, to_thread
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -20,9 +24,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, profiles, public, report
+from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
 from .access import (
-    accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
+    accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
 )
 from .account_routes import accounts_on, draft_label
@@ -30,17 +34,21 @@ from .accounts import Accounts, AccountsConfig
 from .export import EXPORT_FIELDS, SEQUENCER_FIELDS, csv_file, sequencer_row, slug
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
-    Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit,
+    ProductInput, Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit,
     Feedback, FeedbackInput, ImportInput, IntegrationsInput, ResetResult, ReviewAccount, Run, SellerEdit, SellerProfile,
     SellerRequest, Settings, Watch, WatchInput, Workspace, WorkspaceInput, now,
 )
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
-from .store import DEFAULT_WORKSPACE, Actor, Store, WorkspaceBusy
-from .workflow import HUMAN, BudgetReached, SiteBusy, Workflow, WorkflowConflict
+from .store import DEFAULT_WORKSPACE, Actor, MainWorkspace, Store, WorkspaceBusy
+from .workflow import HUMAN, BudgetReached, ServiceFull, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
+FREE_FAILURES = 3  # Failed model calls a day that a company, or a workspace without one, is not charged for.
+WEBHOOK_TESTS = 30  # A day, counted the same way.
+DELIVERIES = 8  # Threads that wait for customers' webhooks and HubSpot, so slow ones cannot take every thread.
+MAX_PROFILES = 20  # Written by hand, in one workspace.
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 load_dotenv(ROOT / ".env")  # Before anything reads the environment, including the allowed-hosts middleware below.
@@ -55,7 +63,7 @@ class Metrics(TypedDict):
     drafts_awaiting_review: int
 
 
-def load_workflow(max_concurrent: int = 1) -> Workflow:
+def load_workflow(max_concurrent: int = 1, keep_queued: bool = False) -> Workflow:
     load_dotenv(ROOT / ".env")
     database = Path(os.environ.get("SIGNALOPS_DB") or ROOT / "data" / "signalops.sqlite3")
     seller_dir = os.getenv("SIGNALOPS_SELLER_DIR")
@@ -64,7 +72,7 @@ def load_workflow(max_concurrent: int = 1) -> Workflow:
     base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     model = OpenAIClassifier(base, key, model_name) if key and model_name else None
     store = Store(database)
-    store.initialize()
+    store.initialize(keep_queued)
     sellers = load_sellers(Path(seller_dir) if seller_dir else None)
     return Workflow(store, sellers, LiveResearch(os.getenv("TAVILY_API_KEY"), model, sellers), model, max_concurrent)
 
@@ -94,25 +102,33 @@ def seed_demo(workflow: Workflow, replace: bool = False) -> ResetResult:
 async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
-    accounts_config = AccountsConfig.from_env()
-    workflow = load_workflow(config.max_concurrent)
+    people = AccountsConfig.from_env()
+    workflow = load_workflow(config.max_concurrent, keep_queued=people.companies)
     app.state.public = config
     app.state.workflow = workflow
-    app.state.accounts = Accounts(workflow.store, accounts_config)
+    app.state.accounts = Accounts(workflow.store, people)
+    workflow.queueing = people.companies
+    if people.companies:
+        workflow.max_concurrent = public._number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3)
+        workflow.daily_limit = people.service_daily
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
     integrations = Integrations(workflow.store, config.enabled)
     app.state.integrations = integrations
+    app.state.deliveries = CapacityLimiter(DELIVERIES)
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
     app.state.crm = integrations.env_hubspot
     if not config.enabled:
         workflow.on_alerts = lambda campaign, alerts: deliver_alerts(
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
-    if not any(item.is_sample for item in workflow.store.campaigns()):
+    if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
-    tasks = [asyncio.create_task(watch_loop(workflow))]
+    tasks = [asyncio.create_task(watch_loop(workflow, app.state.accounts))]
     if config.enabled:
         tasks.append(asyncio.create_task(clean_daily(workflow)))
+    if people.companies:  # Runs that were waiting when the server stopped. They were charged when they were queued.
+        tasks += [asyncio.create_task(asyncio.to_thread(workflow.drain)) for _ in range(workflow.max_concurrent)]
     yield
+    workflow.stopping = True
     for task in tasks:
         task.cancel()
 
@@ -125,18 +141,34 @@ def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Ca
     hook.send(notify.alerts_event(campaign.name, alerts, accounts, workflow.store.workspace(campaign.workspace_id)))
 
 
-async def watch_loop(workflow: Workflow) -> None:
-    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts."""
+def upkeep(accounts: Accounts) -> None:
+    """What demo visitors left, data retention, then email updates. The last two handle their own failures."""
+    if not accounts.config.public:  # The public demo cleans up by itself, and restores its sample.
+        try:
+            accounts.store.delete_left_visitors(*public.visitor_cutoffs())
+        except Exception as exc:  # Tried again on the next tick.
+            logging.getLogger("signalops.public").error("Cleanup failed (%s).", type(exc).__name__)
+    retention.tick(accounts.store)
+    updates.tick(accounts)
+
+
+async def watch_loop(workflow: Workflow, accounts: Accounts | None = None) -> None:
+    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts. With
+    accounts on, upkeep gets a thread of its own, one at a time, so a slow mail server holds up nothing else."""
+    chores: asyncio.Task | None = None
     running: set[asyncio.Task] = set()  # Holds references so finished runs are not garbage-collected early.
     while True:
         await asyncio.sleep(monitor.tick_seconds())
         try:
+            await asyncio.to_thread(workflow.store.forget_allowances)
             for run_id in await asyncio.to_thread(monitor.tick, workflow):
                 task = asyncio.create_task(asyncio.to_thread(workflow.execute, run_id))
                 running.add(task)
                 task.add_done_callback(running.discard)
         except Exception as exc:  # A failed tick is retried on the next one; it must not stop the server.
             logging.getLogger("signalops.monitor").error("Monitoring tick failed (%s).", type(exc).__name__)
+        if accounts and accounts.config.enabled and (chores is None or chores.done()):
+            chores = asyncio.create_task(asyncio.to_thread(upkeep, accounts))
 
 
 async def clean_daily(workflow: Workflow) -> None:
@@ -152,6 +184,9 @@ async def clean_daily(workflow: Workflow) -> None:
 app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan,
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
+app.include_router(operator_routes.router)
+app.include_router(update_routes.router)
+app.include_router(sso_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -209,8 +244,9 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 
 @app.exception_handler(BudgetReached)
+@app.exception_handler(ServiceFull)
 @app.exception_handler(LimitExceeded)
-async def limit_error(request: Request, exc: LimitExceeded | BudgetReached):
+async def limit_error(request: Request, exc: LimitExceeded | BudgetReached | ServiceFull):
     return JSONResponse({"detail": str(exc)}, status_code=429)
 
 
@@ -235,11 +271,14 @@ def create_workspace(payload: WorkspaceInput, request: Request, workflow: Workfl
     if not may_create_workspace(request):
         raise HTTPException(403, "The public demo gives each visitor one workspace. Sign in or self-host SignalOps for client workspaces.")
     who = identity(request)
-    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None)
+    company = workflow.store.workspace_company(scope_of(request).workspace_id) if who and who.roles else None  # The one they work in now.
+    if company and not workflow.store.owns_company(scope_of(request).workspace_id, person(request).id):
+        raise HTTPException(403, "Only an owner of your company's main workspace can create another one.")
+    created = workflow.store.create_workspace(payload.name, MAX_WORKSPACES, person(request).id if who else None, company)
     if created is None:
         raise HTTPException(409, f"SignalOps keeps up to {MAX_WORKSPACES} workspaces. Delete one you no longer need.")
     record(request, "workspace.created", created.id, created.name, created.id)
-    return created
+    return (workflow.store.workspace(created.id) or created).model_copy(update={"role": created.role})
 
 
 @app.patch("/api/workspaces/{workspace_id}")
@@ -308,6 +347,8 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
         raise HTTPException(409, "The default workspace can be renamed but not deleted.")
     try:
         deleted = workflow.store.delete_workspace(workspace_id)
+    except MainWorkspace as exc:
+        raise HTTPException(409, "This is your company's main workspace, so it stays. To close your account, open Your account and choose Delete account.") from exc
     except WorkspaceBusy as exc:
         raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
     if not deleted:
@@ -345,15 +386,41 @@ def settings(request: Request, workflow: Workflow = Depends(current)) -> Setting
             "max_accounts": 12, "max_sources_per_account": MAX_SOURCES, "concurrent_accounts": WORKERS,
             "request_timeout_seconds": HTTP_TIMEOUT, "max_response_bytes": MAX_BYTES, "max_provider_attempts": 2,
         },
-        products=workflow.sellers["kong"].products,
+        products=[] if is_customer(request, workflow) else workflow.sellers["kong"].products,
         sellers=visible_sellers(request, workflow),
         signal_types=signal_types(),
     )
 
 
+def is_customer(request: Request, workflow: Workflow) -> bool:
+    """The current workspace belongs to a company that registered: no built-in profiles, and no sample data."""
+    return workflow.store.workspace_company(scope_of(request).workspace_id) is not None
+
+
 def visible_sellers(request: Request, workflow: Workflow) -> list[SellerProfile]:
-    """Built-in profiles plus the current workspace's generated ones."""
-    return [*workflow.sellers.values(), *workflow.store.seller_profiles(scope_of(request).workspace_id)]
+    """The current workspace's own profiles, after the built-in ones unless it is a customer's."""
+    built_in = [] if is_customer(request, workflow) else workflow.sellers.values()
+    return [*built_in, *workflow.store.seller_profiles(scope_of(request).workspace_id)]
+
+
+@app.post("/api/sellers", status_code=201)
+def write_seller(payload: ProductInput, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
+    """A profile from a person's own answers. It needs no model and costs nothing."""
+    scope = scope_of(request)
+    if len(workflow.store.seller_profiles(scope.workspace_id)) >= MAX_PROFILES:
+        raise HTTPException(409, f"A workspace keeps up to {MAX_PROFILES} profiles. Delete one you no longer need.")
+    try:
+        profile = profiles.written_profile(payload)
+    except profiles.EditRejected as exc:
+        raise HTTPException(422, str(exc)) from exc
+    workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
+    record(request, "profile.created", profile.id, profile.name)
+    return profile
+
+
+def account_key(workflow: Workflow, workspace_id: str) -> str:
+    """What daily counts belong to. A company can make new workspaces all day."""
+    return workflow.store.workspace_company(workspace_id) or workspace_id
 
 
 @app.post("/api/sellers/generate", status_code=201)
@@ -361,10 +428,14 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
     if workflow.model is None:
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
     scope = scope_of(request)
-    with paid_action(request, workflow):
+    with paid_action(request, workflow) as charge:
         try:
             profile = profiles.generate_profile(payload.website, workflow.model)
+        except profiles.NoProducts:
+            charge.keep = True  # The model answered, so the run was used.
+            raise
         except profiles.ModelUnavailable as exc:
+            charge.keep = not workflow.store.count_once_more("model-failed:" + account_key(workflow, scope.workspace_id), FREE_FAILURES)
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     record(request, "profile.created", profile.id, profile.name)
@@ -419,6 +490,8 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
     validate_inputs(payload.companies, payload.urls)
     if payload.seller_profile not in {item.id for item in visible_sellers(request, workflow)}:
         raise HTTPException(422, "Unknown seller profile.")
+    if payload.mode == "demo" and is_customer(request, workflow):
+        raise HTTPException(422, "Sample data is not available here. Choose live research.")
     if payload.mode == "live":
         workflow.live.require_discovery_input(payload)
     config = config_of(request)
@@ -451,7 +524,8 @@ def import_accounts(
         raise HTTPException(403, "The sample is shared by every visitor. Create your own campaign to add companies.")
     if not payload.companies and not payload.urls:
         raise HTTPException(422, "Provide at least one company or URL.")
-    with paid_action(request, workflow, target.mode == "live"), workflow.store.connect(write=True) as connection:
+
+    def merged(connection: sqlite3.Connection) -> Campaign:
         campaign = workflow.store.read_campaign(connection, campaign_id)
         if campaign is None:
             raise HTTPException(404, "Campaign was not found.")
@@ -463,9 +537,18 @@ def import_accounts(
             raise HTTPException(422, "A campaign supports up to 20 company entries and 20 source URLs.")
         campaign.companies = companies
         campaign.urls = urls
+        return campaign
+
+    with paid_action(request, workflow, target.mode == "live") as charge:
+        with workflow.store.connect() as connection:
+            campaign = merged(connection)
+        # Searching can take a while, and nobody else can save anything during a write transaction, so it comes first.
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
-        workflow.persist_candidates(connection, campaign, candidates)
-        workflow.store.write_campaign(connection, campaign)
+        charge.keep = True  # The searches are spent, even if another import filled the campaign meanwhile.
+        with workflow.store.connect(write=True) as connection:
+            campaign = merged(connection)
+            workflow.persist_candidates(connection, campaign, candidates)
+            workflow.store.write_campaign(connection, campaign)
     record(request, "campaign.sources_added", campaign_id, campaign.name)
     return workflow.store.accounts(campaign_id, within=visible_ids(request, workflow))
 
@@ -480,6 +563,9 @@ def run_campaign(
             run = workflow.enqueue(campaign_id)
         except KeyError as exc:
             raise HTTPException(404, "Campaign was not found.") from exc
+    who = identity(request)
+    if who and who.user:
+        updates.note_run(workflow.store, who.user.id, campaign.workspace_id, run.id)
     record(request, "campaign.run", campaign_id, campaign.name)
     background_tasks.add_task(workflow.execute, run.id)
     return run
@@ -528,7 +614,7 @@ def alerts(request: Request, campaign_id: str | None = None, unread: bool = Fals
     visible = visible_ids(request, workflow)
     if campaign_id and campaign_id not in visible:
         return []
-    return [item for item in workflow.store.alerts(campaign_id, unread, limit=1000) if item.campaign_id in visible][:200]
+    return [item for item in workflow.store.alerts(campaign_id, unread, within=visible)]
 
 
 @app.post("/api/alerts/read")
@@ -742,12 +828,12 @@ def approve_draft(
         account = workflow.store.account(draft.account_id)
         if account:
             workspace = workflow.store.workspace(workspace_id)
-            background_tasks.add_task(hook.send, notify.draft_event(account, draft, workspace))
+            background_tasks.add_task(deliver, request.app.state.deliveries, hook.send, notify.draft_event(account, draft, workspace))
     hubspot = integrations_of(request).hubspot(workspace_id)
     if hubspot and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account and account.mode == "live":
-            background_tasks.add_task(background_crm, hubspot, workflow, account, draft,
+            background_tasks.add_task(deliver, request.app.state.deliveries, background_crm, hubspot, workflow, account, draft,
                                       hubspot is integrations_of(request).env_hubspot)
     return draft
 
@@ -818,12 +904,24 @@ def crm_syncs(account_id: str, request: Request, workflow: Workflow = Depends(cu
     return workflow.store.crm_syncs(account_id)
 
 
-@app.post("/api/integrations/webhook/test")
-def test_webhook(request: Request) -> dict[str, bool]:
-    hook = integrations_of(request).webhook(scope_of(request).workspace_id)
+async def deliver(limiter: CapacityLimiter, send: Callable[..., Any], *values: Any) -> Any:
+    """Call an outside service in one of a few threads. Waiting for a turn holds no thread."""
+    return await to_thread.run_sync(partial(send, *values), limiter=limiter)
+
+
+def webhook_to_test(request: Request, workflow: Workflow = Depends(current)) -> notify.Webhook:
+    workspace_id = scope_of(request).workspace_id
+    hook = integrations_of(request).webhook(workspace_id)
     if hook is None:
         raise HTTPException(404, "No webhook is configured for this workspace. Add one in Settings.")
-    return {"delivered": hook.send({"event": "test", "at": now()})}
+    if not workflow.store.count_once_more("webhook-test:" + account_key(workflow, workspace_id), WEBHOOK_TESTS):
+        raise HTTPException(429, f"The webhook was tested {WEBHOOK_TESTS} times today. Try again tomorrow.")
+    return hook
+
+
+@app.post("/api/integrations/webhook/test")
+async def test_webhook(request: Request, hook: notify.Webhook = Depends(webhook_to_test)) -> dict[str, bool]:
+    return {"delivered": await deliver(request.app.state.deliveries, hook.send, {"event": "test", "at": now()})}
 
 
 @app.post("/api/drafts/{draft_id}/regenerate")
@@ -913,8 +1011,11 @@ def fixture_evidence(evidence_id: str, request: Request, workflow: Workflow = De
 
 
 @app.get("/", include_in_schema=False)
-def home() -> FileResponse:
-    return FileResponse(WEB / "home.html", headers={"Cache-Control": "no-cache"})
+def home(request: Request) -> HTMLResponse:
+    """One page, two offers: registering where companies can, the demo elsewhere. The other one's blocks are cut."""
+    other = "demo" if accounts_config(request).companies else "service"
+    page = (WEB / "home.html").read_text(encoding="utf-8")
+    return HTMLResponse(re.sub(rf"[ \t]*<!--{other}-->.*?<!--/{other}-->\n?", "", page, flags=re.S), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -934,6 +1035,11 @@ def privacy_page() -> FileResponse:
 
 @app.get("/signin", include_in_schema=False)
 def sign_in() -> FileResponse:
+    return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/register", include_in_schema=False)
+def register_page() -> FileResponse:
     return FileResponse(WEB / "signin.html", headers={"Cache-Control": "no-cache"})
 
 

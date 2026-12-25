@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
 from .agents import RULES
-from .models import Evidence, PersonaTemplate, Product, SellerEdit, SellerProfile, now
+from .models import Evidence, PersonaTemplate, Product, ProductInput, SellerEdit, SellerProfile, now
 from .providers import ProviderError, fetch_page_and_links, normalize_domain, parse_public_url, same_site
 
 MAX_PAGES = 4
@@ -156,7 +156,7 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         raise ModelUnavailable(str(exc)) from exc
     products = _products(draft.get("products"), pages)
     if not products:
-        raise ProviderError(
+        raise NoProducts(
             "No products could be matched to the website's own pages. Try the address of the main product site."
         )
     name = _text(draft.get("name"), LIMITS["name"]) or domain
@@ -173,6 +173,35 @@ def generate_profile(website: str, model: ProfileModel, fetch: Any = None) -> Se
         products=products,
         origin=f"Generated from {len(pages)} public pages of {domain}",
     )
+
+
+def written_profile(payload: ProductInput) -> SellerProfile:
+    """A profile from a person's own answers. Nothing is fetched. The fields setup does not ask about get plain
+    defaults that hold for any product, and can be edited afterwards."""
+    link = payload.url if "://" in payload.url else "https://" + payload.url
+    parse_public_url(link)
+    domain = normalize_domain(link)
+    unknown = [key for key in payload.categories if key not in RULES]
+    if unknown:
+        raise EditRejected("Unknown signal type: " + ", ".join(unknown[:3]) + ".")
+    buyer = PersonaTemplate(
+        role=payload.buyer, responsibilities=f"Owns the work that {payload.product} supports.",
+        priorities="Solving the problem without adding work for the team.",
+        concerns="The cost and effort of changing what they use today.", angle="Ask how the team handles this today.")
+    product = Product(
+        id=_slug(payload.product), name=payload.product, url=link, description=payload.description,
+        categories=list(dict.fromkeys(payload.categories)), problem=payload.problem, value=payload.value,
+        question="How does your team handle this today?",
+        disqualifier="The team already has this covered and has no plans to change it.", personas=[buyer])
+    return SellerProfile(
+        id=f"own-{_slug(payload.company)}-{secrets.token_hex(4)}", name=payload.company, website=f"https://{domain}/",
+        description=payload.description, exclude_domains=[domain], discovery_topics=_phrase(payload.product, 80) or domain,
+        discovery_queries=discovery_queries([product]), competitor_hint=f"vendors that compete with {_phrase(payload.company, 60)}",
+        products=[product], origin="Written by your team")
+
+
+class NoProducts(ProviderError):
+    """The model answered, but none of its products is on the website."""
 
 
 class EditRejected(ValueError):

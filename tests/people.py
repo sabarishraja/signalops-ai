@@ -85,3 +85,17 @@ def join(owner, email, role="member", workspace="default"):
     client = person()
     assert client.post("/api/auth/verify", json={"token": token_in(mail_to(email)[-1])}).status_code == 200
     return client
+
+
+def service_env(monkeypatch, tmp_path, **extra):
+    """SignalOps as a service: companies register, and OWNER runs it."""
+    accounts_env(monkeypatch, tmp_path, SIGNALOPS_SIGNUPS="company", **extra)
+
+
+def register(email, company="Acme", website="acme.example", name="Ana Silva", client=None):
+    client = client or person()
+    answer = client.post("/api/auth/register", json={"company": company, "website": website, "name": name, "email": email})
+    assert answer.status_code == 202, answer.text
+    response = client.post("/api/auth/verify", json={"token": token_in(mail_to(email)[-1])})
+    assert response.status_code == 200, response.text
+    return client

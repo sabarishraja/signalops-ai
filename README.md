@@ -136,6 +136,10 @@ Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default
 
 **Feedback:** anyone in the workspace can comment on a draft or ask for a change. A request for a change holds approval until a member or owner resolves it. If the draft was already approved, the approval is withdrawn. Owners get an email about requests, at most one an hour for each workspace.
 
+**Email updates:** when the first run you start in a workspace finishes, you get one email with the accounts researched, drafts ready and accounts held. **Your account** also has a weekly email, off until you turn it on. On Mondays at 08:00 UTC it lists new signals and sources in your workspaces, drafts waiting and live runs used. A week without changes sends nothing, and each email has a link that stops it without signing in.
+
+**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals and feedback count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
+
 The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
 
 To try accounts on your own computer without a mail server, put these in `.env`. Sign-in links are printed in the server's output.
@@ -146,6 +150,34 @@ SIGNALOPS_BASE_URL=http://localhost:8784
 SIGNALOPS_OWNER_EMAIL=you@example.com
 SIGNALOPS_EMAIL_CONSOLE=1
 ```
+
+## Run it as a service for companies
+
+Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a service that companies register for. The person in `SIGNALOPS_OWNER_EMAIL` is the operator. The public demo must be off: the server refuses to start with both.
+
+1. **Register.** A company gives its name, website and a work email at `/register`. It is created when the emailed link is used, and the operator gets an email.
+2. **Set up.** The owner describes one product, or has it drafted from the website when a model is configured, then names the companies to research.
+3. **Research starts.** The agents read the companies' public pages, now and every week if chosen, and drafts arrive in the review queue. Customers never see sample data or another company's work.
+
+**The operator** opens the app on **Companies**: who registered, how far they got, people, live runs used and last activity. From there they can change a company's monthly runs, suspend it or reactivate it. The console shows account details and counts, never research or drafts, and each change appears in the customer's own audit log.
+
+- **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces. Closing an account and registering again in the same month with the same website or address does not start a new allowance.
+- **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (100), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
+- **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running. Waiting runs survive a server restart. Suspending a company cancels its waiting runs and returns them, and its running ones stop at the next stage.
+- **Live research needs sources.** Without `TAVILY_API_KEY`, customers should paste page links: a bare domain finds little.
+- **Not included yet:** billing and terms.
+
+### Single sign-on
+
+A registered company can sign in through its own OpenID Connect provider. SignalOps uses standard discovery, which Okta, Entra ID and Google Workspace publish. So far it has been tested only against a simulated provider, not against those three.
+
+1. **The operator approves the company's email domain** in the console, after checking that the company owns it. Until then single sign-on stays off. A domain belongs to one company, and mailbox domains such as `gmail.com` are refused.
+2. **An owner of the company's first workspace** adds a web application at the provider with the redirect address shown in **Settings → Single sign-on**, then saves the issuer, client ID and client secret. The server needs `SIGNALOPS_SECRET_KEY` to store the secret.
+3. **People enter their work email** on the sign-in page and choose **Continue with single sign-on**. Someone new joins the first workspace as a viewer, or as a member if the owner chose that. Someone who was removed is not added again until an owner invites them.
+
+- **Issuers:** `https://yourcompany.okta.com` for Okta, `https://login.microsoftonline.com/<tenant id>/v2.0` for Entra ID, `https://accounts.google.com` for Google Workspace. In Entra ID, add the optional `email` claim to the ID token.
+- **Requiring it:** after one successful sign-in, the owner can turn off emailed links for the approved domains. If the provider stops working, the operator can turn them on again from the console.
+- **Sessions** from single sign-on last 24 hours. Turning someone off at the provider therefore takes up to a day. Removing them on the **Team** page is immediate.
 
 ## Ask an assistant: MCP server
 
@@ -201,13 +233,16 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
-| `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
-| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
+| `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, email updates and data retention, 60 by default |
+| `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token, and companies' single sign-on secrets. Without it, only the variables above are used |
 | `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
 | `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
 | `SIGNALOPS_BASE_URL` | The server's own https address, used in emailed links. Required |
 | `SIGNALOPS_OWNER_EMAIL` | The first owner. Required unless sign-ups are open |
-| `SIGNALOPS_SIGNUPS` | `invite` (default) or `open` |
+| `SIGNALOPS_SIGNUPS` | `invite` (default), `open`, or `company` to [run it as a service](#run-it-as-a-service-for-companies) |
+| `SIGNALOPS_COMPANY_RUNS` | Live runs a month for a new company, 25 by default |
+| `SIGNALOPS_SERVICE_DAILY_RUNS` | Live runs a UTC day for the whole server when companies register, 100 by default. `0` pauses live research |
+| `SIGNALOPS_SUPPORT_EMAIL` | Shown to customers who need more runs, or whose access is suspended |
 | `SIGNALOPS_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | Any SMTP service. The port is 587 by default, always with TLS. Host and From are required |
 | `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |
 | `SIGNALOPS_ACCOUNT_DAILY_RUNS` | Live runs a day for each customer when accounts and public mode are both on, 10 by default |
@@ -265,7 +300,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 
 ## Deploying to Fly.io
 
-`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request. The monitoring scheduler runs inside the server, so it pauses with the machine. Watches that came due while it was stopped run once when it wakes, not once per missed interval. For checks on time, set `min_machines_running = 1`, which keeps one machine running and costs more.
+`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request. The monitoring scheduler, which also sends email updates and applies data retention, runs inside the server, so it pauses with the machine. Watches that came due while it was stopped run once when it wakes, not once per missed interval. For checks on time, set `min_machines_running = 1`, which keeps one machine running and costs more.
 
 ```bash
 fly launch --no-deploy --copy-config
@@ -276,6 +311,8 @@ fly certs add signalops.yourdomain.com   # then add a CNAME record: signalops ->
 ```
 
 Before you share the link, check that `/api/health` returns `ok` and that one live run completes.
+
+**To run the service for companies instead of the demo,** follow [docs/going-live.md](docs/going-live.md). It uses `fly.service.toml`, which keeps the machine on so that research is not cut off.
 
 **Deploy on merge (optional):** `.github/workflows/deploy.yml` deploys after CI passes on `main` and then checks `/api/health`. It does nothing until you add a repository secret named `FLY_API_TOKEN`, which you can create with `fly tokens create deploy --app signalops`.
 
@@ -313,6 +350,6 @@ CI runs the same checks and builds the Docker image on every push. The browser t
 - **Score:** the fit score orders accounts for research. It is not a validated predictor of purchase.
 - **Draft checks:** rule-based checks can flag valid edits and miss unsupported prose. Read the sources before you send anything.
 - **Generated profiles:** a profile reflects only what the website says, and it can only use the fifteen known signal types. Review it before running a campaign.
-- **Not built yet:** Google sign-in, single sign-on, billing, and sending. Sending is deliberately left to your sequencer.
+- **Not built yet:** Google sign-in for everyone, SAML, SCIM, billing, and sending. Sending is deliberately left to your sequencer.
 
 SignalOps AI is an independent project by Sabarish Raja. It is not affiliated with Kong or any vendor in its profiles.

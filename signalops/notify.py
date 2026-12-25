@@ -18,6 +18,7 @@ import httpx
 
 from . import agents
 from .models import Account, Alert, Draft, Workspace, now
+from .providers import ProviderError, post_public
 
 LOG = logging.getLogger("signalops.notify")
 TIMEOUT = 5.0
@@ -27,6 +28,7 @@ TIMEOUT = 5.0
 class Webhook:
     url: str
     secret: str = ""
+    public_only: bool = False  # Saved through the app: its host must still resolve to a public address at delivery.
     last_status: str | None = None
     last_at: str | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -56,11 +58,14 @@ class Webhook:
         delivered = False
         for _ in range(2):  # One retry.
             try:
-                response = httpx.post(self.url, content=raw, headers=headers, timeout=TIMEOUT)
-                if 200 <= response.status_code < 300:
+                if self.public_only:
+                    status = post_public(self.url, raw, headers, TIMEOUT)
+                else:
+                    status = httpx.post(self.url, content=raw, headers=headers, timeout=TIMEOUT).status_code
+                if 200 <= status < 300:
                     delivered = True
                     break
-            except httpx.HTTPError:
+            except (httpx.HTTPError, ProviderError):
                 continue
         with self._lock:
             self.last_status = "delivered" if delivered else "failed"

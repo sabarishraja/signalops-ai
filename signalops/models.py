@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 Mode = Literal["demo", "live"]
 Channel = Literal["email", "linkedin", "cold_call", "follow_up", "objections", "handoff"]
@@ -47,6 +47,13 @@ class WorkspaceInput(Record):
     name: str = Field(min_length=1, max_length=80)
 
 
+class CompanyRef(Record):
+    name: str
+    website: str
+    runs_used: int = 0  # Live runs this calendar month, in all its workspaces.
+    run_limit: int = 0
+
+
 class Workspace(WorkspaceInput):
     id: str
     created_at: str
@@ -55,6 +62,8 @@ class Workspace(WorkspaceInput):
     role: Literal["owner", "member", "viewer"] = "owner"  # What the caller may do here.
     live_used: int = 0  # Live runs this calendar month.
     live_limit: int | None = None  # The most it may use in a month. None for no limit.
+    company: CompanyRef | None = None  # The customer it belongs to, where companies register.
+    keep_days: int | None = None  # Campaigns are deleted after this many days without activity. None keeps them.
 
 
 class ImportInput(Record):
@@ -121,6 +130,19 @@ class Product(Record):
 
 class SellerRequest(Record):
     website: str = Field(min_length=3, max_length=200)
+
+
+class ProductInput(Record):
+    """One product in a person's own words: what setup asks for. The rest of the profile gets plain defaults."""
+
+    company: str = Field(min_length=1, max_length=80)
+    description: str = Field(min_length=1, max_length=400)
+    product: str = Field(min_length=1, max_length=80)
+    url: str = Field(min_length=3, max_length=500)
+    problem: str = Field(min_length=1, max_length=300)
+    value: str = Field(min_length=1, max_length=300)
+    buyer: str = Field(min_length=1, max_length=80)
+    categories: list[str] = Field(min_length=1, max_length=15)
 
 
 class SellerProfile(Record):
@@ -517,3 +539,176 @@ class AuditEvent(Record):
     action: str
     target_id: str
     summary: str
+
+
+# ---- Companies that register, and their operator ---------------------------------------------------
+
+CompanyStatus = Literal["active", "suspended"]
+
+
+class RegisterInput(EmailInput):
+    company: str = Field(min_length=1, max_length=80)
+    website: str = Field(min_length=3, max_length=200)
+    name: str = Field(default="", max_length=80)
+
+
+class Company(Record):
+    """What the operator sees of a customer: the account, never its work."""
+
+    id: str
+    name: str
+    website: str
+    status: CompanyStatus
+    created_at: str
+    registered_by: str  # An email address, or "" once that person deleted their account.
+    run_limit: int
+    runs_used: int  # Live runs this calendar month, in all its workspaces.
+    people: int
+    workspaces: int
+    campaigns: int
+    accounts: int
+    stage: Literal["registered", "product_added", "researching"]
+    active_at: str
+
+
+class ServiceUse(Record):
+    """Live research on the whole server, for the operator."""
+
+    runs_today: int  # This UTC day.
+    daily_limit: int
+
+
+class CompanyMember(Record):
+    email: str
+    name: str
+    role: Role  # Their highest, when they are in several workspaces.
+    seen_at: str | None
+
+
+class CompanyDetail(Company):
+    members: list[CompanyMember]
+    history: list[AuditEvent]
+    domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.
+    sso_issuer: str = ""
+    sso_required: bool = False
+
+
+class CompanyChange(Record):
+    status: CompanyStatus | None = None
+    run_limit: int | None = Field(default=None, ge=0, le=100_000)
+
+    @model_validator(mode="after")
+    def something(self) -> "CompanyChange":
+        if self.status is None and self.run_limit is None:
+            raise ValueError("Send a status or a run_limit.")
+        return self
+
+
+# ---- Email updates and data retention --------------------------------------------------------------
+
+KEEP_DAYS = (30, 90, 180, 365)
+
+
+class DigestInput(Record):
+    weekly: bool
+
+
+class DigestSetting(Record):
+    weekly: bool
+    next_at: str | None
+
+
+class FirstRun(Record):
+    """A person's first run in a workspace, finished: what the one email about it says."""
+
+    email: str
+    workspace_id: str
+    campaign: str
+    status: RunStatus
+    researched: int
+    ready: int  # Drafts a person can review now.
+    held: int  # Accounts with no reason to write yet.
+
+
+class Change(Record):
+    """One alert, without the page text behind it."""
+
+    account: str
+    category: str
+    kind: AlertKind
+    simulated: bool
+
+
+class DigestSection(Record):
+    workspace_id: str
+    name: str
+    changes: list[Change]
+    waiting: int
+    live_used: int
+    live_limit: int | None
+    company_used: int | None  # None where companies do not register.
+    company_limit: int | None
+
+
+class Digest(Record):
+    email: str
+    since: str
+    until: str
+    sections: list[DigestSection]  # Workspaces with changes.
+    quiet: int  # The person's other workspaces.
+
+
+class RetentionInput(Record):
+    keep_days: Literal[30, 90, 180, 365] | None
+
+
+class RetentionPreview(Record):
+    """What the first pass would delete at a setting nobody has saved yet."""
+
+    keep_days: int
+    first_check: str
+    campaigns: int
+    accounts: int
+    drafts: int
+    names: list[str]
+
+
+# ---- Single sign-on ----------------------------------------------------------------------------------
+
+class SsoInput(Record):
+    issuer: str = Field(min_length=9, max_length=300)
+    client_id: str = Field(min_length=1, max_length=300)
+    client_secret: str = Field(default="", max_length=500)  # Empty keeps the saved one.
+
+
+class SsoChange(Record):
+    required: bool | None = None
+    role: Literal["viewer", "member"] | None = None  # What someone new joins as.
+
+
+class DomainInput(Record):
+    domain: str = Field(min_length=3, max_length=253)
+
+
+class SsoConfig(Record):
+    """A company's identity provider. `sealed` never leaves the server."""
+
+    company_id: str
+    issuer: str
+    client_id: str
+    sealed: str
+    version: str  # Changes with every save, so a sign-in started with older settings cannot finish.
+    role: Literal["viewer", "member"]
+    required: bool
+    proven: bool  # Someone signed in with these settings.
+
+
+class SsoState(Record):
+    """A sign-in on its way to a provider. It holds no secret: see `Sso.start`."""
+
+    browser: str
+    company_id: str
+    version: str
+    token_endpoint: str
+    jwks_uri: str
+    secret_in_body: bool

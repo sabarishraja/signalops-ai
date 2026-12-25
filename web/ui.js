@@ -93,12 +93,18 @@ export function badge(value, text = label(value)) {
 const changes = new Set(['try-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
   'read-alerts','run-campaign','retry-run','cancel-run','reset-demo','clear-integration','test-webhook','regenerate-draft','sync-crm','review-remove-line','undo-approval',
   'review-approve','approve-draft','resolve-feedback','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);
+// Companies that registered never see sample data, so its buttons are left out for them.
+const demoOnly = new Set(['try-sample','suggest-public-urls','reset-demo']);
+let customer = false;
+export const setCustomer = value => { customer = value; };
+export const isCustomer = () => customer;
 let readOnly = false;
 export const setReadOnly = value => { readOnly = value; };
 export const isReadOnly = () => readOnly;
 
 /** `always` keeps a button that a viewer may use, such as saving their own name. */
 export function button(text, { action, icon: glyph, style = 'secondary', value, disabled = false, type = 'button', small = false, name = '', always = false } = {}) {
+  if (customer && demoOnly.has(action)) return '';
   if (readOnly && !always && (type === 'submit' || changes.has(action))) return '';
   const data = action ? ' data-action="' + html(action) + '"' : '';
   const arg = value !== undefined ? ' data-value="' + html(value) + '"' : '';

@@ -54,3 +54,15 @@ def team(tmp_path, monkeypatch):
 
     with TestClient(app, base_url=ORIGIN) as http:
         yield http
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    """The hosted service: companies register. Yields the running app's own client, signed out."""
+    from tests.people import ORIGIN, service_env
+
+    service_env(monkeypatch, tmp_path)
+    from signalops.main import app
+
+    with TestClient(app, base_url=ORIGIN) as http:
+        yield http

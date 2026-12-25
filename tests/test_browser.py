@@ -437,7 +437,7 @@ def test_generated_profile_can_be_edited_and_deleted(page, website):
     expect(dialog).to_be_hidden()
     expect(card).to_contain_text("Acme Audit helps teams pass security audits.")
     expect(card).to_contain_text("Compliance program")
-    expect(card).to_contain_text("Edited by hand")
+    expect(card).to_contain_text("Edited since it was created")
     saved = store.seller_profile(profile.id)[0]
     assert "compliance" in saved.products[0].categories and saved.edited_at
 
