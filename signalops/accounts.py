@@ -49,6 +49,7 @@ class AccountsConfig:
     open_signups: bool = False
     companies: bool = False  # Companies register, and owner_email is the operator who runs the service.
     company_runs: int = 25  # Live runs a month a new company starts with.
+    service_daily: int = 100  # Live runs a UTC day for all of them together. 0 pauses live research.
     support_email: str = ""  # Shown to signed-in customers.
     daily_runs: int = 10
     public: bool = False
@@ -86,6 +87,7 @@ class AccountsConfig:
                 raise RuntimeError("SIGNALOPS_OWNER_EMAIL is not an email address.") from exc
         return cls(enabled=True, base_url=base, owner_email=owner, open_signups=signups == "open",
                    companies=signups == "company", company_runs=_number("SIGNALOPS_COMPANY_RUNS", 25),
+                   service_daily=_number("SIGNALOPS_SERVICE_DAILY_RUNS", 100),
                    support_email=os.getenv("SIGNALOPS_SUPPORT_EMAIL", "").strip(),
                    daily_runs=_number("SIGNALOPS_ACCOUNT_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
                    mailer=Mailer.from_env(local))
@@ -186,6 +188,7 @@ class Accounts:
         """A company, its first workspace, and the person as that workspace's owner."""
         time, company_id, workspace_id = moment().isoformat(), str(uuid4()), str(uuid4())
         self.store.add_company(connection, company_id, payload, self.config.company_runs, user.id, time)
+        self.store.carry_allowance(connection, company_id, payload.website, user.email, self.config.company_runs)
         self.store.add_workspace(connection, workspace_id, payload.company, time, company_id)
         self.store.add_member(connection, workspace_id, user.id, "owner", time)
         if payload.name and not user.name:

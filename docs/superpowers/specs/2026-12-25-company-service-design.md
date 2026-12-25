@@ -65,7 +65,8 @@ SignalOps sees every company that registered and can act on it. No demo stands i
 
 - One server and one SQLite file. That fits tens of companies, not thousands. Postgres and separate workers come after that.
 - No billing, plans, terms, single sign-on or company-wide roles yet. The operator sets limits by hand.
-- A queued run is marked failed if the server restarts, and can be retried.
+- A run in progress when the server restarts is marked failed and can be retried. Queued runs stay queued and start again
+  (`2026-12-25-service-guard-design.md`).
 
 ## Rejected
 

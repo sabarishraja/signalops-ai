@@ -281,7 +281,7 @@ def paid_action(request: Request, workflow: Workflow, live: bool = True, queued:
     monthly = live and not queued
     with workflow.store.connect(write=True) as connection:
         if monthly:
-            workflow.spend(connection, workspace_id)
+            day = workflow.spend(connection, workspace_id)
         if share:
             public.reserve(connection, config_of(request), *share)
     try:
@@ -289,7 +289,7 @@ def paid_action(request: Request, workflow: Workflow, live: bool = True, queued:
     except BaseException:
         with workflow.store.connect(write=True) as connection:
             if monthly:
-                workflow.store.return_live_run(connection, workspace_id)
+                workflow.store.return_live_run(connection, workspace_id, day)
             if share:
                 public.refund(connection, share[0])
         raise

@@ -96,6 +96,7 @@ def test_the_operator_opens_on_the_companies_and_can_suspend_one(page, site):
     expect(page.get_by_role("heading", name="Companies", exact=True)).to_be_visible()
     row = page.get_by_test_id("company-row").filter(has_text="Acme")
     expect(row).to_contain_text("Researching")
+    expect(page.get_by_test_id("service-use")).to_contain_text("of 100 live runs")
     screenshot(page, "operator-companies.png")
     page.set_viewport_size({"width": 390, "height": 844})
     no_overflow(page)

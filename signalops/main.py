@@ -39,7 +39,7 @@ from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResear
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
 from .store import DEFAULT_WORKSPACE, Actor, LastWorkspace, Store, WorkspaceBusy
-from .workflow import HUMAN, BudgetReached, SiteBusy, Workflow, WorkflowConflict
+from .workflow import HUMAN, BudgetReached, ServiceFull, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
 MAX_PROFILES = 20  # Written by hand, in one workspace.
@@ -57,7 +57,7 @@ class Metrics(TypedDict):
     drafts_awaiting_review: int
 
 
-def load_workflow(max_concurrent: int = 1) -> Workflow:
+def load_workflow(max_concurrent: int = 1, keep_queued: bool = False) -> Workflow:
     load_dotenv(ROOT / ".env")
     database = Path(os.environ.get("SIGNALOPS_DB") or ROOT / "data" / "signalops.sqlite3")
     seller_dir = os.getenv("SIGNALOPS_SELLER_DIR")
@@ -66,7 +66,7 @@ def load_workflow(max_concurrent: int = 1) -> Workflow:
     base = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
     model = OpenAIClassifier(base, key, model_name) if key and model_name else None
     store = Store(database)
-    store.initialize()
+    store.initialize(keep_queued)
     sellers = load_sellers(Path(seller_dir) if seller_dir else None)
     return Workflow(store, sellers, LiveResearch(os.getenv("TAVILY_API_KEY"), model, sellers), model, max_concurrent)
 
@@ -97,13 +97,14 @@ async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
     people = AccountsConfig.from_env()
-    workflow = load_workflow(config.max_concurrent)
+    workflow = load_workflow(config.max_concurrent, keep_queued=people.companies)
     app.state.public = config
     app.state.workflow = workflow
     app.state.accounts = Accounts(workflow.store, people)
     workflow.queueing = people.companies
     if people.companies:
         workflow.max_concurrent = public._number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3)
+        workflow.daily_limit = people.service_daily
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
     integrations = Integrations(workflow.store, config.enabled)
     app.state.integrations = integrations
@@ -117,7 +118,10 @@ async def lifespan(app: FastAPI):
     tasks = [asyncio.create_task(watch_loop(workflow))]
     if config.enabled:
         tasks.append(asyncio.create_task(clean_daily(workflow)))
+    if people.companies:  # Runs that were waiting when the server stopped. They were charged when they were queued.
+        tasks += [asyncio.create_task(asyncio.to_thread(workflow.drain)) for _ in range(workflow.max_concurrent)]
     yield
+    workflow.stopping = True
     for task in tasks:
         task.cancel()
 
@@ -136,6 +140,7 @@ async def watch_loop(workflow: Workflow) -> None:
     while True:
         await asyncio.sleep(monitor.tick_seconds())
         try:
+            await asyncio.to_thread(workflow.store.forget_allowances)
             for run_id in await asyncio.to_thread(monitor.tick, workflow):
                 task = asyncio.create_task(asyncio.to_thread(workflow.execute, run_id))
                 running.add(task)
@@ -215,8 +220,9 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 
 @app.exception_handler(BudgetReached)
+@app.exception_handler(ServiceFull)
 @app.exception_handler(LimitExceeded)
-async def limit_error(request: Request, exc: LimitExceeded | BudgetReached):
+async def limit_error(request: Request, exc: LimitExceeded | BudgetReached | ServiceFull):
     return JSONResponse({"detail": str(exc)}, status_code=429)
 
 

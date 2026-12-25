@@ -157,8 +157,9 @@ Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a servi
 
 **The operator** opens the app on **Companies**: who registered, how far they got, people, live runs used and last activity. From there they can change a company's monthly runs, suspend it or reactivate it. The console shows account details and counts, never research or drafts, and each change appears in the customer's own audit log.
 
-- **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces.
-- **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running.
+- **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces. Closing an account and registering again in the same month with the same website or address does not start a new allowance.
+- **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (100), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
+- **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running. Waiting runs survive a server restart. Suspending a company cancels its waiting runs and returns them, and its running ones stop at the next stage.
 - **Live research needs sources.** Without `TAVILY_API_KEY`, customers should paste page links: a bare domain finds little.
 - **Not included yet:** billing, terms and single sign-on.
 
@@ -224,6 +225,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_OWNER_EMAIL` | The first owner. Required unless sign-ups are open |
 | `SIGNALOPS_SIGNUPS` | `invite` (default), `open`, or `company` to [run it as a service](#run-it-as-a-service-for-companies) |
 | `SIGNALOPS_COMPANY_RUNS` | Live runs a month for a new company, 25 by default |
+| `SIGNALOPS_SERVICE_DAILY_RUNS` | Live runs a UTC day for the whole server when companies register, 100 by default. `0` pauses live research |
 | `SIGNALOPS_SUPPORT_EMAIL` | Shown to customers who need more runs, or whose access is suspended |
 | `SIGNALOPS_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | Any SMTP service. The port is 587 by default, always with TLS. Host and From are required |
 | `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |

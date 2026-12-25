@@ -30,7 +30,7 @@ const state = {
   review: [], reviewId: '', reviewIndex: 0, campaignMetrics: {},
   filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
-  companies: [], companyDetail: null,  // The operator's console.
+  companies: [], companyDetail: null, service: null,  // The operator's console.
   busy: false
 };
 
@@ -283,7 +283,9 @@ async function refreshPage() {
       state.sessions = sessions;
     } else if (current.page === 'companies') {
       const found = await api('/api/operator/companies' + (current.id ? '/' + encodeURIComponent(current.id) : '')).catch(error => { if (current.id) return null; throw error; });
+      const service = current.id ? state.service : await api('/api/operator/service');
       if (token !== navigationVersion) return;
+      state.service = service;
       if (current.id) state.companyDetail = found; else state.companies = found;
     } else if (current.page === 'campaigns') {
       state.campaignMetrics = await campaignMetrics();
@@ -585,7 +587,7 @@ async function runAction(action, value, trigger) {
       return;
     }
     case 'suspend-company':
-      showDialog('Suspend ' + (state.companyDetail?.name ?? 'this company') + '?','Its people, API keys and scheduled checks stop at once. Nothing is deleted, and you can undo this.',
+      showDialog('Suspend ' + (state.companyDetail?.name ?? 'this company') + '?','Its people, API keys and scheduled checks stop at once, and research that is waiting is cancelled. Nothing is deleted, and you can undo this.',
         '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) + button('Suspend',{action:'confirm-suspend-company',value,style:'danger'}) + '</div>');
       return;
     case 'confirm-suspend-company':

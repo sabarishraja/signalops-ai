@@ -570,6 +570,13 @@ class Company(Record):
     active_at: str
 
 
+class ServiceUse(Record):
+    """Live research on the whole server, for the operator."""
+
+    runs_today: int  # This UTC day.
+    daily_limit: int
+
+
 class CompanyMember(Record):
     email: str
     name: str

@@ -7,10 +7,18 @@ work: campaigns, researched accounts, profiles, drafts, feedback, workspace name
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .access import current, person
-from .models import Company, CompanyChange, CompanyDetail
+from .models import Company, CompanyChange, CompanyDetail, ServiceUse, now
+from .store import SERVICE
 from .workflow import Workflow
 
 router = APIRouter(prefix="/api/operator")
+
+
+@router.get("/service")
+def service(workflow: Workflow = Depends(current)) -> ServiceUse:
+    """Live runs today, all workspaces together, and the most there may be."""
+    with workflow.store.connect() as connection:
+        return ServiceUse(runs_today=workflow.store.usage(connection, now()[:10], SERVICE), daily_limit=workflow.daily_limit or 0)
 
 
 @router.get("/companies")

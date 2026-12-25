@@ -18,8 +18,10 @@ export function sameDomain(company) {
 }
 
 export function companiesPage(state) {
-  const { companies } = state;
-  const head = pageHead('Companies','Everyone who registered for SignalOps. You see their account and use, never their work.');
+  const { companies, service } = state;
+  const today = service && '<p class="console-total" data-testid="service-use">Today: <strong>' + service.runs_today + ' of ' + service.daily_limit + '</strong> live runs on the whole server. ' +
+    (service.daily_limit === 0 ? 'Live research is paused.' : service.runs_today >= service.daily_limit ? 'New ones wait until 00:00 UTC.' : 'Starts again at 00:00 UTC.') + '</p>';
+  const head = pageHead('Companies','Everyone who registered for SignalOps. You see their account and use, never their work.') + (today || '');
   if (!companies.length) return head + empty('No company has registered yet','You get an email when the first one does.','<a class="button secondary" href="/register">See the registration page</a>');
   const runs = companies.reduce((total,item) => total + item.runs_used,0);
   return head + '<p class="console-total"><strong>' + count(companies.length,'company','companies') + '</strong> · ' + companies.filter(item => item.stage === 'researching').length + ' researching · ' + count(runs,'live run') + ' this month</p>' +

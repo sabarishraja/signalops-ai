@@ -1,9 +1,12 @@
 """SQLite persistence for a single local worker."""
 
+import hashlib
+import secrets
 import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
@@ -13,6 +16,7 @@ from .models import (
 
 DEFAULT_WORKSPACE = "default"
 VISITOR_PREFIX = "visitor-"
+SERVICE = "service"  # The usage row that counts every live run of a server for companies.
 MAX_FEEDBACK = 100  # Entries on one draft.
 Actor = tuple[str, str, str]  # Who did something: kind (user, key, operator or local), id, and the name of a key.
 
@@ -24,6 +28,9 @@ CREATE TABLE IF NOT EXISTS companies (
 CREATE TABLE IF NOT EXISTS company_usage (
     company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, month TEXT NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY(company_id, month)
+);
+CREATE TABLE IF NOT EXISTS closed_allowances (
+    salt TEXT NOT NULL, digest TEXT NOT NULL, month TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(salt, digest)
 );
 CREATE TABLE IF NOT EXISTS registrations (digest TEXT PRIMARY KEY, payload TEXT NOT NULL, expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -48,7 +55,7 @@ CREATE TABLE IF NOT EXISTS drafts (
 );
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-    started_at TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL
+    started_at TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, charged_on TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS active_run_per_campaign ON runs(campaign_id) WHERE status IN ('running', 'queued');
 CREATE TABLE IF NOT EXISTS usage (
@@ -118,6 +125,10 @@ def month() -> str:
     return now()[:7]
 
 
+def allowance_digest(salt: str, value: str) -> str:
+    return hashlib.sha256(f"{salt}:{value.casefold()}".encode()).hexdigest()
+
+
 def identifier(*parts: str) -> str:
     return str(uuid5(NAMESPACE_URL, "/".join(parts)))
 
@@ -167,7 +178,8 @@ class Store:
         if result != "ok":
             raise sqlite3.DatabaseError(f"integrity check failed: {result}")
 
-    def initialize(self) -> None:
+    def initialize(self, keep_queued: bool = False) -> None:
+        """Create or upgrade the tables, and mark interrupted runs as failed. A server whose runs queue keeps the queue."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
             connection.execute("PRAGMA journal_mode=WAL")
@@ -180,13 +192,15 @@ class Store:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN live_limit INTEGER")
             if "company_id" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN company_id TEXT REFERENCES companies(id)")
+            if "charged_on" not in {row[1] for row in connection.execute("PRAGMA table_info(runs)")}:
+                connection.execute("ALTER TABLE runs ADD COLUMN charged_on TEXT")
             connection.execute("CREATE INDEX IF NOT EXISTS workspaces_by_company ON workspaces(company_id)")
         # One transaction: a failure part way must not leave the new column without the visitor reassignment, or the
         # next start would skip the migration and show visitors' campaigns in the default workspace.
         with self.connect(write=True) as connection:
             self._migrate_workspaces(connection)
         for run in self.runs():
-            if run.status in ("queued", "running"):
+            if run.status == "running" or (run.status == "queued" and not keep_queued):
                 with self.connect(write=True) as connection:
                     for step in run.steps:
                         if step.status == "running":
@@ -364,10 +378,16 @@ class Store:
             stuck = [row["name"] for row in owned if row["owners"] == 1 and (row["people"] > 1 or row["id"] == DEFAULT_WORKSPACE)]
             if stuck:
                 raise LastOwner(", ".join(stuck))
+            closing = self._allowances_left(connection, user_id)
             for row in owned:
                 if row["people"] == 1:
                     self._delete_workspace(connection, row["id"])
             connection.execute("DELETE FROM companies WHERE id NOT IN (SELECT company_id FROM workspaces WHERE company_id IS NOT NULL)")
+            for company_id, values, remaining, registered in closing:
+                if connection.execute("SELECT 1 FROM companies WHERE id=?", (company_id,)).fetchone() is None:
+                    self._keep_allowance(connection, values, remaining)
+                elif registered:  # The company goes on and keeps its allowance, so this person takes none along.
+                    self._keep_allowance(connection, values, 0)
             email = connection.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()[0]
             connection.execute("UPDATE audit_events SET summary=replace(summary, ?, 'a former member') WHERE instr(summary, ?)", (email, email))
             connection.execute("DELETE FROM api_keys WHERE created_by=?", (user_id,))
@@ -546,6 +566,8 @@ class Store:
             events = []
             if change.status and change.status != row["status"]:
                 connection.execute("UPDATE companies SET status=? WHERE id=?", (change.status, company_id))
+                if change.status == "suspended":
+                    self._stop_runs(connection, company_id)
                 events.append(("company.suspended" if change.status == "suspended" else "company.reactivated", row["name"]))
             if change.run_limit is not None and change.run_limit != row["run_limit"]:
                 connection.execute("UPDATE companies SET run_limit=? WHERE id=?", (change.run_limit, company_id))
@@ -554,6 +576,73 @@ class Store:
                 for action, summary in events:
                     self.write_event(connection, workspace[0], ("operator", user_id, ""), action, company_id, summary)
         return True
+
+    @staticmethod
+    def _stop_runs(connection: sqlite3.Connection, company_id: str) -> None:
+        """Cancel a company's queued runs and return what they were charged. Its running ones stop before their next stage."""
+        rows = connection.execute(
+            "SELECT runs.id, workspace_id, charged_on FROM runs JOIN campaigns ON campaigns.id=campaign_id "
+            "JOIN workspaces ON workspaces.id=workspace_id WHERE company_id=? AND runs.status IN ('queued', 'running')", (company_id,)).fetchall()
+        for row in rows:
+            run = Store.read_run(connection, row["id"])
+            assert run
+            run.cancellation_requested = True
+            if run.status == "queued":
+                run.status, run.finished_at = "cancelled", now()
+                if row["charged_on"]:
+                    Store.return_live_run(connection, row["workspace_id"], row["charged_on"])
+            Store.write_run(connection, run)
+
+    # What a closed company had left this month, so that registering again does not start a fresh allowance. Entries hold
+    # salted hashes, and those of one company share a salt.
+
+    @staticmethod
+    def _allowances_left(connection: sqlite3.Connection, user_id: str) -> list[tuple[str, set[str], int, bool]]:
+        """For each company this person registered or belongs to: its id, the domain and addresses that stand for it, the
+        live runs it has left this month, and whether they registered it."""
+        rows = connection.execute(
+            """SELECT companies.id, website, users.email AS registrant, created_by=? AS registered,
+                      (SELECT email FROM users WHERE id=?) AS email,
+                      CASE status WHEN 'suspended' THEN 0 ELSE MAX(run_limit - COALESCE(
+                          (SELECT count FROM company_usage WHERE company_id=companies.id AND month=?), 0), 0) END AS remaining
+               FROM companies LEFT JOIN users ON users.id=created_by
+               WHERE created_by=? OR companies.id IN (SELECT company_id FROM workspaces JOIN memberships ON workspace_id=workspaces.id
+                                                      WHERE user_id=?)""", (user_id, user_id, month(), user_id, user_id)).fetchall()
+        return [(row["id"], {value for value in (urlsplit(row["website"]).hostname, row["email"], row["registrant"]) if value},
+                 row["remaining"], bool(row["registered"])) for row in rows]
+
+    @staticmethod
+    def _closed_allowances(connection: sqlite3.Connection, values: set[str]) -> list[sqlite3.Row]:
+        """This month's entries for any of these domains and addresses."""
+        rows = connection.execute("SELECT * FROM closed_allowances WHERE month=?", (month(),)).fetchall()
+        return [row for row in rows if any(allowance_digest(row["salt"], value) == row["digest"] for value in values)]
+
+    @staticmethod
+    def _keep_allowance(connection: sqlite3.Connection, values: set[str], remaining: int) -> None:
+        for row in Store._closed_allowances(connection, values):  # From an earlier company of theirs: used up when they registered again.
+            connection.execute("DELETE FROM closed_allowances WHERE salt=? AND digest=?", (row["salt"], row["digest"]))
+        salt = secrets.token_hex(16)
+        connection.executemany("INSERT INTO closed_allowances VALUES (?, ?, ?, ?)",
+                               [(salt, allowance_digest(salt, value), month(), remaining) for value in sorted(values)])
+
+    @staticmethod
+    def carry_allowance(connection: sqlite3.Connection, company_id: str, website: str, email: str, run_limit: int) -> None:
+        """Start a new company with no more live runs than a closed one with this domain or address had left. They move:
+        nobody else can claim them."""
+        found = Store._closed_allowances(connection, {urlsplit(website).hostname or website, email})
+        if not found:
+            return
+        used = max(run_limit - min(row["remaining"] for row in found), 0)
+        connection.execute("INSERT INTO company_usage VALUES (?, ?, ?)", (company_id, month(), used))
+        connection.executemany("UPDATE closed_allowances SET remaining=0 WHERE salt=?", [(row["salt"],) for row in found])
+
+    def forget_allowances(self) -> None:
+        """Delete the entries of past months."""
+        with self.connect() as connection:
+            if connection.execute("SELECT 1 FROM closed_allowances WHERE month < ?", (month(),)).fetchone() is None:
+                return
+        with self.connect(write=True) as connection:
+            connection.execute("DELETE FROM closed_allowances WHERE month < ?", (month(),))
 
     # ---- Feedback on drafts ------------------------------------------------------------------
 
@@ -677,10 +766,12 @@ class Store:
         return None
 
     @staticmethod
-    def return_live_run(connection: sqlite3.Connection, workspace_id: str) -> None:
-        connection.execute("UPDATE live_usage SET count=MAX(count-1, 0) WHERE workspace_id=? AND month=?", (workspace_id, month()))
+    def return_live_run(connection: sqlite3.Connection, workspace_id: str, day: str) -> None:
+        """Undo one live run taken on `day`, in every count it was added to."""
+        Store.remove_usage(connection, day, SERVICE)
+        connection.execute("UPDATE live_usage SET count=MAX(count-1, 0) WHERE workspace_id=? AND month=?", (workspace_id, day[:7]))
         connection.execute("UPDATE company_usage SET count=MAX(count-1, 0) WHERE month=? AND company_id="
-                           "(SELECT company_id FROM workspaces WHERE id=?)", (month(), workspace_id))
+                           "(SELECT company_id FROM workspaces WHERE id=?)", (day[:7], workspace_id))
 
     def integration(self, workspace_id: str) -> str | None:
         """A workspace's integration settings, sealed (encrypted) by the caller."""
@@ -726,10 +817,15 @@ class Store:
             "SELECT COUNT(*) FROM runs JOIN campaigns ON campaigns.id=campaign_id JOIN workspaces ON workspaces.id=workspace_id "
             "WHERE company_id=? AND runs.status IN ('queued', 'running')", (company_id,)).fetchone()[0]
 
-    def next_queued_run(self) -> str | None:
-        with self.connect() as connection:
-            row = connection.execute("SELECT id FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+    @staticmethod
+    def next_queued_run(connection: sqlite3.Connection) -> str | None:
+        row = connection.execute("SELECT id FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
         return row[0] if row else None
+
+    @staticmethod
+    def mark_charged(connection: sqlite3.Connection, run_id: str, day: str) -> None:
+        """Remember the day a run was counted, so that returning it later credits the right day and month."""
+        connection.execute("UPDATE runs SET charged_on=? WHERE id=?", (day, run_id))
 
     @staticmethod
     def has_active_run(connection: sqlite3.Connection, campaign_id: str | None = None) -> bool:
@@ -1102,7 +1198,7 @@ class Store:
     @staticmethod
     def write_run(connection: sqlite3.Connection, run: Run) -> None:
         connection.execute(
-            """INSERT INTO runs VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO runs(id, campaign_id, started_at, status, payload) VALUES (?, ?, ?, ?, ?)
                ON CONFLICT(id) DO UPDATE SET status=excluded.status, payload=excluded.payload""",
             (run.id, run.campaign_id, run.started_at, run.status, run.model_dump_json(exclude={"steps"})),
         )

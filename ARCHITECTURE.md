@@ -116,13 +116,14 @@ With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.
 
 - **Registration** stores the answers beside a hashed sign-in link. Using the link creates the company, its first workspace and its owner in one transaction, so an address nobody controls registers nothing.
 - **Isolation** is the workspace scope as before. Company workspaces also lose the built-in seller profiles, and sample campaigns are refused.
-- **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run.
-- **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back.
+- **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run. The same transaction cancels the company's queued runs, returns them to the day and month in `runs.charged_on`, and sets `cancellation_requested` on running ones.
+- **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back. When an account is deleted, `closed_allowances` keeps salted hashes of the company's domain and addresses with the live runs left that month, and a new registration that matches starts with no more than that.
+- **Daily cap:** `Workflow.spend` also counts each live run in one `usage` row for the whole server, in the same transaction, and raises `ServiceFull` at `SIGNALOPS_SERVICE_DAILY_RUNS`. `return_live_run` undoes both counts.
 - **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
-- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one. A company may have three runs queued or running.
+- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
 - **Webhooks** saved in the app are resolved and checked again before each delivery, because the address behind a name can change after it was saved.
 
-The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`.
+The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.
 
 ## Score and uncertainty
 
@@ -143,7 +144,7 @@ High priority starts at 75 and medium at 50. Unknown or unsupported criteria red
 
 The fixture provider returns local records labeled simulated. The live path can read public URLs and use optional search and classification providers. Public fetching checks robots rules, refuses redirects, pins the validated public IP while preserving the original HTTP host and TLS hostname, and limits each response to 1,500,000 bytes (`MAX_BYTES`). The local research path collects at most three sources per account. Provider POSTs use a six-second timeout and can retry once on rate limits, server errors or network failures. The optional model acts as a second vote for rule-matched categories and must provide verbatim supporting quotes. Provider status is visible without exposing keys. Keep the browser open on Agent Activity to inspect partial results and retry interrupted or failed work. Draft updates and approval occur against persisted records. Editing a draft clears its previous approval.
 
-The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
+The process uses short SQLite writes. Each campaign has at most one queued or running run, enforced by a partial unique index, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` at once (1 locally, 3 in public mode). Startup marks interrupted runs as failed so they can be recovered, except that a server for companies keeps its queue. Stable IDs and uniqueness constrain duplicate accounts and drafts. Observe run timestamps and attempts directly before diagnosing a slow stage.
 
 ## Accuracy evals and integrations
 

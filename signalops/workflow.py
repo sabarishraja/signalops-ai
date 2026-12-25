@@ -13,7 +13,7 @@ from uuid import uuid4
 from . import agents, crew, monitor
 from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, SellerProfile, Step, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
-from .store import Store, identifier
+from .store import SERVICE, Store, identifier
 
 LOG = logging.getLogger("signalops.workflow")
 CREATED = "Campaign created"
@@ -45,6 +45,14 @@ class BudgetReached(Exception):
             "Contact SignalOps if you need more." if limit else "Live research is off for your company. Contact SignalOps.") if company else
             f"This workspace has used this month's limit of {limit} live run{'' if limit == 1 else 's'}. It starts again next month, "
             "or an owner can raise it in Settings." if limit else "Live research is paused for this workspace. An owner can turn it on in Settings.")
+
+
+class ServiceFull(Exception):
+    """The server has started all the live runs it may today. Says nothing about whose they were."""
+
+    def __init__(self) -> None:
+        super().__init__("Live research is paused for today. This did not use any of your live runs. Try again after 00:00 UTC, "
+                         "or contact SignalOps. Scheduled checks try again by themselves.")
 
 
 class SiteBusy(WorkflowConflict):
@@ -85,6 +93,8 @@ class Workflow:
         self.store = store
         self.max_concurrent = max_concurrent
         self.queueing = False  # With companies: a run over the limit waits for its turn instead of being refused.
+        self.stopping = False  # The server is shutting down: leave what is queued for the next start.
+        self.daily_limit: int | None = None  # With companies: live runs a UTC day for the whole server.
         self.sellers = sellers
         self.live = live
         self.model = model
@@ -123,8 +133,7 @@ class Workflow:
                     raise SiteBusy(f"Your company has {COMPANY_ACTIVE_RUNS} runs waiting or running. Start this one when one of them finishes.")
                 if not self.queueing and self.store.active_run_count(connection) >= self.max_concurrent:
                     raise SiteBusy("A campaign is already running. Wait or cancel it before starting another.")
-                if campaign.mode == "live":
-                    self.spend(connection, campaign.workspace_id)
+                charged_on = self.spend(connection, campaign.workspace_id) if campaign.mode == "live" else None
                 if retry_id:
                     run = self.store.read_run(connection, retry_id)
                     if run is None:
@@ -138,15 +147,24 @@ class Workflow:
                 else:
                     run = Run(id=str(uuid4()), campaign_id=campaign_id, status="queued", started_at=now())
                 self.store.write_run(connection, run)
+                if charged_on:
+                    self.store.mark_charged(connection, run.id, charged_on)
                 return run
         except sqlite3.IntegrityError as exc:
             raise WorkflowConflict("A campaign is already running. Wait or cancel it before starting another.") from exc
 
-    def spend(self, connection: sqlite3.Connection, workspace_id: str) -> None:
-        """Take one live run from the workspace's month. In `enqueue` a failure later rolls it back."""
+    def spend(self, connection: sqlite3.Connection, workspace_id: str) -> str:
+        """Take one live run from the workspace's month and the server's day. A failure later in the same transaction rolls
+        both back. Returns the day it was counted on, for `return_live_run`."""
+        day = now()[:10]
         used_up = self.store.use_live_run(connection, workspace_id)
         if used_up is not None:
             raise BudgetReached(*used_up)
+        if self.daily_limit is not None:
+            if self.store.usage(connection, day, SERVICE) >= self.daily_limit:
+                raise ServiceFull()
+            self.store.add_usage(connection, day, SERVICE)
+        return day
 
     def cancel(self, run_id: str) -> Run:
         with self.store.connect(write=True) as connection:
@@ -163,15 +181,22 @@ class Workflow:
 
     def execute(self, run_id: str) -> None:
         """Run it. When runs queue, one that finds every slot taken stays queued, and each finishing run starts the next."""
-        next_id: str | None = run_id
-        while next_id and self._execute(next_id):
-            next_id = self.store.next_queued_run() if self.queueing else None
+        if self._execute(run_id):
+            self.drain()
 
-    def _execute(self, run_id: str) -> bool:
-        """False when it was not this call's to run: already taken, or no slot is free."""
+    def drain(self) -> None:
+        """Start the oldest queued run, and the next when it ends, until none is left or every slot is taken."""
+        while self.queueing and self._execute(None):
+            pass
+
+    def _execute(self, wanted: str | None) -> bool:
+        """Run one, or the oldest queued. False when there was none to run: already taken, or no slot is free."""
         with self.store.connect(write=True) as connection:
-            run = self.store.read_run(connection, run_id)
-            if run is None or run.status != "queued" or (self.queueing and self.store.running_count(connection) >= self.max_concurrent):
+            run_id = wanted or self.store.next_queued_run(connection)
+            run = self.store.read_run(connection, run_id) if run_id else None
+            if run_id is None or run is None or run.status != "queued":
+                return False
+            if self.queueing and (self.stopping or self.store.running_count(connection) >= self.max_concurrent):
                 return False
             campaign = self.store.read_campaign(connection, run.campaign_id)
             run.status = "running"
