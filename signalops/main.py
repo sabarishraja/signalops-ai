@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report
+from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, sso_routes
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
@@ -38,7 +38,7 @@ from .models import (
 from .providers import HTTP_TIMEOUT, MAX_BYTES, MAX_SOURCES, WORKERS, LiveResearch, OpenAIClassifier, ProviderError, validate_inputs
 from .public import LimitExceeded, PublicConfig, allowed_hosts
 from .sellers import load_sellers
-from .store import DEFAULT_WORKSPACE, Actor, LastWorkspace, Store, WorkspaceBusy
+from .store import DEFAULT_WORKSPACE, Actor, HomeWorkspace, LastWorkspace, Store, WorkspaceBusy
 from .workflow import HUMAN, BudgetReached, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
@@ -158,6 +158,7 @@ app = FastAPI(title="SignalOps AI", description="Local account research and huma
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
+app.include_router(sso_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -317,6 +318,8 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
         deleted = workflow.store.delete_workspace(workspace_id)
     except LastWorkspace as exc:
         raise HTTPException(409, "This is your company's only workspace. To close your account, open Your account and choose Delete account.") from exc
+    except HomeWorkspace as exc:
+        raise HTTPException(409, "This is your company's first workspace, which its single sign-on depends on. Ask SignalOps to remove your approved domains first.") from exc
     except WorkspaceBusy as exc:
         raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
     if not deleted:

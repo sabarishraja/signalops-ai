@@ -3,6 +3,7 @@ import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './wor
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { changeAsked } from './feedback.js';
 import { needsSource, origin, sourceButton, tally } from './lines.js';
+import { ssoPanel } from './sso.js';
 import { isOwner } from './team.js';
 
 /** The menu: [group, [page, title, icon]...]. */
@@ -326,7 +327,7 @@ export function activityPage(state) {
 export function settingsPage(state) {
   const settings = state.settings;
   const products = Array.isArray(settings.products) ? settings.products : Object.values(settings.products ?? {});
-  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + '</div></div>';
+  if (isCustomer()) return pageHead('Settings','This workspace, its limits and the tools it sends to.') + '<div class="split even"><div>' + workspacePanel(state) + '</div><div>' + budgetPanel(state) + integrationsPanel(state) + ssoPanel(state) + '</div></div>';
   const sellers = settings.sellers?.length ? settings.sellers : [{ id: 'kong', name: 'Products', description: '', products }];
   const limits = Object.entries(settings.limits ?? {});
   return pageHead('Settings','Research providers, integrations, limits and seller profiles.') +

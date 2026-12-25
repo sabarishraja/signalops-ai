@@ -73,4 +73,5 @@ def test_the_privacy_page_matches_the_code():
     text = " ".join(Path("web/privacy.html").read_text(encoding="utf-8").split())
     assert f"{accounts.SESSION_LIFETIME.days} days" in text
     assert "signalops_session" in text and "signalops_workspace" in text
+    assert "signalops_sso" in text and "10 minutes" in text  # sso.STATE_LIFETIME
     assert "24 hours" in text  # public.cleanup

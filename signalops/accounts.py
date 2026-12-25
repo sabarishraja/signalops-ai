@@ -114,7 +114,7 @@ class Accounts:
         """Email a sign-in link, if this address may sign in. Runs after the response, so timing reveals nothing."""
         with self.store.connect(write=True) as connection:
             self.store.purge_expired(connection, moment().isoformat())
-            if not self._may_sign_in(connection, email):
+            if not self._may_sign_in(connection, email) or self.requires_sso(connection, email):
                 return
             link = self._link(connection, email, LINK_LIFETIME)
         assert self.config.mailer
@@ -154,18 +154,28 @@ class Accounts:
                 or self.store.has_membership(connection, email)
                 or bool(self.store.open_invitations(connection, moment().isoformat(), email=email)))
 
+    def requires_sso(self, connection: sqlite3.Connection, email: str) -> bool:
+        """True when this address's company takes no emailed links. The operator is never bound by a customer's setting.
+        A suspended company's requirement stays, or an emailed link would outlast the suspension."""
+        if not self.config.companies or email == self.config.owner_email:
+            return False
+        found = self.store.sso_for(connection, email.rpartition("@")[2])
+        return found is not None and found[0].required
+
     def verify(self, token: str, agent: str) -> tuple[str, RegisterInput | None] | None:
         """Use a link once: returns a new session's secret and the company it registered, if any; or None. One
-        transaction, so two uses cannot both win."""
+        transaction, so two uses cannot both win. Raises Refused when the address must use single sign-on."""
         time = moment()
         with self.store.connect(write=True) as connection:
             email = self.store.take_link(connection, digest(token), time.isoformat())
             asked = self.store.take_registration(connection, digest(token)) if self.config.companies else None
             if email is None or not (asked or self._may_sign_in(connection, email)):
                 return None
+            if self.requires_sso(connection, email):
+                raise Refused("Your company requires single sign-on. Enter your work email to continue with it.")
             user = self.store.ensure_user(connection, email, time.isoformat())
             for invitation in self.store.open_invitations(connection, time.isoformat(), email=email):
-                self._join(connection, user, invitation)
+                self.join(connection, user, invitation)
             if email == self.config.owner_email and not self.config.public:
                 self.store.add_member(connection, DEFAULT_WORKSPACE, user.id, "owner", time.isoformat())
             if asked and self.store.has_company(connection, user.id):
@@ -192,9 +202,10 @@ class Accounts:
             self.store.name_user(connection, user.id, payload.name)
         self.store.write_event(connection, workspace_id, ("user", user.id, ""), "workspace.created", workspace_id, payload.company)
 
-    def _join(self, connection: sqlite3.Connection, user: User, invitation: Invitation) -> None:
+    def join(self, connection: sqlite3.Connection, user: User, invitation: Invitation) -> None:
         self.store.add_member(connection, invitation.workspace_id, user.id, invitation.role, moment().isoformat())
         self.store.delete_invitation(connection, invitation.workspace_id, invitation.id)
+        self.store.forget_removal(connection, invitation.workspace_id, user.email)
         self.store.write_event(connection, invitation.workspace_id, ("user", user.id, ""), "member.joined", user.id,
                                f"{user.email} as {invitation.role}")
 
@@ -217,16 +228,18 @@ class Accounts:
             invitation = self.store.save_invitation(connection, workspace_id, email, role, inviter.id, time.isoformat(),
                                                     (time + INVITATION_LIFETIME).isoformat())
             self.store.write_event(connection, workspace_id, ("user", inviter.id, ""), "member.invited", invitation.id, f"{email} as {role}")
-            link = self._link(connection, email, INVITATION_LIFETIME)
+            single = self.requires_sso(connection, email)
+            link = f"{self.config.base_url}/signin" if single else self._link(connection, email, INVITATION_LIFETIME)
         return invitation, link
 
     def send_invitation(self, invitation: Invitation, link: str, inviter: User) -> None:
         assert self.config.mailer
         name = safe_name(invitation.workspace_name)
         ability = "You can read everything in it and leave feedback on drafts." if invitation.role == "viewer" else "You can work in it with the team."
+        how = "It works once, for 7 days." if "#" in link else "Sign in there with your company's single sign-on within 7 days."
         self.config.mailer.send(invitation.email, f"{inviter.email} invited you to {name} on SignalOps", (
             f"{inviter.email} invited you to {name} on SignalOps. {ability}\n\nOpen this link to join:\n\n{link}\n\n"
-            "It works once, for 7 days. If you do not know the sender, ignore this email.\n"))
+            f"{how} If you do not know the sender, ignore this email.\n"))
 
     def send_request_notice(self, workspace_id: str, author: User, label: str) -> None:
         """Tell the owners that someone asked for a change, at most once an hour for each workspace. The request's
@@ -251,7 +264,7 @@ class Accounts:
         with self.store.connect(write=True) as connection:
             for invitation in self.store.open_invitations(connection, moment().isoformat(), email=user.email):
                 if invitation.id == invitation_id:
-                    self._join(connection, user, invitation)
+                    self.join(connection, user, invitation)
                     return invitation.workspace_id
         return None
 

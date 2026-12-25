@@ -31,6 +31,7 @@ const state = {
   filters: defaultFilters(), signalFilters: { account: '', kind: '', sort: 'newest' }, studioTab: 'email',
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
   companies: [], companyDetail: null,  // The operator's console.
+  sso: null,  // The company's single sign-on, for an owner.
   busy: false
 };
 
@@ -285,6 +286,10 @@ async function refreshPage() {
       const found = await api('/api/operator/companies' + (current.id ? '/' + encodeURIComponent(current.id) : '')).catch(error => { if (current.id) return null; throw error; });
       if (token !== navigationVersion) return;
       if (current.id) state.companyDetail = found; else state.companies = found;
+    } else if (current.page === 'settings' && companyOf(state) && isOwner(state)) {
+      const found = await api(workspaceUrl('/sso'));
+      if (token !== navigationVersion) return;
+      state.sso = found;
     } else if (current.page === 'campaigns') {
       state.campaignMetrics = await campaignMetrics();
       if (token !== navigationVersion) return;
@@ -584,6 +589,26 @@ async function runAction(action, value, trigger) {
       await switchWorkspace(joined.id);
       return;
     }
+    case 'copy-redirect':
+      await navigator.clipboard.writeText(value);
+      notify('Redirect address copied.');
+      break;
+    case 'require-sso':
+      await changeSso({required:value === 'yes'},value === 'yes' ? 'Single sign-on is now required.' : 'Emailed links work again.');
+      break;
+    case 'remove-sso':
+      await saveSso('DELETE',undefined,'Single sign-on is off.');
+      break;
+    case 'remove-domain':
+      state.companyDetail = await api('/api/operator/companies/' + encodeURIComponent(state.companyDetail.id) + '/domains/' + encodeURIComponent(value),{method:'DELETE'});
+      render(route(),{preserve:true});
+      notify('Removed ' + value + '. Everyone signed in there is signed out.');
+      break;
+    case 'allow-links':
+      state.companyDetail = await post('/api/operator/companies/' + encodeURIComponent(value) + '/allow-links');
+      render(route(),{preserve:true});
+      notify('Emailed links work again.');
+      break;
     case 'suspend-company':
       showDialog('Suspend ' + (state.companyDetail?.name ?? 'this company') + '?','Its people, API keys and scheduled checks stop at once. Nothing is deleted, and you can undo this.',
         '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) + button('Suspend',{action:'confirm-suspend-company',value,style:'danger'}) + '</div>');
@@ -801,6 +826,14 @@ async function approveDraft(id, acceptUnsourced = false) {
   notify('Approved: ' + channelLabel(draft.channel) + ' to ' + name,'success',canUndo(state) ? () => undoApproval(id) : null);
 }
 
+async function saveSso(method, body, message) {
+  state.sso = await api(workspaceUrl('/sso'),{method,body});
+  render(route(),{preserve:true});
+  notify(message);
+}
+
+const changeSso = (body, message) => saveSso('PATCH',body,message);
+
 async function changeCompany(id, change, message) {
   state.companyDetail = await api('/api/operator/companies/' + encodeURIComponent(id),{method:'PATCH',body:change});
   render(route(),{preserve:true});
@@ -834,6 +867,7 @@ async function switchWorkspace(id, message = '') {
   state.filters = defaultFilters();
   state.signalFilters = { account: '', kind: '', sort: 'newest' };
   state.account = null;
+  state.sso = null;
   state.details = [];
   state.review = [];
   state.reviewId = '';
@@ -844,7 +878,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['suspend-company','remove-member','revoke-key','copy-key','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['suspend-company','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -929,6 +963,7 @@ document.addEventListener('change',event => {
       state.signalFilters[target.id.slice(7)] = target.value;
       document.getElementById('signal-results').innerHTML = signalResults(state);
       break;
+    case 'sso-role': void mutation(() => changeSso({role:target.value},'New people will join as ' + target.value + 's.')); break;
     case 'studio-account': navigate('outreach',target.value); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
@@ -967,6 +1002,16 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify(change ? 'Your team will see your request.' : 'Comment added.');
     },event.submitter,document.getElementById('feedback-error'));
+  } else if (form.id === 'sso-form') {
+    event.preventDefault();
+    void mutation(() => saveSso('PUT',Object.fromEntries(new FormData(form)),'Single sign-on saved.'),event.submitter,document.getElementById('sso-error'));
+  } else if (form.id === 'domain-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      state.companyDetail = await post('/api/operator/companies/' + encodeURIComponent(form.dataset.company) + '/domains',{domain:new FormData(form).get('domain')});
+      render(route(),{preserve:true});
+      notify('Domain approved.');
+    },event.submitter,document.getElementById('domain-error'));
   } else if (form.id === 'company-limit-form') {
     event.preventDefault();
     void mutation(() => changeCompany(form.dataset.company,{run_limit:Number(new FormData(form).get('run_limit'))},'Limit saved.'),
