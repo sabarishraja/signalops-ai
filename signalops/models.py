@@ -142,7 +142,7 @@ class ScoutInput(Record):
     name: str = Field(min_length=2, max_length=60)
     looks_for: str = Field(min_length=5, max_length=300)
     phrases: list[Annotated[str, Field(min_length=3, max_length=60)]] = Field(min_length=1, max_length=10)
-    sources: list[SourceKind] = Field(default_factory=lambda: ["company", "news", "jobs"], min_length=1, max_length=3)
+    sources: list[SourceKind] = Field(default=["company", "news", "jobs"], min_length=1, max_length=3)
     points: int = Field(default=7, ge=1, le=10)
     topic: str = Field(min_length=3, max_length=60)  # Completes "I saw a public update about your ..."
     why_it_matters: str = Field(min_length=5, max_length=300)
