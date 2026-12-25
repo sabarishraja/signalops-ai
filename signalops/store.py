@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
-    Change, CompanyRef, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, SellerProfile, SessionInfo, Step, User, Watch, Workspace, now,
+    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, User, Watch, Workspace, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -81,6 +81,25 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE TABLE IF NOT EXISTS seller_profiles (
     id TEXT PRIMARY KEY, owner TEXT, created_at TEXT NOT NULL, payload TEXT NOT NULL,
     workspace_id TEXT NOT NULL DEFAULT 'default'
+);
+CREATE TABLE IF NOT EXISTS scouts (
+    id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, created_at TEXT NOT NULL, payload TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scouts_by_workspace ON scouts(workspace_id);
+CREATE TABLE IF NOT EXISTS signal_verdicts (
+    account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, signal_id TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY(account_id, signal_id)
+);
+CREATE TABLE IF NOT EXISTS contacts (
+    id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, email TEXT NOT NULL,
+    payload TEXT NOT NULL, UNIQUE(account_id, email)
+);
+CREATE TABLE IF NOT EXISTS contact_searches (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS do_not_contact (
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, value TEXT NOT NULL, added_at TEXT NOT NULL,
+    PRIMARY KEY(workspace_id, value)
 );
 CREATE TABLE IF NOT EXISTS watches (
     campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, payload TEXT NOT NULL
@@ -346,6 +365,7 @@ class Store:
             connection.execute("DELETE FROM company_sso WHERE company_id=?", (company_id,))
         connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
+        connection.execute("DELETE FROM scouts WHERE workspace_id=?", (workspace_id,))
         return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
 
     # ---- People ----------------------------------------------------------------------------
@@ -1349,6 +1369,7 @@ class Store:
             "AND id NOT IN (SELECT json_extract(payload, '$.seller_profile') FROM campaigns)",
             (created_before,),
         )
+        connection.execute("DELETE FROM scouts WHERE created_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces)", (created_before,))
         return deleted
 
     def delete_left_visitors(self, created_before: str, usage_before: str) -> int:
@@ -1358,6 +1379,7 @@ class Store:
         with self.connect() as connection:
             if not any(connection.execute(query, (value,)).fetchone() for query, value in (
                     (f"SELECT 1 FROM campaigns WHERE {theirs}", created_before), (f"SELECT 1 FROM seller_profiles WHERE {theirs}", created_before),
+                    (f"SELECT 1 FROM scouts WHERE {theirs}", created_before),
                     ("SELECT 1 FROM usage WHERE day < ?", usage_before))):
                 return 0
         with self.connect(write=True) as connection:
@@ -1366,8 +1388,73 @@ class Store:
                 "AND id NOT IN (SELECT campaign_id FROM runs WHERE status IN ('queued', 'running'))", (created_before,)).rowcount
             connection.execute(f"DELETE FROM seller_profiles WHERE {theirs} AND id NOT IN "
                                "(SELECT json_extract(payload, '$.seller_profile') FROM campaigns)", (created_before,))
+            connection.execute(f"DELETE FROM scouts WHERE {theirs}", (created_before,))
             connection.execute("DELETE FROM usage WHERE day < ?", (usage_before,))
         return deleted
+
+    # ---- Scouts and what people say about signals ----------------------------------------------
+
+    def scouts(self, workspace_id: str) -> list[Scout]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT payload FROM scouts WHERE workspace_id=? ORDER BY created_at, rowid", (workspace_id,))
+            return [Scout.model_validate_json(row[0]) for row in rows]
+
+    def add_scout(self, workspace_id: str, scout: Scout, limit: int) -> bool:
+        """False when the workspace has `limit` of them. Counted and inserted together."""
+        with self.connect(write=True) as connection:
+            if connection.execute("SELECT COUNT(*) FROM scouts WHERE workspace_id=?", (workspace_id,)).fetchone()[0] >= limit:
+                return False
+            connection.execute("INSERT INTO scouts VALUES (?, ?, ?, ?)", (scout.id, workspace_id, scout.created_at, scout.model_dump_json()))
+            return True
+
+    def update_scout(self, workspace_id: str, scout: Scout) -> bool:
+        with self.connect(write=True) as connection:
+            return connection.execute("UPDATE scouts SET payload=? WHERE id=? AND workspace_id=?",
+                                      (scout.model_dump_json(), scout.id, workspace_id)).rowcount > 0
+
+    def delete_scout(self, workspace_id: str, scout_id: str) -> bool:
+        """Delete it and take it out of the workspace's campaigns."""
+        with self.connect(write=True) as connection:
+            if not connection.execute("DELETE FROM scouts WHERE id=? AND workspace_id=?", (scout_id, workspace_id)).rowcount:
+                return False
+            for row in connection.execute("SELECT payload FROM campaigns WHERE workspace_id=?", (workspace_id,)).fetchall():
+                campaign = Campaign.model_validate_json(row[0])
+                if scout_id in campaign.agents:
+                    campaign.agents.remove(scout_id)
+                    self.write_campaign(connection, campaign)
+            return True
+
+    def steps(self, workspace_id: str, limit: int = 2000) -> list[tuple[Step, str]]:
+        """The workspace's latest steps with their campaign ids, newest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT steps.payload, campaign_id FROM steps JOIN runs ON runs.id=run_id JOIN campaigns ON campaigns.id=campaign_id "
+                "WHERE workspace_id=? ORDER BY steps.rowid DESC LIMIT ?", (workspace_id, limit))
+            return [(Step.model_validate_json(row[0]), row[1]) for row in rows]
+
+    @staticmethod
+    def set_verdict(connection: sqlite3.Connection, verdict: Verdict) -> None:
+        connection.execute("INSERT INTO signal_verdicts VALUES (?, ?, ?) ON CONFLICT(account_id, signal_id) DO UPDATE SET payload=excluded.payload",
+                           (verdict.account_id, verdict.signal_id, verdict.model_dump_json()))
+
+    @staticmethod
+    def clear_verdict(connection: sqlite3.Connection, account_id: str, signal_id: str) -> None:
+        connection.execute("DELETE FROM signal_verdicts WHERE account_id=? AND signal_id=?", (account_id, signal_id))
+
+    def verdicts(self, account_id: str | None = None, workspace_id: str | None = None) -> list[Verdict]:
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT signal_verdicts.payload FROM signal_verdicts JOIN accounts ON accounts.id=account_id "
+                "JOIN campaigns ON campaigns.id=campaign_id WHERE (? IS NULL OR account_id=?) AND (? IS NULL OR workspace_id=?)",
+                (account_id, account_id, workspace_id, workspace_id))
+            return [Verdict.model_validate_json(row[0]) for row in rows]
+
+    # ---- Contacts --------------------------------------------------------------------------
+
+    def contacts(self, account_id: str) -> list[Contact]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT payload FROM contacts WHERE account_id=? ORDER BY rowid", (account_id,))
+            return [Contact.model_validate_json(row[0]) for row in rows]
 
     # ---- CRM -------------------------------------------------------------------------------
 

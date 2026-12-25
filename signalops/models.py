@@ -33,6 +33,7 @@ class CampaignInput(Record):
     technology_interests: str | list[str] = ""
     objective: str = Field(default="Find accounts worth a discovery conversation", max_length=500)
     seller_profile: str = Field(default="kong", max_length=60)
+    agents: list[str] = Field(default_factory=list, max_length=5)  # Scouts that run in this campaign.
 
 
 class Campaign(CampaignInput):
@@ -96,6 +97,122 @@ class Evidence(Record):
     category_hint: str | None = None
 
 
+SourceKind = Literal["company", "news", "jobs"]
+
+
+class SourceVisit(Record):
+    """One place the agents looked for an account in its latest research. Never any page text."""
+
+    kind: SourceKind
+    url: str
+    outcome: Literal["read", "nothing", "refused", "failed"]
+    detail: str = Field(default="", max_length=300)
+
+
+class Ground(Record):
+    """The sentence a signal rests on, and who found it."""
+
+    evidence_id: str
+    quote: str
+    found_by: Literal["rule", "model", "rule and model", "sample label", "agent"]
+
+
+class NearMiss(Record):
+    """A sentence that matched a signal and was turned down."""
+
+    category: str
+    evidence_id: str
+    quote: str
+    reason: str
+
+
+class Finding(Record):
+    """What a scout found: words that stand in a stored source."""
+
+    agent_id: str
+    version: int
+    evidence_id: str
+    quote: str
+    found_by: Literal["phrase", "model", "phrase and model"]
+
+
+class ScoutInput(Record):
+    """An agent a company makes: what to look for on the pages the Research agent stored."""
+
+    name: str = Field(min_length=2, max_length=60)
+    looks_for: str = Field(min_length=5, max_length=300)
+    phrases: list[Annotated[str, Field(min_length=3, max_length=60)]] = Field(min_length=1, max_length=10)
+    sources: list[SourceKind] = Field(default_factory=lambda: ["company", "news", "jobs"], min_length=1, max_length=3)
+    points: int = Field(default=7, ge=1, le=10)
+    topic: str = Field(min_length=3, max_length=60)  # Completes "I saw a public update about your ..."
+    why_it_matters: str = Field(min_length=5, max_length=300)
+    timing: bool = False  # A reason to write now, rather than a hint of what to sell.
+    search: bool = False  # One web search of its own for each account, in live research.
+
+
+class ScoutChange(Record):
+    enabled: bool
+
+
+class Scout(ScoutInput):
+    id: str
+    version: int = 1
+    enabled: bool = True
+    created_at: str
+    updated_at: str
+
+
+class VerdictInput(Record):
+    verdict: Literal["right", "wrong"] | None  # None takes the mark back.
+
+
+class Verdict(Record):
+    """What a person said about a signal, and the sources it cited when they said it."""
+
+    account_id: str
+    signal_id: str
+    agent_id: str  # "signals" for the built-in agent, or a scout's id.
+    verdict: Literal["right", "wrong"]
+    evidence_ids: list[str]
+    at: str
+
+
+class ContactSource(Record):
+    url: str
+    seen_on: str | None = None
+
+
+class Contact(Record):
+    """A person a contact provider named. SignalOps never works out an address by itself."""
+
+    id: str
+    account_id: str
+    provider: Literal["hunter", "sample"]
+    first_name: str = ""
+    last_name: str = ""
+    title: str = ""
+    email: str
+    confidence: int | None = Field(default=None, ge=0, le=100)
+    verification: Literal["valid", "accept_all", "unknown", "invalid"] = "unknown"
+    verified_on: str | None = None
+    linkedin: str = ""
+    role: str = ""  # The suggested role this person was found for.
+    sources: list[ContactSource] = Field(default_factory=list)
+    found_at: str
+    chosen: bool = False
+
+
+class Suppression(Record):
+    """An address or a domain that must not be contacted."""
+
+    value: str
+    added_at: str
+
+
+class SuppressionInput(Record):
+    value: str = Field(min_length=3, max_length=254)
+
+
 class Signal(Record):
     id: str
     category: str
@@ -105,6 +222,11 @@ class Signal(Record):
     recency: str
     confidence: Literal["High", "Medium", "Low"]
     implication: str
+    grounds: list[Ground] = Field(default_factory=list)
+    points: int | None = None  # What it adds to the score.
+    agent_id: str | None = None  # The scout that found it. None for the built-in rules.
+    topic: str = ""  # Set with agent_id: how drafts name it, and whether it is a reason to write now.
+    timing: bool = False
 
 
 class PersonaTemplate(Record):
@@ -299,6 +421,9 @@ class Account(AccountSummary):
     drafts: list[Draft] = Field(default_factory=list)
     action: Action | None = None
     research_notes: list[str] = Field(default_factory=list)
+    visits: list[SourceVisit] = Field(default_factory=list)
+    findings: list[Finding] = Field(default_factory=list)
+    near_misses: list[NearMiss] = Field(default_factory=list)
     # Monitoring memory: every evidence id each signal has cited, and when the first check happened.
     signal_history: dict[str, list[str]] = Field(default_factory=dict)
     baseline_at: str | None = None
@@ -386,6 +511,7 @@ class Step(Record):
     inputs: dict[str, str | int] = Field(default_factory=dict)
     outputs: dict[str, str | int] = Field(default_factory=dict)
     trace: list[AgentMessage] = Field(default_factory=list)
+    agent_id: str | None = None  # The scout whose turn this was.
 
 
 class Run(Record):
@@ -428,6 +554,7 @@ class IntegrationsInput(Record):
     webhook_url: str | None = Field(default=None, max_length=500)
     webhook_secret: str | None = Field(default=None, max_length=200)
     hubspot_token: str | None = Field(default=None, max_length=200)
+    hunter_key: str | None = Field(default=None, max_length=200)
 
 
 # ---- People, teams and the audit log -------------------------------------------------------------
