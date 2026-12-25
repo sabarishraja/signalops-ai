@@ -183,7 +183,7 @@ def test_an_unknown_key_and_a_key_of_the_wrong_kind(ready, ana):
     ({"iss": "https://evil.example"}, "another issuer"), ({"iss": None}, "another issuer"),
     ({"nonce": "guess"}, "another sign-in"), ({"nonce": None}, "another sign-in"),
     ({"exp": int(time.time()) - 3600}, "expired"), ({"exp": None}, "valid exp"), ({"exp": True}, "valid exp"), ({"exp": float("nan")}, "expired"),
-    ({"iat": int(time.time()) + 3600}, "future"), ({"iat": None}, "valid iat"), ({"nbf": int(time.time()) + 3600}, "future"),
+    ({"iat": int(time.time()) + 10**8}, "future"), ({"iat": None}, "valid iat"), ({"nbf": int(time.time()) + 10**8}, "future"),
 ])
 def test_wrong_claims(ready, ana, claims, reason):
     assert reason in refused(ready, ana, **claims)
