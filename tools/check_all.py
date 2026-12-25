@@ -54,6 +54,7 @@ def run(name: str, command: list[str], shard: str = "") -> tuple[str, int, float
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="replace")  # A failure may quote characters this console cannot show.
     words = sys.argv[1:]
     files = [path for path in glob.glob("tests/test_*.py", root_dir=ROOT) if not words or any(word in path for word in words)]
     files.sort(key=lambda path: -(ROOT / path).stat().st_size)  # Roughly the longest first.

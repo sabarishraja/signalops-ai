@@ -441,6 +441,7 @@
   .matches p + p {margin-top:4px}
   .turned-down {margin-top:20px; font-size:15px}
   .verdict {display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--mute)}
+  .verdict .button {color:var(--ink)}
   .left-out {padding-top:14px}
   .visits li {display:grid; grid-template-columns:104px minmax(0,1fr); gap:16px; padding:10px 0; border-bottom:1px solid var(--line)}
   .contacts li {display:grid; gap:2px; padding:14px 0; border-bottom:1px solid var(--line)}

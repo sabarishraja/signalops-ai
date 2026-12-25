@@ -1432,7 +1432,8 @@ setInterval(async () => {
     if (completed && current.page === 'campaigns' && current.id !== 'new') state.campaignMetrics = await campaignMetrics();
     if (['overview','activity','campaigns'].includes(current.page) && current.id !== 'new') render(current,{preserve:true});
     if (current.page === 'accounts') updateAccountResults();
-    if (completed && ['overview','signals','account','outreach','review'].includes(current.page)) {
+    const writing = document.getElementById('scout-form');  // Leave a half-written agent alone.
+    if (completed && !writing && ['overview','signals','account','outreach','review','agents'].includes(current.page)) {
       const line = document.activeElement?.dataset?.line;
       const at = line === undefined ? null : getSelection().focusOffset;
       await refreshPage();
