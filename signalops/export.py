@@ -6,7 +6,7 @@ import re
 
 from fastapi.responses import Response
 
-from .models import Account, Channel
+from .models import Account, Channel, Contact
 
 EXPORT_FIELDS = (
     "campaign_id", "account_id", "account", "domain", "mode", "score", "priority", "channel",
@@ -28,8 +28,9 @@ def split_subject(body: str) -> tuple[str, str]:
     return (first[8:].strip(), rest.strip()) if first.startswith("Subject:") else ("", body)
 
 
-def sequencer_row(account: Account) -> dict[str, str | int | None] | None:
-    """One row per account, as sequencers import it. Contact fields stay empty: SignalOps never guesses a person."""
+def sequencer_row(account: Account, contact: Contact | None = None) -> dict[str, str | int | None] | None:
+    """One row per account, as sequencers import it. Contact fields are empty until a person chooses a contact:
+    SignalOps never guesses one."""
     approved = {draft.channel: draft for draft in account.drafts if draft.status == "approved"}
     used = [approved[key] for key in SEQUENCER_CHANNELS if key in approved]
     if not used:
@@ -38,7 +39,8 @@ def sequencer_row(account: Account) -> dict[str, str | int | None] | None:
     next_subject, next_body = split_subject(approved["follow_up"].body) if "follow_up" in approved else ("", "")
     cited = {item for draft in used for item in draft.evidence_ids}
     return {
-        "email": "", "first_name": "", "last_name": "", "company_name": account.name, "website": account.domain,
+        "email": contact.email if contact else "", "first_name": contact.first_name if contact else "",
+        "last_name": contact.last_name if contact else "", "company_name": account.name, "website": account.domain,
         "suggested_role": account.action.persona if account.action else None, "fit_score": account.score,
         "email_subject": subject, "email_body": body, "follow_up_subject": next_subject, "follow_up_body": next_body,
         "linkedin_message": approved["linkedin"].body if "linkedin" in approved else "",

@@ -1,14 +1,15 @@
-"""Per-workspace integrations: each client workspace has its own webhook and HubSpot token.
+"""Per-workspace integrations: each client workspace has its own webhook, HubSpot token and Hunter key.
 
 Tokens are stored encrypted (Fernet) under SIGNALOPS_SECRET_KEY, so a copied or backed-up database reveals none.
 The default workspace falls back to the environment variables, as before workspaces existed. Other workspaces never
-do, so one client's approvals cannot reach the operator's own Slack or CRM by accident. Public mode has none.
+do, so one client's approvals cannot reach the operator's own Slack or CRM, or spend its Hunter credits, by accident. Public mode has none.
 """
 
 import hashlib
 import json
 import logging
 import os
+import re
 import threading
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -16,12 +17,13 @@ from urllib.parse import urlsplit
 from cryptography.fernet import Fernet, InvalidToken
 
 from . import crm, notify
+from .contacts import Hunter
 from .providers import ProviderError, resolve_public_url
 from .store import DEFAULT_WORKSPACE, Store
 
 LOG = logging.getLogger("signalops.integrations")
 
-FIELDS = ("webhook_url", "webhook_secret", "hubspot_token")
+FIELDS = ("webhook_url", "webhook_secret", "hubspot_token", "hunter_key")
 Source = Literal["workspace", "environment"]
 
 
@@ -88,7 +90,7 @@ def check_public_webhook(url: str) -> None:
 
 
 class Integrations:
-    """Resolves the webhook and HubSpot client for a workspace. Clients are cached per saved value, so delivery
+    """Resolves the webhook, HubSpot and Hunter client for a workspace. Clients are cached per saved value, so delivery
     status survives between requests and a change takes effect at once."""
 
     def __init__(self, store: Store, public: bool) -> None:
@@ -99,6 +101,7 @@ class Integrations:
             "webhook_url": os.getenv("SIGNALOPS_WEBHOOK_URL", "").strip(),
             "webhook_secret": os.getenv("SIGNALOPS_WEBHOOK_SECRET", "").strip(),
             "hubspot_token": os.getenv("HUBSPOT_TOKEN", "").strip(),
+            "hunter_key": os.getenv("HUNTER_API_KEY", "").strip(),
         }
         if self.env.get("webhook_url"):
             check_webhook_url(self.env["webhook_url"])
@@ -107,6 +110,7 @@ class Integrations:
         # One client per workspace, replaced when its saved value changes, so the cache never outgrows the workspaces.
         self._webhooks: dict[str, tuple[str, notify.Webhook]] = {}
         self._hubspots: dict[str, tuple[str, crm.HubSpot]] = {}
+        self._hunters: dict[str, Hunter] = {}
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
 
@@ -137,6 +141,8 @@ class Integrations:
         url = (changes.get("webhook_url") or "").strip()
         if url:
             check_public_webhook(url)  # Before the lock: it may resolve DNS.
+        if not re.fullmatch(r"[\x21-\x7e]*", (changes.get("hunter_key") or "").strip()):
+            raise ValueError("The Hunter key has characters a key cannot have. Copy it again from Hunter.")
         with self._save_lock:
             values = self.saved(workspace_id)
             for key in FIELDS:
@@ -196,6 +202,16 @@ class Integrations:
             self._hubspots[workspace_id] = (token, client)
             return client
 
+    def hunter(self, workspace_id: str) -> Hunter | None:
+        key = self.resolved(workspace_id).get("hunter_key", ("", ""))[0]
+        if not key:
+            return None
+        with self._lock:
+            client = self._hunters.get(workspace_id)
+            if client is None or client.key != key:
+                client = self._hunters[workspace_id] = Hunter(key=key)
+            return client
+
     def status(self, workspace_id: str) -> dict[str, Any]:
         """What Settings shows. Never a secret: hosts, flags, sources and the last delivery."""
         values = self.resolved(workspace_id)
@@ -219,4 +235,5 @@ class Integrations:
                 **({k: v for k, v in hubspot.status().items() if k != "configured"} if hubspot else
                    {"last_status": None, "last_at": None, "last_error": None}),
             },
+            "hunter": {"configured": "hunter_key" in values, "source": values["hunter_key"][1] if "hunter_key" in values else None},
         }

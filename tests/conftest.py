@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 @pytest.fixture(autouse=True)
 def no_provider_keys(monkeypatch):
     """No test may reach a paid provider or a real CRM with the developer's keys from .env. Empty values are not refilled."""
-    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN"):
+    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY"):
         monkeypatch.setenv(key, "")
 
 

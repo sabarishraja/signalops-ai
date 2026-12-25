@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
+from . import account_routes, agents, contact_routes, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
@@ -118,6 +118,7 @@ async def lifespan(app: FastAPI):
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
     app.state.crm = integrations.env_hubspot
     if not config.enabled:
+        workflow.live.directory = integrations.hunter
         workflow.on_alerts = lambda campaign, alerts: deliver_alerts(
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
     if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
@@ -187,6 +188,7 @@ app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
 app.include_router(update_routes.router)
 app.include_router(sso_routes.router)
+app.include_router(contact_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -333,10 +335,10 @@ def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, r
                                  'print(Fernet.generate_key().decode())"') from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    names = {"webhook_url": "webhook URL", "webhook_secret": "signing secret", "hubspot_token": "HubSpot token"}
+    names = {"webhook_url": "webhook URL", "webhook_secret": "signing secret", "hubspot_token": "HubSpot token", "hunter_key": "Hunter key"}
     changed = [("removed " if value == "" else "saved ") + names[key] for key, value in payload.model_dump(exclude_none=True).items()]
     if changed:
-        record(request, "integrations.changed", workspace_id, ", ".join(changed).capitalize().replace("hubspot", "HubSpot").replace("url", "URL"), workspace_id)
+        record(request, "integrations.changed", workspace_id, ", ".join(changed).capitalize().replace("hubspot", "HubSpot").replace("hunter", "Hunter").replace("url", "URL"), workspace_id)
     return integrations_of(request).status(workspace_id)
 
 
@@ -493,7 +495,7 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
     if payload.mode == "demo" and is_customer(request, workflow):
         raise HTTPException(422, "Sample data is not available here. Choose live research.")
     if payload.mode == "live":
-        workflow.live.require_discovery_input(payload)
+        workflow.live.require_discovery_input(payload, scope_of(request).workspace_id)
     config = config_of(request)
     scope = scope_of(request)
     share = allowance(request)
@@ -946,10 +948,13 @@ def export(
     with store.snapshot() as connection:
         records = [found for item in store.account_ids(connection, campaign_id, account_id)
                    if (found := store.read_account(connection, item)) is not None and found.campaign_id in visible]
+        never = {item.value for item in store.suppressions(connection, scope_of(request).workspace_id)}
+        chosen = {item.account_id: item for account in records for item in store.read_contacts(connection, account.id)
+                  if item.chosen and not store.is_suppressed(never, item.email)}
     record(request, "export.downloaded", campaign_id or "", f"{format.upper()}, {'approved drafts' if approved_only or format == 'sequencer' else 'all drafts'}")
     if format == "sequencer":
         name = f"signalops-{export_slug(request, workflow)}-sequencer.csv"
-        return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account))],
+        return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account, chosen.get(account.id)))],
                         {"Content-Disposition": f'attachment; filename="{name}"'})
     rows: list[dict[str, str | int | None]] = []
     for account in records:
