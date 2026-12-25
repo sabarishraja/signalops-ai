@@ -174,6 +174,8 @@ class Verdict(Record):
     agent_id: str  # "signals" for the built-in agent, or a scout's id.
     verdict: Literal["right", "wrong"]
     evidence_ids: list[str]
+    # Sources judged wrong for this signal. They stay rejected when a later version of it is marked right.
+    rejected: list[str] = Field(default_factory=list)
     at: str
 
 

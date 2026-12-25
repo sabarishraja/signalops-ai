@@ -379,3 +379,13 @@ def test_no_linkedin_excerpt_is_taken_from_any_search(monkeypatch):
         {"url": "https://www.linkedin.com/posts/acme", "title": "Acme", "content": "Acme launched a gateway."},
         {"url": "https://news.example.com/acme", "title": "Acme", "content": "Acme launched a gateway."}]})
     assert [hit.url for hit in providers.LiveResearch("key").search_hits("acme", 5)] == ["https://news.example.com/acme"]
+
+
+def test_a_star_in_an_agents_phrase_matches_job_titles():
+    from signalops.jobs import Role, choose
+    from signalops.models import Scout
+    from signalops.scouts import TEMPLATES
+
+    sales = Scout(**TEMPLATES[3].model_dump(), id="s", created_at="x", updated_at="x")
+    [(role, _)] = choose([Role("Senior Account Executives, EMEA", "https://jobs.example/1"), Role("Chef", "https://jobs.example/2")], [sales])
+    assert role.url.endswith("/1")

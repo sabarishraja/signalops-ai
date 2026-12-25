@@ -6,13 +6,13 @@ import logging
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import uuid4
 
 from . import agents, crew, monitor, providers, scouts
-from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, now
+from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, Verdict, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import SERVICE, Store, identifier
 
@@ -77,16 +77,19 @@ def evidence_fingerprint(account: Account) -> str:
     return hashlib.sha256(json.dumps(sorted((item.id, item.excerpt) for item in account.evidence)).encode()).hexdigest()
 
 
-def drafts_basis(account: Account) -> str:
-    """Everything the drafts are written from: sources, product hypotheses, roles and what scouts call their signals."""
+def drafts_basis(account: Account, verdicts: Iterable[Verdict] = ()) -> str:
+    """Everything the drafts are written from: sources, product hypotheses, roles, what scouts say and what people judged wrong."""
     basis: list = [
         evidence_fingerprint(account),
         [(item.product_id, sorted(item.signal_ids)) for item in account.recommendations],
         [item.role for item in account.personas],
     ]
-    found = [(item.id, item.topic, item.points) for item in account.signals if item.agent_id]
+    found = [(item.id, item.topic, item.points, item.timing, item.explanation) for item in account.signals if item.agent_id]
     if found:  # Left out otherwise, so accounts without scouts keep the fingerprint they were reviewed with.
         basis.append(found)
+    rejected = sorted((item.signal_id, item.rejected) for item in verdicts if item.rejected)
+    if rejected:
+        basis.append(rejected)
     return hashlib.sha256(json.dumps(basis).encode()).hexdigest()
 
 
@@ -258,11 +261,17 @@ class Workflow:
         for stage in STAGES:
             if not self.run_stage(run_id, campaign, stage, account_id):
                 return False
-            if stage == RESEARCH:
+            if stage == RESEARCH and not self.finished(run_id, SIGNALS, account_id):  # A scout added before a retry comes too late.
                 for scout in self.scouts(campaign):
                     if not self.run_stage(run_id, campaign, "scout:" + scout.id, account_id, scout):
                         return False
         return True
+
+    def finished(self, run_id: str, stage: str, account_id: str) -> bool:
+        with self.store.connect() as connection:
+            run = self.store.read_run(connection, run_id)
+        step_id = identifier(run_id, stage, account_id)
+        return run is not None and any(item.id == step_id and item.status == "completed" for item in run.steps)
 
     def finish(self, run_id: str, outcome: RunStatus) -> None:
         with self.store.connect(write=True) as connection:
@@ -463,7 +472,7 @@ class Workflow:
                     account.research_notes.append(provider_failure)
             account.signals = agents.detect_signals(account, votes, self.scouts(campaign), self.store.verdicts(account.id))
             account.near_misses = agents.near_misses(account)
-            alerts = monitor.diff(account, run_id)
+            alerts = monitor.diff(account, run_id, scouts=self.scouts(campaign))
             summary = f"{len(account.signals)} evidence-backed signal(s)."
             if alerts:
                 summary += f" {len(alerts)} change(s) since the last check."
@@ -490,7 +499,7 @@ class Workflow:
             # account without a recommendation gets the template's "research first" note at no cost.
             if campaign.mode == "live" and self.model and account.recommendations:
                 writer, checker = crew.ModelWriter(self.model), crew.ModelChecker(self.model)
-            basis = drafts_basis(account)
+            basis = drafts_basis(account, self.store.verdicts(account.id))
             if account.drafts and account.drafts_basis in (basis, SAME_SOURCES):
                 account.drafts_basis = basis
                 note = AgentMessage(agent="Writer", action="kept drafts", at=now(),
@@ -513,6 +522,11 @@ class Workflow:
         if stage == QUALITY:
             for draft in account.drafts:
                 crew.recheck(draft, account)
+                # A kept draft can lose its support, for example when a signal is no longer found. Its approval goes with it.
+                loose = {line.text for line in draft.review.lines if line.kind == "unsupported"} - set(draft.confirmed_lines)
+                if draft.status == "approved" and (loose or draft.review.status != "pass"):
+                    draft.status, draft.approved_at, draft.approved_by, draft.confirmed_lines = "pending", None, None, []
+                    draft.updated_at = now()
             passed = sum(draft.review.status == "pass" for draft in account.drafts)
             traced, claims = self.coverage(account)
             note = AgentMessage(

@@ -189,6 +189,15 @@ def test_network_failures_large_answers_and_odd_keys_are_safe(monkeypatch):
     with pytest.raises(ContactError, match="could not be reached") as error:
         Hunter(KEY, transport=httpx.MockTransport(down)).people(make_account(), ["CTO"])
     assert len(calls) == 2 and KEY not in str(error.value)
+    calls.clear()
+
+    def lost(request):
+        calls.append(1)
+        raise httpx.ReadTimeout("late")
+
+    with pytest.raises(ContactError, match="may have used credits"):  # Hunter may have charged for it, so it is not sent again.
+        Hunter(KEY, transport=httpx.MockTransport(lost)).people(make_account(), ["CTO"])
+    assert len(calls) == 1
     with pytest.raises(ContactError, match="too much data"):
         Hunter(KEY, transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 1_000_001))).people(make_account(), ["CTO"])
     with pytest.raises(ContactError, match="unreadable"):
@@ -448,6 +457,10 @@ def test_public_demo_has_only_simulated_contacts(hunter, tmp_path, monkeypatch):
         assert http.delete(f"/api/contacts/{person}?never=true", headers=me).status_code == 403
         assert len(listed(http, sample, headers=me)["contacts"]) >= 1
         assert http.delete(f"/api/contacts/{person}", headers=me).status_code == 204
+        shared = next(item["id"] for item in http.get("/api/accounts", headers=me).json() if item["campaign_id"] != campaign["id"] and item["strongest_signal"])
+        person = ok(find(http, shared, headers=me))["contacts"][0]["id"]
+        assert http.post(f"/api/contacts/{person}/choose", json={"chosen": True}, headers=me).status_code == 403
+        assert http.delete(f"/api/contacts/{person}", headers=me).status_code == 403
         real = live_account(http, campaign["workspace_id"])
         view = listed(http, real, headers=me)
         assert view["available"] is False and view["provider"] is None and "public demo" in view["reason"]

@@ -92,6 +92,18 @@ def objection(sentence: str, timing: bool, strict: bool = False) -> str:
     return ""
 
 
+def quoted_fairly(quote: str, text: str, timing: bool) -> bool:
+    """Whether the full sentences around a quote count. "launch a program" must not be cut out of "we may launch a program"."""
+    at = text.find(quote)
+    while at >= 0:
+        start = max((text.rfind(mark, 0, at) for mark in ".!?\n"), default=-1) + 1
+        ends = [found for mark in ".!?\n" if (found := text.find(mark, at + len(quote))) >= 0]
+        if not objection(text[start:min(ends, default=len(text))], timing, strict=True):
+            return True
+        at = text.find(quote, at + 1)
+    return False
+
+
 def judge(pattern: str, timing: bool, text: str, strict: bool = False) -> tuple[list[str], list[tuple[str, str]]]:
     """(sentences that count, sentences that match but were turned down, with the reason)."""
     accepted, refused = [], []
@@ -131,7 +143,7 @@ def _age(published_at: str, mode: str) -> int | None:
 
 
 def _judged_wrong(verdicts: Iterable[Verdict]) -> dict[str, set[str]]:
-    return {item.signal_id: set(item.evidence_ids) for item in verdicts if item.verdict == "wrong"}
+    return {item.signal_id: set(item.rejected) for item in verdicts if item.rejected}
 
 
 def detect_signals(

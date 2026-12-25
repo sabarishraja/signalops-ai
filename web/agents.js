@@ -44,7 +44,7 @@ export function agentsPage(state) {
     '<div class="sections">' + panel('Your agents',own.length ? roster(own,'Your agents') : empty('You have not made an agent yet','An agent of yours looks for one thing that matters to you, such as a pricing change or a new partner, in the pages the Research agent stored.',
       isReadOnly() ? '' : anchor('Make an agent',link('new')))) +
     panel('Built-in agents',roster(agents.filter(agent => !agent.scout),'Built-in agents'),{text:'In the order they work'}) +
-    '<p class="fine muted">These are counts from this workspace. Marks show whether people here agreed with an agent. They are not a measured accuracy.</p>' +
+    '<p class="fine muted">These are counts from this workspace, over its latest 2,000 agent turns. Marks show whether people here agreed with an agent. They are not a measured accuracy.</p>' +
     (state.sources?.length ? sourcesPanel(state.sources) : '') + '</div>';
 }
 
@@ -164,12 +164,14 @@ export const groundNote = ground => ground ? foundBy[ground.found_by] ?? '' : ''
 
 /** The mark people leave on a signal. `fixed`: the shared sample, which nobody may mark. */
 export function verdictLine(account, signal, verdicts, fixed) {
-  const mark = verdicts.find(item => item.signal_id === signal.id)?.verdict;
+  const last = verdicts.find(item => item.signal_id === signal.id);
+  const back = last?.verdict === 'wrong' && signal.evidence_ids.some(id => !last.rejected.includes(id));  // It returned with a source nobody has judged.
+  const mark = back ? '' : last?.verdict;
   const value = verdict => account.id + '~' + signal.id + '~' + verdict;
-  const said = mark === 'wrong' ? 'Marked wrong. From the next run it is left out, until a source it has not cited turns up.' : mark === 'right' ? 'Marked right.' : '';
+  const said = mark === 'wrong' ? 'Marked wrong. From the next run it is left out, until a source it has not cited turns up.' : mark === 'right' ? 'Marked right.' : back ? 'It was marked wrong before, and is back with a new source.' : '';
   if (fixed || isReadOnly()) return said ? '<p class="fine muted">' + said + '</p>' : '';
   return '<div class="verdict" data-testid="verdict">' + (mark ? '<span>' + said + '</span>' + button('Take the mark back',{action:'judge-signal',value:value(''),style:'text'})
-    : '<span>Is this signal right?</span>' + button('Right',{action:'judge-signal',value:value('right'),small:true}) + button('Wrong',{action:'judge-signal',value:value('wrong'),small:true})) + '</div>';
+    : '<span>' + (back ? said + ' ' : '') + 'Is this signal right?</span>' + button('Right',{action:'judge-signal',value:value('right'),small:true}) + button('Wrong',{action:'judge-signal',value:value('wrong'),small:true})) + '</div>';
 }
 
 /** Signals a person marked wrong that the last run left out. */

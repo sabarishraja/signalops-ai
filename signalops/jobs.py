@@ -194,8 +194,10 @@ def _excerpt(role: Role, engineering: bool) -> str:
 def choose(roles: Sequence[Role], scouts: Sequence[Scout]) -> list[tuple[Role, str]]:
     """At most two roles with their excerpts: what an agent asked about, then engineering roles the hiring rules know.
     A role that adds a new reason goes first. Ties go by address, so an unchanged board gives the same roles."""
+    from .scouts import pattern_of  # Here, because scouts imports providers, which imports this module.
+
     phrases = {
-        scout.id: re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, item.split())) for item in scout.phrases) + r")(?!\w)", re.I)
+        scout.id: re.compile(pattern_of(scout.phrases), re.I)
         for scout in scouts if "jobs" in scout.sources
     }
     pool: list[tuple[bool, set[str], Role, str]] = []

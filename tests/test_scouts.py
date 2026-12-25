@@ -155,7 +155,7 @@ def test_near_misses_say_why_a_sentence_was_turned_down():
 def test_a_wrong_mark_leaves_a_signal_out_until_a_new_source_appears():
     account = account_with(source("Acme signed a strategic partnership."))
     [signal] = found_by(account, scout())
-    wrong = Verdict(account_id="a1", signal_id=signal.id, agent_id="scout-1", verdict="wrong", evidence_ids=["e1"], at="x")
+    wrong = Verdict(account_id="a1", signal_id=signal.id, agent_id="scout-1", verdict="wrong", evidence_ids=["e1"], rejected=["e1"], at="x")
     assert agents.detect_signals(account, None, [scout()], [wrong]) == []
     account.evidence.append(source("Acme is partnering with Initech.", "e2"))
     account.findings = []
@@ -382,3 +382,94 @@ def test_where_the_agents_looked_is_kept_when_research_fails(client, monkeypatch
     client.post(f"/api/campaigns/{campaign['id']}/run")
     found = [item for item in client.get("/api/accounts").json() if item["campaign_id"] == campaign["id"]]
     assert client.get(f"/api/accounts/{found[0]['id']}").json()["visits"][0]["outcome"] == "refused"
+
+
+def test_a_model_cannot_quote_around_a_hedge(monkeypatch):
+    answer(monkeypatch, {"source": "S1", "quote": "launch a new partner program"})
+    hedged = account_with(source("Welcome. We may launch a new partner program next year."))
+    assert scouts.look(scout(), hedged.evidence, Model())[0] == []
+    answer(monkeypatch, {"source": "S1", "quote": "launch a new partner program"})
+    stated = account_with(source("We might hire. This week we launch a new partner program."))
+    assert len(scouts.look(scout(), stated.evidence, Model())[0]) == 1
+
+
+def test_a_source_judged_wrong_stays_out_when_the_signal_is_later_marked_right(client):
+    from signalops.main import app
+
+    store = app.state.workflow.store
+    account = next(item for item in map(store.account, [row.id for row in store.accounts()]) if item.signals)
+    signal = account.signals[0]
+    url = f"/api/accounts/{account.id}/signals/{signal.id}/verdict"
+    old = signal.evidence_ids
+    client.put(url, json={"verdict": "wrong"})
+    signal.evidence_ids = ["a-new-source"]
+    with store.connect(write=True) as connection:
+        store.write_account(connection, account)
+    [mark] = client.put(url, json={"verdict": "right"}).json()
+    assert mark["verdict"] == "right" and mark["rejected"] == sorted(old)
+    assert client.put(url, json={"verdict": None}).json() == []
+
+
+def test_a_claim_judged_wrong_leaves_the_approved_drafts(client):
+    """Harbor Ledger's handoff names a compliance program that no product uses, so the product match does not change."""
+    account = next(item for item in client.get("/api/accounts").json() if item["name"] == "Harbor Ledger")
+    client.post(f"/api/campaigns/{account['campaign_id']}/run")  # The compliance source appears on the second check.
+    detail = client.get(f"/api/accounts/{account['id']}").json()
+    for draft in detail["drafts"]:
+        assert client.post(f"/api/drafts/{draft['id']}/approve", params={"accept_unsourced": True}).status_code == 200
+    signal = next(item for item in detail["signals"] if item["category"] == "Compliance program")
+    assert "compliance" in next(item["body"] for item in detail["drafts"] if item["channel"] == "handoff")
+    client.put(f"/api/accounts/{account['id']}/signals/{signal['id']}/verdict", json={"verdict": "wrong"})
+    client.post(f"/api/campaigns/{account['campaign_id']}/run")
+    after = client.get(f"/api/accounts/{account['id']}").json()
+    handoff = next(item for item in after["drafts"] if item["channel"] == "handoff")
+    assert handoff["status"] == "pending" and "compliance" not in handoff["body"]
+
+
+def test_an_approval_ends_when_a_line_loses_its_source(client):
+    from signalops.main import app
+    from signalops.workflow import QUALITY
+
+    flow = app.state.workflow
+    summary = next(item for item in flow.store.accounts() if item.name == "Harbor Ledger")
+    client.post(f"/api/campaigns/{summary.campaign_id}/run")  # The compliance source appears on the second check.
+    account = flow.store.account(summary.id)
+    for draft in account.drafts:
+        draft.status, draft.approved_at = "approved", "2026-12-20"
+    account.signals = [item for item in account.signals if item.category != "Compliance program"]
+    account.evidence = [item for item in account.evidence if item.category_hint != "compliance"]
+    with flow.store.connect(write=True) as connection:
+        flow.store.write_account(connection, account)
+        for draft in account.drafts:
+            flow.store.write_draft(connection, draft)
+    result = flow.compute(flow.store.campaign(account.campaign_id), QUALITY, account.id, "run")
+    status = {item.channel: item.status for item in result.account.drafts}
+    assert status["handoff"] == "pending" and status["email"] == "approved"
+
+
+def test_a_new_agent_sets_its_own_baseline_before_it_alerts():
+    from signalops import monitor
+
+    account = account_with(source("Acme signed a strategic partnership."))
+    monitor.diff(account)
+    account.signals = found_by(account, scout())
+    assert monitor.diff(account, scouts=[scout()]) == []
+    account.evidence.append(source("Acme is partnering with Initech.", "e2"))
+    account.findings = []
+    account.signals = found_by(account, scout())
+    assert [item.kind for item in monitor.diff(account, at="2026-12-10T00:00:00+00:00", scouts=[scout()])] == ["new_source"]
+    account.signal_history = {key: value for key, value in account.signal_history.items() if ":" in key}
+    assert len(monitor.diff(account, at="2026-12-10T00:00:00+00:00", scouts=[scout()])) == 1  # Quiet at first, then a find.
+    assert monitor.diff(account, scouts=[scout(version=2)]) == []
+
+
+def test_an_agent_added_before_a_retry_does_no_work_where_signals_are_done(client):
+    from signalops.main import app
+
+    flow = app.state.workflow
+    run = client.get("/api/runs").json()[0]
+    account = next(item for item in run["steps"] if item["name"] == "Buying Signal Detection")["account_id"]
+    made = demo_scout(client)
+    client.put(f"/api/campaigns/{run['campaign_id']}/agents", json={"agents": [made["id"]]})
+    flow.run_account(run["id"], flow.store.campaign(run["campaign_id"]), account)
+    assert not [item for item in client.get("/api/runs").json()[0]["steps"] if item["agent_id"]]

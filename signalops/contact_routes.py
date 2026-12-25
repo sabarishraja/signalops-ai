@@ -102,6 +102,14 @@ def searching(account_id: str) -> Iterator[None]:
             SEARCHING.discard(account_id)
 
 
+def require_changeable_contact(request: Request, workflow: Workflow, contact_id: str) -> tuple[Contact, Account]:
+    contact, account = require_visible_contact(request, workflow, contact_id)
+    campaign = workflow.store.campaign(account.campaign_id)
+    if campaign and campaign.is_sample and config_of(request).enabled:
+        raise HTTPException(403, "The sample is shared by every visitor. Create your own campaign to choose its contacts.")
+    return contact, account
+
+
 def contact_not_found() -> HTTPException:
     return HTTPException(404, "Contact was not found.")
 
@@ -170,7 +178,7 @@ def save(request: Request, workflow: Workflow, account: Account, people: list[Co
 @router.post("/api/contacts/{contact_id}/choose")
 def choose_contact(contact_id: str, payload: ChooseInput, request: Request, workflow: Workflow = Depends(current)) -> Contact:
     """Choose who the sequencer file is addressed to. Choosing one person takes the choice from any other."""
-    account = require_visible_contact(request, workflow, contact_id)[1]
+    account = require_changeable_contact(request, workflow, contact_id)[1]
     with workflow.store.connect(write=True) as connection:
         contact = workflow.store.read_contact(connection, contact_id)
         if contact is None:
@@ -185,7 +193,7 @@ def choose_contact(contact_id: str, payload: ChooseInput, request: Request, work
 @router.delete("/api/contacts/{contact_id}", status_code=204)
 def delete_contact(contact_id: str, request: Request, never: bool = False, workflow: Workflow = Depends(current)) -> Response:
     """Delete a contact. With `never`, their address also goes on the do-not-contact list."""
-    contact, account = require_visible_contact(request, workflow, contact_id)
+    contact, account = require_changeable_contact(request, workflow, contact_id)
     workspace_id = list_allowed(request) if never else ""
     with workflow.store.connect(write=True) as connection:
         if not workflow.store.delete_contact(connection, contact_id):

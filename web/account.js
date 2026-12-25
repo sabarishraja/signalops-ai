@@ -94,7 +94,7 @@ function scorePanel(account) {
 
 function sideNotes(state, account) {
   const gaps = account.action?.gaps ?? [];
-  return contactsPanel(state,account,state.contacts) +
+  return contactsPanel(state,account,state.contacts,sharedSample(state,account)) +
     (gaps.length && account.signals.length ? panel('Still to confirm',list(gaps)) : '') +
     (account.research_notes?.length ? panel('Research notes',list(account.research_notes)) : '');
 }

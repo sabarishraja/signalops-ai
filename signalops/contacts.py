@@ -109,10 +109,13 @@ class Hunter:
                             if time.monotonic() > deadline:
                                 raise ContactError("Hunter took too long to answer. Try again later.")
                         status = response.status_code
-            except httpx.TransportError:
-                if attempt == 0:
+            except httpx.TransportError as exc:
+                # Only when Hunter cannot have got the request: a lost answer may already have been charged for.
+                if attempt == 0 and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
                     time.sleep(0.35)
                     continue
+                if not isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    raise ContactError("Hunter’s answer did not arrive. The search may have used credits, so check your Hunter account before trying again.") from None
                 raise ContactError("Hunter could not be reached. Try again later.") from None
             except ContactError:
                 raise

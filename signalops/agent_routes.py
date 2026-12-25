@@ -192,9 +192,10 @@ def judge_signal(account_id: str, signal_id: str, payload: VerdictInput, request
         elif signal is None:
             raise HTTPException(409, "This signal is no longer on the account.")
         else:
-            seen = set(signal.evidence_ids) | (set(prior.evidence_ids) if prior and prior.verdict == "wrong" else set())
+            cited, rejected = set(signal.evidence_ids), set(prior.rejected if prior else ())
             workflow.store.set_verdict(connection, Verdict(
                 account_id=account_id, signal_id=signal_id, agent_id=signal.agent_id or roster.SIGNALS_KEY,
-                verdict=payload.verdict, evidence_ids=sorted(seen if payload.verdict == "wrong" else signal.evidence_ids), at=now()))
+                verdict=payload.verdict, evidence_ids=sorted(cited),
+                rejected=sorted(rejected | cited if payload.verdict == "wrong" else rejected - cited), at=now()))
     record(request, "signal.judged", account_id, f"{signal.category if signal else 'Signal'} at {account.name}: {payload.verdict or 'mark removed'}")
     return workflow.store.verdicts(account_id)

@@ -37,7 +37,7 @@ Every stage is recorded in an activity timeline. Failed stages can be retried wi
 
 ## Agents
 
-The **Agents** page shows who works on a campaign: the eight built-in agents, what each one reads, what it bases a result on, its limits, and what it has done in this workspace. Results are counts, such as "found something in 7 of 9 turns", never a score.
+The **Agents** page shows who works on a campaign: the eight built-in agents, what each one reads, what it bases a result on, its limits, and what it has done in this workspace over its latest 2,000 turns. Results are counts, such as "found something in 7 of 9 turns", never a score.
 
 **Make your own agent** to look for one thing that matters to you, such as a pricing change or a new partner:
 
@@ -46,7 +46,7 @@ The **Agents** page shows who works on a campaign: the eight built-in agents, wh
 - **Try it first.** Trying an agent on the pages already stored is free and shows what it would find and what it would turn down.
 - **Put it to work.** Choose up to five agents on a campaign. What they find counts towards the score and can be used in drafts, with its source.
 
-**Marks.** On an account, mark a signal **Right** or **Wrong**. From the next run a wrong signal is left out, until it has a source it had not cited. Marks are counted for the agent that found the signal. They show whether your team agrees with an agent. They are not a measured accuracy, and the evals below don't cover agents you make.
+**Marks.** On an account, mark a signal **Right** or **Wrong**. From the next run a wrong signal is left out, until it has a source it had not cited. A mark also has the drafts written again on that run. Marks are counted for the agent that found the signal. They show whether your team agrees with an agent. They are not a measured accuracy, and the evals below don't cover agents you make.
 
 ## Contacts
 

@@ -122,7 +122,7 @@ def by_model(scout: Scout, evidence: Sequence[Evidence], model: providers.OpenAI
         except ValidationError:
             continue
         source = refs.get(item.source)
-        if source and item.quote in source.excerpt and not agents.objection(item.quote, scout.timing, strict=True):
+        if source and agents.quoted_fairly(item.quote, source.excerpt, scout.timing):
             found.setdefault(source.id, item.quote)
     return found
 

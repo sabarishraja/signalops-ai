@@ -52,7 +52,7 @@ Stage results are typed. Research text is input data. The workflow chooses the n
 
 ### Grounds, marks and near misses
 
-A signal keeps `grounds`: for each source, the sentence it rests on and whether a rule, a model, both, a sample label or a scout found it. `agents.near_misses` keeps sentences that matched a rule and were turned down, with the reason. A person's mark lives in `signal_verdicts` with the sources the signal cited at the time. A signal marked wrong is dropped from the next run until it cites a source that is not among them.
+A signal keeps `grounds`: for each source, the sentence it rests on and whether a rule, a model, both, a sample label or a scout found it. `agents.near_misses` keeps sentences that matched a rule and were turned down, with the reason. A person's mark lives in `signal_verdicts` with the sources the signal cited at the time. A signal marked wrong is dropped from the next run until it cites a source that is not among them, and the drafts are written again. Independently, the final check takes back the approval of any draft with an unsupported line that nobody confirmed.
 
 ### Scouts: agents a workspace makes
 
@@ -63,6 +63,7 @@ A signal keeps `grounds`: for each source, the sentence it rests on and whether 
 - **Hedges** are judged more strictly than for the built-in rules, because the phrases are looser. The built-in rules are pinned by the evals and unchanged.
 - **The topic** needs at least two words. The Fact-checker accepts a line that names a found signal's topic, so one common word would vouch for any line.
 - **Limits:** 20 in a workspace and 5 in a campaign.
+- **Monitoring:** the first check with a new or edited scout is a baseline for that scout and raises no alert.
 
 `signalops/roster.py` describes every agent and counts its work from stored steps, drafts and marks. Nothing is estimated. Model calls, tokens and searches are metered for each step in `providers.py`.
 
