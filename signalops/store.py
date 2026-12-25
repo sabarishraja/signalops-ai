@@ -72,7 +72,7 @@ CREATE TABLE IF NOT EXISTS drafts (
 );
 CREATE TABLE IF NOT EXISTS runs (
     id TEXT PRIMARY KEY, campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
-    started_at TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, charged_on TEXT
+    started_at TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, charged_on TEXT, place INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS active_run_per_campaign ON runs(campaign_id) WHERE status IN ('running', 'queued');
 CREATE TABLE IF NOT EXISTS usage (
@@ -226,8 +226,10 @@ class Store:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN live_limit INTEGER")
             if "company_id" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
                 connection.execute("ALTER TABLE workspaces ADD COLUMN company_id TEXT REFERENCES companies(id)")
-            if "charged_on" not in {row[1] for row in connection.execute("PRAGMA table_info(runs)")}:
-                connection.execute("ALTER TABLE runs ADD COLUMN charged_on TEXT")
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
+            for name, kind in (("charged_on", "TEXT"), ("place", "INTEGER")):
+                if name not in columns:
+                    connection.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
             for column in ("keep_days INTEGER", "retention_at TEXT"):
                 if column.split()[0] not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
                     connection.execute(f"ALTER TABLE workspaces ADD COLUMN {column}")
@@ -413,7 +415,8 @@ class Store:
 
     def delete_user(self, user_id: str) -> None:
         """Delete a person and the workspaces only they belong to. A workspace others use, or the default one, needs
-        another owner first."""
+        another owner first. So does a company's main workspace while others use any of the company's workspaces, or
+        one of those, such as a client's, would become the main one and its owners would own the company."""
         with self.connect(write=True) as connection:
             owned = connection.execute(
                 """SELECT workspaces.id, workspaces.name,
@@ -423,9 +426,16 @@ class Store:
                    WHERE memberships.user_id=? AND memberships.role='owner'""", (user_id,),
             ).fetchall()
             stuck = [row["name"] for row in owned if row["owners"] == 1 and (row["people"] > 1 or row["id"] == DEFAULT_WORKSPACE)]
+            for row in owned:
+                company_id = self.company_of(connection, row["id"])
+                if row["owners"] == 1 and row["name"] not in stuck and company_id and self.main_workspace(connection, company_id) == row["id"]:
+                    if connection.execute("SELECT 1 FROM memberships JOIN workspaces ON workspaces.id=workspace_id WHERE company_id=? AND user_id != ?",
+                                          (company_id, user_id)).fetchone():
+                        stuck.append(row["name"])
             if stuck:
                 raise LastOwner(", ".join(stuck))
             closing = self._allowances_left(connection, user_id)
+            email = connection.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()[0]
             suspended = {row[0] for row in connection.execute("SELECT id FROM companies WHERE status='suspended'")}
             for row in owned:
                 if row["people"] == 1:
@@ -438,11 +448,12 @@ class Store:
                     self._keep_allowance(connection, values, remaining)
                 elif registered:  # The company goes on and keeps its allowance, so this person takes none along.
                     self._keep_allowance(connection, values, 0)
-            email = connection.execute("SELECT email FROM users WHERE id=?", (user_id,)).fetchone()[0]
+                    if company_id in suspended:
+                        self._keep_suspension(connection, {email})
             connection.execute("UPDATE audit_events SET summary=replace(summary, ?, 'a former member') WHERE instr(summary, ?)", (email, email))
             connection.execute("DELETE FROM api_keys WHERE created_by=?", (user_id,))
             connection.execute("DELETE FROM signin_links WHERE email=?", (email,))
-            connection.execute("DELETE FROM invitations WHERE email=?", (email,))
+            connection.execute("DELETE FROM invitations WHERE email=? OR invited_by=?", (email, user_id))
             connection.execute("DELETE FROM users WHERE id=?", (user_id,))
 
     # ---- Teams -----------------------------------------------------------------------------
@@ -452,6 +463,11 @@ class Store:
         return connection.execute(
             "SELECT 1 FROM memberships JOIN users ON users.id=memberships.user_id WHERE users.email=?", (email,)
         ).fetchone() is not None
+
+    @staticmethod
+    def belongs_to_active(connection: sqlite3.Connection, email: str) -> bool:
+        row = connection.execute("SELECT id FROM users WHERE email=?", (email,)).fetchone()
+        return bool(row and Store.roles(connection, row[0]))
 
     @staticmethod
     def roles(connection: sqlite3.Connection, user_id: str) -> dict[str, Role]:
@@ -514,7 +530,7 @@ class Store:
                 return False
             if row["role"] == role:
                 return True
-            places = [workspace_id]
+            places = reach = [workspace_id]
             company_id = self.company_of(connection, workspace_id)
             if company_id and row["role"] == "owner":
                 main = self.main_workspace(connection, company_id)
@@ -524,11 +540,15 @@ class Store:
                     places = [item[0] for item in connection.execute(
                         "SELECT id FROM workspaces JOIN memberships ON workspace_id=id WHERE company_id=? AND user_id=? ORDER BY id != ?",
                         (company_id, user_id, workspace_id))]
+                    reach = [item[0] for item in connection.execute("SELECT id FROM workspaces WHERE company_id=?", (company_id,))]
             if row["role"] == "owner":
                 owners = connection.execute(
                     "SELECT COUNT(*) FROM memberships WHERE workspace_id=? AND role='owner'", (workspace_id,)).fetchone()[0]
                 if owners == 1:
                     raise LastOwner(workspace_id)
+            if row["role"] == "owner":  # An invitation they sent, or hold, would let them back in.
+                connection.executemany("DELETE FROM invitations WHERE workspace_id=? AND (email=? OR invited_by=?)",
+                                       [(place, row["email"], user_id) for place in reach])
             for place in places:
                 if row["role"] == "owner":
                     connection.execute("DELETE FROM api_keys WHERE workspace_id=? AND created_by=?", (place, user_id))
@@ -1233,8 +1253,13 @@ class Store:
 
     @staticmethod
     def next_queued_run(connection: sqlite3.Connection) -> str | None:
-        row = connection.execute("SELECT id FROM runs WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+        row = connection.execute("SELECT id FROM runs WHERE status='queued' ORDER BY place, rowid LIMIT 1").fetchone()
         return row[0] if row else None
+
+    @staticmethod
+    def join_queue(connection: sqlite3.Connection, run_id: str) -> None:
+        """Put a run last in the queue. A retry keeps its row, so the row's age says nothing about how long it waited."""
+        connection.execute("UPDATE runs SET place=(SELECT COALESCE(MAX(place), 0) + 1 FROM runs) WHERE id=?", (run_id,))
 
     @staticmethod
     def mark_charged(connection: sqlite3.Connection, run_id: str, day: str) -> None:

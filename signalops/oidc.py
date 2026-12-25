@@ -9,10 +9,8 @@ import base64
 import http.client
 import json
 import re
-import socket
 import threading
 import time
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
@@ -22,7 +20,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
-from .providers import ProviderError, _connect, _read, parse_public_url, resolve_public_url
+from .providers import ProviderError, _read, open_connection, parse_public_url, resolve_public_url
 
 TIME_LIMIT = 6.0  # Seconds for one whole request.
 SKEW = 60  # Seconds two clocks may differ.
@@ -54,42 +52,28 @@ class Provider:
 
 # ---- Requests ------------------------------------------------------------------------------------
 
-def _cut(sock: socket.socket) -> None:
-    with suppress(OSError):
-        sock.shutdown(socket.SHUT_RDWR)
-
-
 def fetch_json(url: str, form: dict[str, str] | None = None, authorization: str = "") -> tuple[int, dict[str, Any]]:
     """GET, or POST a form, to a public https address. Redirects are not followed. Returns the status and the JSON object."""
     if urlsplit(url).scheme != "https":
         raise Problem("provider", "The provider's addresses must start with https.")
     if not SLOTS.acquire(timeout=TIME_LIMIT):
         raise Problem("provider", "Too many sign-ins are waiting for slow providers.")
-    connection, timer = None, None
     try:
         target = resolve_public_url(url)
         deadline = time.monotonic() + TIME_LIMIT
-        connection = _connect(target, TIME_LIMIT)
-        # A socket's timeout restarts with every byte, so a slow drip could last for ever. This ends the request itself.
-        timer = threading.Timer(max(0.0, deadline - time.monotonic()), _cut, [connection.sock])
-        timer.daemon = True
-        timer.start()
         headers = {"Host": target.host, "Accept": "application/json", "Accept-Encoding": "identity", "Connection": "close", "User-Agent": "SignalOps"}
         if authorization:
             headers["Authorization"] = authorization
         if form is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
-        connection.request("GET" if form is None else "POST", target.path, None if form is None else urlencode(form), headers)
-        response = connection.getresponse()
-        with response:
-            status, body = response.status, _read(connection, response, deadline)
+        with open_connection(target, deadline) as connection:
+            connection.request("GET" if form is None else "POST", target.path, None if form is None else urlencode(form), headers)
+            response = connection.getresponse()
+            with response:
+                status, body = response.status, _read(connection, response, deadline)
     except (ProviderError, OSError, http.client.HTTPException, ValueError) as exc:
         raise Problem("provider", f"{urlsplit(url).hostname} could not be reached at a public address in time.") from exc
     finally:
-        if timer:
-            timer.cancel()
-        if connection:
-            connection.close()
         SLOTS.release()
     if 300 <= status < 400:
         raise Problem("provider", f"{target.host} answered with a redirect, which is not followed.")

@@ -22,6 +22,7 @@ LINK_LIFETIME = timedelta(minutes=15)
 INVITATION_LIFETIME = timedelta(days=7)
 REGISTRATION_LIFETIME = timedelta(hours=24)
 SESSION_LIFETIME = timedelta(days=30)
+SHORT_SESSION = timedelta(hours=24)  # For single sign-on, so turning someone off at the provider takes effect within a day.
 PER_ADDRESS_HOURLY = 5
 PER_PLACE_HOURLY = 30
 MAX_PEOPLE = 50  # Members and open invitations of one workspace.
@@ -161,11 +162,14 @@ class Accounts:
 
     def requires_sso(self, connection: sqlite3.Connection, email: str) -> bool:
         """True when this address's company takes no emailed links. The operator is never bound by a customer's setting.
-        A suspended company's requirement stays, or an emailed link would outlast the suspension."""
+        A suspended company's requirement stays, or an emailed link would outlast the suspension. Someone who also
+        belongs to another, active company may use a link meanwhile, for as short a session as single sign-on gives."""
         if not self.config.companies or email == self.config.owner_email:
             return False
         found = self.store.sso_for(connection, email.rpartition("@")[2])
-        return found is not None and found[0].required
+        if found is None or not found[0].required:
+            return False
+        return found[1] or not self.store.belongs_to_active(connection, email)
 
     def verify(self, token: str, agent: str) -> tuple[str, RegisterInput | None] | None:
         """Use a link once: returns a new session's secret and the company it registered, if any; or None. One
@@ -192,9 +196,10 @@ class Accounts:
                 self.store.add_workspace(connection, workspace_id, "My workspace", time.isoformat())
                 self.store.add_member(connection, workspace_id, user.id, "owner", time.isoformat())
                 self.store.write_event(connection, workspace_id, ("user", user.id, ""), "workspace.created", workspace_id, "My workspace")
+            found = self.store.sso_for(connection, email.rpartition("@")[2]) if self.config.companies else None
+            lifetime = SHORT_SESSION if found and found[0].required and email != self.config.owner_email else SESSION_LIFETIME
             session = secrets.token_urlsafe(32)
-            self.store.add_session(connection, digest(session), user.id, time.isoformat(),
-                                   (time + SESSION_LIFETIME).isoformat(), agent[:200])
+            self.store.add_session(connection, digest(session), user.id, time.isoformat(), (time + lifetime).isoformat(), agent[:200])
         return session, asked
 
     def _register(self, connection: sqlite3.Connection, user: User, payload: RegisterInput) -> None:

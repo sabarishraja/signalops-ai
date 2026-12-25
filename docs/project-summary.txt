@@ -117,7 +117,7 @@ Backend:   Python 3.11, FastAPI, Pydantic, SQLite
 Frontend:  plain JavaScript modules, HTML and CSS, with no build step
 AI:        optional OpenAI-compatible model. Rules and templates work without it.
 Search:    Tavily (optional)
-Testing:   435 automated tests with pytest and Playwright (two are skipped on
+Testing:   667 automated tests with pytest and Playwright (two are skipped on
            the development computer), ruff, mypy and accuracy checks
 Delivery:  Docker, GitHub Actions and Fly.io
 
@@ -186,7 +186,7 @@ Resume bullets:
   model calls and required human approval.
 - Created a labeled accuracy test set and published results on unseen examples:
   81% precision and 74% recall, using rules only.
-- Shipped with 435 automated tests, continuous integration, Docker and Fly.io.
+- Shipped with 667 automated tests, continuous integration, Docker and Fly.io.
 
 Suggested page order:
   tagline, live demo link, the problem, a screenshot of the review queue, how it

@@ -116,14 +116,15 @@ With `SIGNALOPS_SIGNUPS=company` there is a level above workspaces. `workspaces.
 
 - **Registration** stores the answers beside a hashed sign-in link. Using the link creates the company, its first workspace and its owner in one transaction, so an address nobody controls registers nothing.
 - **Isolation** is the workspace scope as before. Company workspaces also lose the built-in seller profiles, and sample campaigns are refused.
-- **Company owners** are the owners of the company's first (main) workspace. They own every workspace of it, only they can create another, and losing that place loses the rest. The main workspace cannot be deleted by itself.
+- **Company owners** are the owners of the company's first (main) workspace. They own every workspace of it, only they can create another, and losing that place loses the rest. The main workspace cannot be deleted by itself, and its last owner cannot delete their account while others use any of the company's workspaces. Removing or demoting an owner also deletes the invitations they sent or hold.
 - **Suspension** happens in `store.roles`, which leaves out a suspended company's workspaces, so every route refuses. API keys get 403, and scheduled checks cannot spend a run. The same transaction cancels the company's queued runs, returns them to the day and month in `runs.charged_on`, and sets `cancellation_requested` on running ones.
 - **Use** is counted in `company_usage`, apart from the workspaces, so deleting one gives no runs back. When an account is deleted, `closed_allowances` keeps salted hashes of the company's domain and addresses with the live runs left that month, and a new registration that matches starts with no more than that.
 - **Daily cap:** `Workflow.spend` also counts each live run in one `usage` row for the whole server, in the same transaction, and raises `ServiceFull` at `SIGNALOPS_SERVICE_DAILY_RUNS`. `return_live_run` undoes both counts.
 - **The operator** is one address. `gate` closes `/api/operator/*` to everyone else, and `operator_routes.py` returns account facts and counts only. Its changes are written to the company's audit logs as "SignalOps".
-- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
+- **Queue:** `execute` claims a run only while fewer than `SIGNALOPS_MAX_CONCURRENT_RUNS` are running. Otherwise the run stays queued, and each finishing run starts the oldest one, chosen and claimed in one transaction. A retry joins the end (`runs.place`). Queued runs stay queued through a restart: `drain` starts them again, and they are not charged again. A company may have three runs queued or running.
 - **Coming from the demo:** a visitor's workspace has no row in `workspaces`. `delete_left_visitors` deletes what such workspaces made once it is a day old, so switching a server from demo to service leaves nothing behind.
-- **Webhooks** saved in the app are resolved and checked again before each delivery, and the connection goes only to the address that was checked. A delivery reads the status, never the body, and is cut off after five seconds.
+- **Webhooks** saved in the app are resolved and checked again before each delivery, and the connection goes only to the address that was checked. A delivery reads the status, never the body, and is cut off after five seconds. Deliveries wait in at most eight threads, so slow ones leave the rest of the server alone.
+- **Slow servers:** `open_connection` in `providers.py` closes the socket at a deadline. Pages, webhooks and identity providers all use it, because a socket's own timeout restarts with every byte.
 
 The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, and the limits in `2026-12-25-service-guard-design.md`.
 
@@ -136,7 +137,7 @@ The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, 
 - **The sign-in:** `sso_states` holds hashes and the endpoints found by discovery. The nonce and PKCE verifier come from an HttpOnly cookie. A state is deleted when it is presented, and one from another browser fails.
 - **The token:** RS256 or ES256 only, with a key from the provider's JWKS. `check_email_is_verified` explains the two exceptions: Entra ID, which sends no `email_verified`, and Google, whose one issuer covers personal accounts too.
 - **Requests** use the pinned connection from `providers.py`, follow no redirects, and end after six seconds in total.
-- **Requiring it** is checked in `Accounts.verify`, the one place an emailed link becomes a session.
+- **Requiring it** is checked in `Accounts.verify`, the one place an emailed link becomes a session. While the company is suspended, someone who also belongs to an active company may use a link, for a 24-hour session.
 
 The design is in `docs/superpowers/specs/2026-12-25-sso-design.md`.
 

@@ -6,13 +6,16 @@ import os
 import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from html import escape
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from anyio import CapacityLimiter, to_thread
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -42,7 +45,9 @@ from .store import DEFAULT_WORKSPACE, Actor, MainWorkspace, Store, WorkspaceBusy
 from .workflow import HUMAN, BudgetReached, ServiceFull, SiteBusy, Workflow, WorkflowConflict
 
 MAX_WORKSPACES = 50
-FREE_FAILURES = 3  # Failed model calls a day that a workspace is not charged for.
+FREE_FAILURES = 3  # Failed model calls a day that a company, or a workspace without one, is not charged for.
+WEBHOOK_TESTS = 30  # A day, counted the same way.
+DELIVERIES = 8  # Threads that wait for customers' webhooks and HubSpot, so slow ones cannot take every thread.
 MAX_PROFILES = 20  # Written by hand, in one workspace.
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -109,6 +114,7 @@ async def lifespan(app: FastAPI):
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
     integrations = Integrations(workflow.store, config.enabled)
     app.state.integrations = integrations
+    app.state.deliveries = CapacityLimiter(DELIVERIES)
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
     app.state.crm = integrations.env_hubspot
     if not config.enabled:
@@ -412,6 +418,11 @@ def write_seller(payload: ProductInput, request: Request, workflow: Workflow = D
     return profile
 
 
+def account_key(workflow: Workflow, workspace_id: str) -> str:
+    """What daily counts belong to. A company can make new workspaces all day."""
+    return workflow.store.workspace_company(workspace_id) or workspace_id
+
+
 @app.post("/api/sellers/generate", status_code=201)
 def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow = Depends(current)) -> SellerProfile:
     if workflow.model is None:
@@ -424,7 +435,7 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
             charge.keep = True  # The model answered, so the run was used.
             raise
         except profiles.ModelUnavailable as exc:
-            charge.keep = not workflow.store.count_once_more("model-failed:" + scope.workspace_id, FREE_FAILURES)
+            charge.keep = not workflow.store.count_once_more("model-failed:" + account_key(workflow, scope.workspace_id), FREE_FAILURES)
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     record(request, "profile.created", profile.id, profile.name)
@@ -528,11 +539,12 @@ def import_accounts(
         campaign.urls = urls
         return campaign
 
-    with paid_action(request, workflow, target.mode == "live"):
+    with paid_action(request, workflow, target.mode == "live") as charge:
         with workflow.store.connect() as connection:
             campaign = merged(connection)
         # Searching can take a while, and nobody else can save anything during a write transaction, so it comes first.
         candidates = workflow.unique_candidates(campaign, workflow.provider(campaign).discover(campaign))
+        charge.keep = True  # The searches are spent, even if another import filled the campaign meanwhile.
         with workflow.store.connect(write=True) as connection:
             campaign = merged(connection)
             workflow.persist_candidates(connection, campaign, candidates)
@@ -816,12 +828,12 @@ def approve_draft(
         account = workflow.store.account(draft.account_id)
         if account:
             workspace = workflow.store.workspace(workspace_id)
-            background_tasks.add_task(hook.send, notify.draft_event(account, draft, workspace))
+            background_tasks.add_task(deliver, request.app.state.deliveries, hook.send, notify.draft_event(account, draft, workspace))
     hubspot = integrations_of(request).hubspot(workspace_id)
     if hubspot and prior and prior.status != "approved" and draft.status == "approved":
         account = workflow.store.account(draft.account_id)
         if account and account.mode == "live":
-            background_tasks.add_task(background_crm, hubspot, workflow, account, draft,
+            background_tasks.add_task(deliver, request.app.state.deliveries, background_crm, hubspot, workflow, account, draft,
                                       hubspot is integrations_of(request).env_hubspot)
     return draft
 
@@ -892,12 +904,24 @@ def crm_syncs(account_id: str, request: Request, workflow: Workflow = Depends(cu
     return workflow.store.crm_syncs(account_id)
 
 
-@app.post("/api/integrations/webhook/test")
-def test_webhook(request: Request) -> dict[str, bool]:
-    hook = integrations_of(request).webhook(scope_of(request).workspace_id)
+async def deliver(limiter: CapacityLimiter, send: Callable[..., Any], *values: Any) -> Any:
+    """Call an outside service in one of a few threads. Waiting for a turn holds no thread."""
+    return await to_thread.run_sync(partial(send, *values), limiter=limiter)
+
+
+def webhook_to_test(request: Request, workflow: Workflow = Depends(current)) -> notify.Webhook:
+    workspace_id = scope_of(request).workspace_id
+    hook = integrations_of(request).webhook(workspace_id)
     if hook is None:
         raise HTTPException(404, "No webhook is configured for this workspace. Add one in Settings.")
-    return {"delivered": hook.send({"event": "test", "at": now()})}
+    if not workflow.store.count_once_more("webhook-test:" + account_key(workflow, workspace_id), WEBHOOK_TESTS):
+        raise HTTPException(429, f"The webhook was tested {WEBHOOK_TESTS} times today. Try again tomorrow.")
+    return hook
+
+
+@app.post("/api/integrations/webhook/test")
+async def test_webhook(request: Request, hook: notify.Webhook = Depends(webhook_to_test)) -> dict[str, bool]:
+    return {"delivered": await deliver(request.app.state.deliveries, hook.send, {"event": "test", "at": now()})}
 
 
 @app.post("/api/drafts/{draft_id}/regenerate")

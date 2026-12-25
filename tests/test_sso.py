@@ -383,17 +383,16 @@ def test_a_member_cannot_take_over_the_company(ready, ana):
     assert ana.delete(f"/api/workspaces/{home(ana)}").status_code == 409  # Or Bo's would become the first.
 
 
-def test_approvals_end_with_the_first_workspace(ready, ana, operator):
-    """When its only person deletes their account, another workspace becomes the first. It must not inherit the domains."""
+def test_the_company_stays_with_its_owner_while_others_use_it(ready, ana, operator):
+    """Or another workspace would become the first, and its owner would inherit the domains."""
     ana.patch(url(ana), json={"role": "member"})
     bo, _ = sso_in(ready, BO)
     first, mine = home(ana), owned_side(ana, bo)["id"]
     me = next(item["user_id"] for item in ana.get(f"/api/workspaces/{first}/members").json() if item["email"] == BO)
     assert bo.delete(f"/api/workspaces/{first}/members/{me}").status_code == 204
-    assert ana.request("DELETE", "/api/me", json={"email": ANA}).status_code == 204
-    left = bo.get(url(bo, mine)).json()
-    assert left["home"] and left["domains"] == [] and not left["configured"]
-    assert operator.get(f"/api/operator/companies/{company_id(operator)}").json()["domains"] == []
+    assert ana.request("DELETE", "/api/me", json={"email": ANA}).status_code == 409
+    assert bo.get(url(bo, mine)).json() == {"home": False}
+    assert operator.get(f"/api/operator/companies/{company_id(operator)}").json()["domains"] == ["acme.example"]
 
 
 def test_another_company_sees_nothing(ready, ana):

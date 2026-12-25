@@ -148,6 +148,7 @@ class Workflow:
                 else:
                     run = Run(id=str(uuid4()), campaign_id=campaign_id, status="queued", started_at=now())
                 self.store.write_run(connection, run)
+                self.store.join_queue(connection, run.id)
                 if charged_on:
                     self.store.mark_charged(connection, run.id, charged_on)
                 return run

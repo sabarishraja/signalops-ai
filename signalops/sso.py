@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from . import oidc
-from .accounts import MAX_PEOPLE, Accounts, Refused, digest, moment
+from .accounts import MAX_PEOPLE, SHORT_SESSION, Accounts, Refused, digest, moment
 from .integrations import Unreadable, Vault, VaultMissing
 from .models import SsoChange, SsoConfig, SsoInput, SsoState, User, normal_email
 from .oidc import Problem
@@ -25,7 +25,7 @@ from .store import Actor
 
 LOG = logging.getLogger("signalops.sso")
 STATE_LIFETIME = timedelta(minutes=10)
-SESSION_LIFETIME = timedelta(hours=24)  # Short, so turning someone off at the provider takes effect within a day.
+SESSION_LIFETIME = SHORT_SESSION
 PER_PLACE_HOURLY = 240  # An office shares one address, and a sign-in takes two requests.
 CHECKS_HOURLY = 30  # Times a company may save its provider, which makes a request each time.
 REFUSALS_HOURLY = 20  # Refused sign-ins written to a company's audit log.
@@ -313,6 +313,8 @@ class Sso:
             raise Problem("removed", f"{user.email} was removed or left. Invite them to let them back in.")
         waiting = self.store.open_invitations(connection, time.isoformat(), home)
         if len(self.store.members(home, connection)) + len(waiting) >= MAX_PEOPLE:
+            if self.store.has_membership(connection, user.email):
+                return  # As above: there is no room here, but that must not keep them out of the other company.
             raise Problem("full", f"{user.email} could not join: a workspace has up to {MAX_PEOPLE} people.")
         self.store.add_member(connection, home, user.id, saved.role, time.isoformat())
         self.store.write_event(connection, home, ("user", user.id, ""), "member.joined", user.id, f"{user.email} as {saved.role}, by single sign-on")

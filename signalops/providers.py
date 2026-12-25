@@ -10,11 +10,12 @@ import ssl
 import threading
 import time
 import zlib
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
@@ -116,17 +117,36 @@ def resolve_public_url(url: str) -> PublicTarget:
     return PublicTarget(scheme, host, port, path, min(addresses, key=lambda value: ":" in value))
 
 
-def _connect(target: PublicTarget, timeout: float) -> http.client.HTTPConnection:
+@contextmanager
+def open_connection(target: PublicTarget, deadline: float) -> Iterator[http.client.HTTPConnection]:
+    """A connection to the vetted address, cut off at `deadline`. A socket's own timeout restarts with every byte, so a
+    server that sends one byte at a time could otherwise hold a thread for as long as it likes."""
+    timeout = max(0.01, deadline - time.monotonic())
     connection = http.client.HTTPConnection(target.host, target.port, timeout=timeout)
     sock = socket.create_connection((target.address, target.port), timeout=timeout)
+    cut = None
     try:
         if target.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=target.host)
+            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=target.host, do_handshake_on_connect=False)
+        cut = threading.Timer(max(0.0, deadline - time.monotonic()), _shut, (sock,))
+        cut.daemon = True
+        cut.start()
+        if isinstance(sock, ssl.SSLSocket):
+            sock.do_handshake()
         connection.sock = sock
-        return connection
-    except OSError:
+        yield connection
+    finally:
+        if cut:
+            cut.cancel()
+        connection.close()
         sock.close()
-        raise
+
+
+def _shut(sock: socket.socket) -> None:
+    try:
+        socket.socket.shutdown(sock, socket.SHUT_RDWR)  # Not SSLSocket's own, which another thread could trip over.
+    except OSError:
+        pass  # Already closed.
 
 
 def _read(
@@ -162,30 +182,13 @@ def post_public(url: str, body: bytes, headers: dict[str, str], timeout: float) 
     """POST to an address a customer chose, and return the status. It connects only to the address that was checked,
     follows no redirect, reads no body, and is cut off after `timeout` seconds however slowly the other side answers."""
     target = resolve_public_url(url)
-    connection = None
-    cut = None
+    host = f"[{target.host}]" if ":" in target.host else target.host
     try:
-        connection = _connect(target, timeout)
-        cut = threading.Timer(timeout, _shut, (connection.sock,))
-        cut.daemon = True
-        cut.start()
-        host = f"[{target.host}]" if ":" in target.host else target.host
-        connection.request("POST", target.path, body=body, headers=headers | {"Host": host, "Connection": "close"})
-        return connection.getresponse().status
+        with open_connection(target, time.monotonic() + timeout) as connection:
+            connection.request("POST", target.path, body=body, headers=headers | {"Host": host, "Connection": "close"})
+            return connection.getresponse().status
     except (OSError, http.client.HTTPException) as exc:
         raise ProviderError("The webhook's address did not answer in time.") from exc
-    finally:
-        if cut:
-            cut.cancel()
-        if connection:
-            connection.close()
-
-
-def _shut(sock: socket.socket) -> None:
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass  # Already closed.
 
 
 def same_site(first: str, second: str) -> bool:
@@ -201,49 +204,46 @@ def same_site(first: str, second: str) -> bool:
 def _get_once(url: str, content_types: set[str], deadline: float) -> tuple[int, str | None, str]:
     """One GET without following redirects. Returns status, redirect location and decoded text."""
     target = resolve_public_url(url)
-    connection = None
+    if time.monotonic() >= deadline:
+        raise ProviderError("The public source timed out.")
     try:
-        timeout = deadline - time.monotonic()
-        if timeout <= 0:
-            raise ProviderError("The public source timed out.")
-        connection = _connect(target, timeout)
-        host = f"[{target.host}]" if ":" in target.host else target.host
-        connection.request("GET", target.path, headers={
-            "Host": host,
-            "User-Agent": USER_AGENT,
-            "Accept": ", ".join(sorted(content_types)) + ", */*;q=0.1",
-            "Accept-Language": "en-US,en;q=0.8",
-            "Connection": "close",
-            "Accept-Encoding": "gzip, identity",
-        })
-        response = connection.getresponse()
-        try:
-            if response.status in (301, 302, 303, 307, 308):
-                location = response.getheader("Location")
-                return response.status, urljoin(url, location) if location else None, ""
-            if not 200 <= response.status < 300:
-                return response.status, None, ""
-            header = response.getheader("Content-Type", "")
-            content_type = header.split(";", 1)[0].strip().lower()
-            charset_match = re.search(r"charset=[\"']?([\w.-]+)", header, re.I)
-            charset = charset_match.group(1) if charset_match else "utf-8"
-            encoding = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
-            if content_type not in content_types:
-                raise ProviderError("Only public HTML and plain text sources are supported.")
-            if encoding not in ("identity", "gzip"):
-                raise ProviderError("The public source used an unsupported compression format.")
-            body = _read(connection, response, deadline, gzipped=encoding == "gzip")
+        with open_connection(target, deadline) as connection:
+            host = f"[{target.host}]" if ":" in target.host else target.host
+            connection.request("GET", target.path, headers={
+                "Host": host,
+                "User-Agent": USER_AGENT,
+                "Accept": ", ".join(sorted(content_types)) + ", */*;q=0.1",
+                "Accept-Language": "en-US,en;q=0.8",
+                "Connection": "close",
+                "Accept-Encoding": "gzip, identity",
+            })
+            response = connection.getresponse()
+            if time.monotonic() >= deadline:  # Cut off, so its headers may be incomplete.
+                raise ProviderError("The public source timed out.")
             try:
-                return response.status, None, body.decode(charset, errors="replace")
-            except LookupError:
-                return response.status, None, body.decode("utf-8", errors="replace")
-        finally:
-            response.close()
+                if response.status in (301, 302, 303, 307, 308):
+                    location = response.getheader("Location")
+                    return response.status, urljoin(url, location) if location else None, ""
+                if not 200 <= response.status < 300:
+                    return response.status, None, ""
+                header = response.getheader("Content-Type", "")
+                content_type = header.split(";", 1)[0].strip().lower()
+                charset_match = re.search(r"charset=[\"']?([\w.-]+)", header, re.I)
+                charset = charset_match.group(1) if charset_match else "utf-8"
+                encoding = response.getheader("Content-Encoding", "identity").strip().lower() or "identity"
+                if content_type not in content_types:
+                    raise ProviderError("Only public HTML and plain text sources are supported.")
+                if encoding not in ("identity", "gzip"):
+                    raise ProviderError("The public source used an unsupported compression format.")
+                body = _read(connection, response, deadline, gzipped=encoding == "gzip")
+                try:
+                    return response.status, None, body.decode(charset, errors="replace")
+                except LookupError:
+                    return response.status, None, body.decode("utf-8", errors="replace")
+            finally:
+                response.close()
     except (OSError, http.client.HTTPException, UnicodeEncodeError) as exc:
         raise ProviderError("The public source could not be downloaded. Check the URL and try again.") from exc
-    finally:
-        if connection:
-            connection.close()
 
 
 def _get_public(url: str, content_types: set[str], follow: bool = True) -> tuple[int, str, str]:
@@ -278,6 +278,8 @@ def _honor_robots(url: str) -> None:
         robots_url = location
     else:
         raise ProviderError("The source's access rules redirected too many times.")
+    if time.monotonic() >= deadline:  # Rules that were cut off could look like permission.
+        raise ProviderError("The source's access rules could not be checked in time.")
     if status in (404, 410):
         return
     if status != 200:
