@@ -136,6 +136,10 @@ Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default
 
 **Feedback:** anyone in the workspace can comment on a draft or ask for a change. A request for a change holds approval until a member or owner resolves it. If the draft was already approved, the approval is withdrawn. Owners get an email about requests, at most one an hour for each workspace.
 
+**Email updates:** when the first run you start in a workspace finishes, you get one email with the accounts researched, drafts ready and accounts held. **Your account** also has a weekly email, off until you turn it on. On Mondays at 08:00 UTC it lists new signals and sources in your workspaces, drafts waiting and live runs used. A week without changes sends nothing, and each email has a link that stops it without signing in.
+
+**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals and feedback count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
+
 The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
 
 To try accounts on your own computer without a mail server, put these in `.env`. Sign-in links are printed in the server's output.
@@ -217,7 +221,7 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
 | `SIGNALOPS_WEBHOOK_SECRET` | Signs webhook payloads (`X-SignalOps-Signature: sha256=…`) |
 | `HUBSPOT_TOKEN` | HubSpot private-app token: approved live drafts become notes on the matching company |
-| `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, 60 by default |
+| `SIGNALOPS_MONITOR_TICK` | Seconds between checks for due watched campaigns, email updates and data retention, 60 by default |
 | `SIGNALOPS_SECRET_KEY` | Fernet key that encrypts each workspace's own webhook and HubSpot token. Without it, only the variables above are used |
 | `SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS` | Set to `1` to let workspaces save webhooks on internal hosts, such as a self-hosted n8n. Off by default |
 | `SIGNALOPS_ACCOUNTS` | Set to `1` to require sign-in. The next rows apply only then |
@@ -284,7 +288,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 
 ## Deploying to Fly.io
 
-`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request. The monitoring scheduler runs inside the server, so it pauses with the machine. Watches that came due while it was stopped run once when it wakes, not once per missed interval. For checks on time, set `min_machines_running = 1`, which keeps one machine running and costs more.
+`fly.toml` runs one small machine with a 1 GB volume for SQLite. The machine stops when idle and starts on the next request. The monitoring scheduler, which also sends email updates and applies data retention, runs inside the server, so it pauses with the machine. Watches that came due while it was stopped run once when it wakes, not once per missed interval. For checks on time, set `min_machines_running = 1`, which keeps one machine running and costs more.
 
 ```bash
 fly launch --no-deploy --copy-config

@@ -179,6 +179,17 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 
 `signalops/monitor.py` keeps a memory on each account: every evidence id each signal has cited (`signal_history`) and when the first check happened (`baseline_at`). The Buying Signal Detection stage calls `diff`, which returns alerts for new signal types and new sources and updates that memory. Alerts are written in the same transaction as the account, with ids derived from the run, account, signal and kind, so a retried stage cannot duplicate them. A `watches` table holds each watched campaign's interval and next check. The server ticks every minute, queues due watches through the normal `enqueue` path, and runs them in worker threads. A watch whose campaign is already running moves to its next interval. A full site waits for the next tick. Both tables cascade when a campaign is deleted, so public-mode cleanup covers them. After a run, alerts go to the operator's webhook as one `signals.new` event.
 
+### Email updates and data retention
+
+With accounts on, the same loop starts `upkeep` after each tick, in a thread of its own and never two at once, so a slow mail server delays neither checks nor runs.
+
+- **`signalops/updates.py`** sends one email after a person's first run in a workspace (`first_runs`) and a weekly digest to people who turned it on (`digests`, where a row means on). Each email is claimed in a transaction that also reads the person's current `store.roles`, so removed members and suspended companies get nothing. It is sent after the commit, so a crash can lose an email but not repeat it. A digest the mail server refused is covered by the next one.
+- **Names in emails** are normalised and passed through `mailer.safe_name`. Page text never goes into an email.
+- **Unsubscribing** uses a random token for each digest, stored hashed in `unsubscribe_links`. `GET /unsubscribe` only asks, and `POST` acts. The digest carries the same address in `List-Unsubscribe` for one-click buttons in mail apps.
+- **`signalops/retention.py`** deletes campaigns that have been unused for `workspaces.keep_days`. `workspaces.retention_at` holds the next daily pass and starts 24 hours after the setting changes. Each campaign goes in its own transaction, which checks the setting, the last activity (`Store._last_used`) and the workspace's active runs again, and writes the counts to the audit log.
+
+The design is in `docs/superpowers/specs/2026-12-25-email-updates-retention-design.md`.
+
 ## Live run budget
 
 Each workspace has an optional monthly limit on live runs, counted in `live_usage`. `Workflow.enqueue` takes a run in the transaction that queues it, so runs by people, API keys and the monitoring schedule share one check, and two at once cannot both take the last. Imports and profile building take one through `paid_action` and return it if they fail. A scheduled check over the limit moves to its next interval and records `skipped_at`.
@@ -211,4 +222,4 @@ Profiles live in the `seller_profiles` table with their workspace (and, in publi
 
 Use environment variables or a project-local gitignored `.env` for credentials. Bind to loopback locally. A hosted deployment uses public mode and an explicit allowed-hosts list. URL validation and fetching block nonpublic destinations and redirects outside the allowed fetch path. Bounded reads and plain-text extraction limit untrusted page input. The UI treats excerpts and draft bodies as text. Local verification checks references, length and risky patterns before approval. A passing result still needs human source and tone review.
 
-Accounts add sign-in, roles, API keys and an audit log (see above). A larger deployment would add single sign-on, safe egress and destination policy, a durable queue, secret management, explicit retention, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.
+Accounts add sign-in, roles, API keys, an audit log and data retention (see above). A larger deployment would add single sign-on, safe egress and destination policy, a durable queue, secret management, provider budgets and rate controls, stronger claim-level review and accessibility evaluation. CRM integration would use approved writes with audit IDs and prevent duplicate activities. Track opt-outs and contact permissions in the system that owns outbound delivery. The prototype contains no delivery integration.

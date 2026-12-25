@@ -7,6 +7,7 @@ import smtplib
 import ssl
 from dataclasses import dataclass, field
 from email.message import EmailMessage
+from email.policy import SMTP
 
 LOG = logging.getLogger("signalops.mail")
 
@@ -34,13 +35,17 @@ class Mailer:
                    user=os.getenv("SIGNALOPS_SMTP_USER", "").strip(), sender=sender,
                    password=os.getenv("SIGNALOPS_SMTP_PASSWORD", "").strip(), console=not host)
 
-    def send(self, to: str, subject: str, body: str) -> bool:
+    def send(self, to: str, subject: str, body: str, unsubscribe: str = "") -> bool:
         """Send one message. A failure is logged without the address and never raised: the visitor must not learn
-        from an error whether an address has an account."""
+        from an error whether an address has an account. `unsubscribe` is a link that mail apps can offer as a button."""
         if self.console:
             LOG.warning("Email to %s: %s\n%s", to, subject, body)
             return True
         message = EmailMessage()
+        if unsubscribe:  # The default policy would encode a long address, and mail apps would not recognise it.
+            message = EmailMessage(SMTP.clone(max_line_length=998))
+            message["List-Unsubscribe"] = f"<{unsubscribe}>"
+            message["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         message["From"], message["To"], message["Subject"] = self.sender, to, subject
         message.set_content(body)
         try:

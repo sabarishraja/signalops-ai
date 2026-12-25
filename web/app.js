@@ -8,6 +8,7 @@ import { companiesFromCsv } from './csv.js';
 import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
+import { retentionDialog, retentionPreview } from './retention.js';
 import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
 
@@ -244,6 +245,29 @@ async function fetchBase() {
 
 const workspaceUrl = part => '/api/workspaces/' + encodeURIComponent(state.workspace) + part;
 
+const retentionFor = days => api(workspaceUrl('/retention?days=' + encodeURIComponent(days)));
+
+async function saveRetention(days) {
+  await api(workspaceUrl('/retention'),{method:'PUT',body:{keep_days:days}});
+  await fetchBase();
+  render();
+  notify(days ? 'Saved. Unused campaigns are deleted after ' + days + ' days.' : 'Saved. Campaigns are kept.');
+}
+
+/** Say what a choice would delete, before it is saved. */
+async function showRetention(select) {
+  const target = document.getElementById('retention-preview');
+  const days = select.value;
+  target.textContent = '';
+  if (!days) return;
+  try {
+    const found = await retentionFor(days);
+    if (target.isConnected && select.value === days) target.innerHTML = retentionPreview(found);
+  } catch(error) {
+    if (target.isConnected) target.textContent = error.message;
+  }
+}
+
 const AUDIT_PAGE = 50;
 async function auditEvents(before = '') {
   const found = await api('/api/audit?limit=' + AUDIT_PAGE + (state.audit.area ? '&area=' + state.audit.area : '') + (before ? '&before=' + before : ''));
@@ -278,9 +302,9 @@ async function refreshPage() {
       if (token !== navigationVersion) return;
       Object.assign(state.audit,found);
     } else if (current.page === 'me') {
-      const sessions = await api('/api/me/sessions');
+      const [sessions,digest] = await Promise.all([api('/api/me/sessions'),api('/api/me/digest')]);
       if (token !== navigationVersion) return;
-      state.sessions = sessions;
+      Object.assign(state,{ sessions, digest });
     } else if (current.page === 'companies') {
       const found = await api('/api/operator/companies' + (current.id ? '/' + encodeURIComponent(current.id) : '')).catch(error => { if (current.id) return null; throw error; });
       const service = current.id ? state.service : await api('/api/operator/service');
@@ -606,6 +630,15 @@ async function runAction(action, value, trigger) {
       await refreshPage();
       notify('Signed out everywhere else.');
       return;
+    case 'set-digest':
+      state.digest = await api('/api/me/digest',{method:'PUT',body:{weekly:value === 'on'}});
+      render(route(),{preserve:true});
+      notify(value === 'on' ? 'Weekly email turned on.' : 'Weekly email turned off.');
+      return;
+    case 'confirm-retention':
+      dialog.close();
+      await saveRetention(Number(value));
+      return;
     case 'sign-out':
       await post('/api/auth/signout');
       location.replace('/signin');
@@ -924,6 +957,7 @@ document.addEventListener('change',event => {
     case 'confirm-unsourced': dialog.querySelector('[data-action="approve-unsourced"]').disabled = !target.checked; break;
     case 'campaign-seller': document.getElementById('campaign-focus').innerHTML = productOptions(state,target.value); break;
     case 'campaign-csv': void importCompanies(target); break;
+    case 'retention-days': void showRetention(target); break;
     case 'priority-filter': state.filters.priority = target.value; updateAccountResults(); break;
     case 'campaign-filter': state.filters.campaign = target.value; updateAccountResults(); break;
     case 'sort-filter': state.filters.sort = target.value; updateAccountResults(); break;
@@ -1011,6 +1045,14 @@ document.addEventListener('submit',event => {
       render();
       notify('Live run limit saved.');
     },event.submitter,document.getElementById('budget-error'));
+  } else if (form.id === 'retention-form') {
+    event.preventDefault();
+    const days = Number(new FormData(form).get('keep_days')) || null;
+    void mutation(async () => {
+      const found = days && days !== currentWorkspace(state).keep_days ? await retentionFor(days) : null;
+      if (found?.campaigns) showDialog('Delete unused campaigns?','',retentionDialog(found));
+      else await saveRetention(days);
+    },event.submitter,document.getElementById('retention-error'));
   } else if (form.id === 'key-form') {
     event.preventDefault();
     void mutation(async () => {

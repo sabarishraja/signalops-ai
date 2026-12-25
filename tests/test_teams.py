@@ -13,7 +13,7 @@ from tests.people import ORIGIN, OWNER, accounts_env, ask, invite, join, mail_to
 
 OPEN = {"/api/health", "/api/public", "/api/session", "/api/auth/register", "/api/auth/request", "/api/auth/verify", "/api/auth/signout"}
 # Feedback is the one change a viewer may make to a workspace; tests/test_feedback.py covers it.
-PERSONAL = {"/api/drafts/{draft_id}/feedback", "/api/me", "/api/me/sessions", "/api/me/sessions/end-others", "/api/invitations/{invitation_id}/accept"}
+PERSONAL = {"/api/drafts/{draft_id}/feedback", "/api/me", "/api/me/sessions", "/api/me/sessions/end-others", "/api/me/digest", "/api/invitations/{invitation_id}/accept"}
 
 
 def ws(workspace_id):

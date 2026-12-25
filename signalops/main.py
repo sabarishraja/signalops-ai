@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report
+from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, update_routes, updates
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
     require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
@@ -115,7 +115,7 @@ async def lifespan(app: FastAPI):
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
     if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
-    tasks = [asyncio.create_task(watch_loop(workflow))]
+    tasks = [asyncio.create_task(watch_loop(workflow, app.state.accounts))]
     if config.enabled:
         tasks.append(asyncio.create_task(clean_daily(workflow)))
     if people.companies:  # Runs that were waiting when the server stopped. They were charged when they were queued.
@@ -134,8 +134,16 @@ def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Ca
     hook.send(notify.alerts_event(campaign.name, alerts, accounts, workflow.store.workspace(campaign.workspace_id)))
 
 
-async def watch_loop(workflow: Workflow) -> None:
-    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts."""
+def upkeep(accounts: Accounts) -> None:
+    """Data retention, then email updates. Each handles its own failures."""
+    retention.tick(accounts.store)
+    updates.tick(accounts)
+
+
+async def watch_loop(workflow: Workflow, accounts: Accounts | None = None) -> None:
+    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts. With
+    accounts on, upkeep gets a thread of its own, one at a time, so a slow mail server holds up nothing else."""
+    chores: asyncio.Task | None = None
     running: set[asyncio.Task] = set()  # Holds references so finished runs are not garbage-collected early.
     while True:
         await asyncio.sleep(monitor.tick_seconds())
@@ -147,6 +155,8 @@ async def watch_loop(workflow: Workflow) -> None:
                 task.add_done_callback(running.discard)
         except Exception as exc:  # A failed tick is retried on the next one; it must not stop the server.
             logging.getLogger("signalops.monitor").error("Monitoring tick failed (%s).", type(exc).__name__)
+        if accounts and accounts.config.enabled and (chores is None or chores.done()):
+            chores = asyncio.create_task(asyncio.to_thread(upkeep, accounts))
 
 
 async def clean_daily(workflow: Workflow) -> None:
@@ -163,6 +173,7 @@ app = FastAPI(title="SignalOps AI", description="Local account research and huma
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
+app.include_router(update_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -518,6 +529,9 @@ def run_campaign(
             run = workflow.enqueue(campaign_id)
         except KeyError as exc:
             raise HTTPException(404, "Campaign was not found.") from exc
+    who = identity(request)
+    if who and who.user:
+        updates.note_run(workflow.store, who.user.id, campaign.workspace_id, run.id)
     record(request, "campaign.run", campaign_id, campaign.name)
     background_tasks.add_task(workflow.execute, run.id)
     return run

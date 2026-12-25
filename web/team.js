@@ -1,4 +1,5 @@
 import { alert, badge, button, empty, html, options, pageHead, panel, shortDay, when } from './ui.js';
+import { digestPanel } from './updates.js';
 import { currentWorkspace, scopedUrl } from './workspaces.js';
 
 export const roleNames = { owner: 'Owner', member: 'Member', viewer: 'Viewer' };
@@ -67,14 +68,14 @@ export function newKeyDialog(key) {
 
 const events = {
   'campaign.created': 'Created a campaign', 'campaign.run': 'Ran a campaign', 'campaign.retried': 'Retried a run', 'campaign.cancelled': 'Cancelled a run',
-  'campaign.sources_added': 'Added sources', 'campaign.watched': 'Started watching', 'campaign.unwatched': 'Stopped watching',
+  'campaign.sources_added': 'Added sources', 'campaign.watched': 'Started watching', 'campaign.unwatched': 'Stopped watching', 'campaign.expired': 'Deleted an unused campaign',
   'draft.edited': 'Edited a draft', 'draft.rewritten': 'Had a draft rewritten', 'draft.approved': 'Approved a draft', 'draft.unapproved': 'Undid an approval',
   'draft.commented': 'Commented on a draft', 'draft.change_requested': 'Asked for a change', 'draft.change_resolved': 'Resolved a request',
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
   'company.suspended': 'Suspended the company', 'company.reactivated': 'Reactivated the company', 'company.limit_changed': 'Changed the company’s live run limit',
-  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'export.downloaded': 'Exported'
+  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.retention_changed': 'Changed how long campaigns are kept', 'export.downloaded': 'Exported'
 };
 const areas = [['', 'Everything'], ['draft', 'Drafts and approvals'], ['campaign', 'Campaigns'], ['member', 'People'], ['key', 'API keys'], ['integrations', 'Integrations'],
   ['profile', 'Seller profiles'], ['export', 'Exports'], ['workspace', 'Workspace']];
@@ -105,6 +106,7 @@ export function accountSettingsPage(state) {
   return pageHead('Your account', user.email, button('Sign out', { action: 'sign-out', always: true })) + '<div class="narrow">' + invitationList(state) +
     panel('Profile', '<form id="name-form" class="panel-body stack"><div class="inline-form"><label class="field"><span>Your name</span><input name="name" value="' + html(user.name) + '" maxlength="80" autocomplete="name"></label>' +
       button('Save name', { type: 'submit', always: true }) + '</div><p class="form-error" id="name-error" role="alert"></p><p class="fine muted">Your team sees it beside what you approve.</p></form>') +
+    digestPanel(state) +
     panel('Where you are signed in', '<ul class="people">' + sessions.map(item =>
       row(device(item.agent) + (item.current ? ' (this one)' : ''), 'Last used ' + when(item.seen_at), '')).join('') + '</ul>' +
       (sessions.length > 1 ? '<div class="panel-body">' + button('Sign out everywhere else', { action: 'end-sessions', always: true }) + '</div>' : '')) +
