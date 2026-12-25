@@ -51,5 +51,5 @@ company leaves 0.
   those seconds and is then killed is marked failed and stays charged, like any interrupted run.
 - Two people with different addresses and different domains are two companies. So are two people who register the same
   domain while both companies exist. The operator gets an email for each, and the daily cap bounds the cost.
-- A suspended customer who deletes their account can register again. They have no runs until the next month, and the
-  operator is told. Blocking them would mean keeping a record of the person for longer.
+- A suspended customer who deletes their account and registers again with the same address starts suspended. A hash of the
+  address is kept for a year for this (`closed_suspensions`). A different address and domain is a new company.

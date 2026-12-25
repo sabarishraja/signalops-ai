@@ -154,9 +154,15 @@ Built on December 25, 2026, but not deployed yet:
 - Operator console: the owner of SignalOps sees every registered company, its
   people and its use, can change its monthly limit, and can suspend it. The
   console does not show a company's research or drafts.
-- A queue, so many companies can start research at the same time.
+- A queue, so many companies can start research at the same time, and a daily
+  cap on live research for the whole service.
+- Single sign-on: a company can use its own identity provider (OpenID Connect).
+  Tested with a simulated provider only, not yet with Okta, Entra ID or Google.
+- Email updates when research is ready, and an optional weekly summary.
+- Data retention: an owner can have unused campaigns deleted automatically.
+- A settings check and a going-live guide for switching from demo to service.
 Not built yet:
-- Pricing and billing. Single sign-on.
+- Pricing and billing.
 - Terms of use and a contact page.
 
 
