@@ -24,7 +24,7 @@ from .store import LastOwner, OwnsCompany, WorkspaceBusy
 from .workflow import Workflow
 
 router = APIRouter()
-Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export", "company", "sso"]
+Area = Literal["campaign", "draft", "profile", "member", "key", "integrations", "workspace", "export", "company", "sso", "agent", "signal", "contact"]
 
 
 def accounts_on(request: Request) -> None:
@@ -301,11 +301,15 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
     ids = store.campaign_ids(workspace_id)
     found = [account for item in store.accounts(within=ids) if (account := store.account(item.id))]
     record(request, "export.downloaded", workspace_id, "All workspace data", workspace_id)
+    with store.connect() as connection:
+        never = store.suppressions(connection, workspace_id)
     parts = {
         "members": store.members(workspace_id), "campaigns": store.campaigns(workspace_id), "accounts": found,
         "runs": store.runs(within=ids), "seller_profiles": store.seller_profiles(workspace_id),
         "watches": [item for item in store.watches() if item.campaign_id in ids],
         "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
+        "agents": store.scouts(workspace_id), "signal_marks": store.verdicts_in(ids),
+        "contacts": [item for account in found for item in store.contacts(account.id)], "do_not_contact": never,
         "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
     }
     body = {"workspace": workspace.model_dump(), "exported_at": now()} | {

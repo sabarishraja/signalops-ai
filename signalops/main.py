@@ -24,10 +24,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
-from . import account_routes, agents, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes, update_routes, updates
+from . import (
+    account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes,
+    update_routes, updates,
+)
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
-    require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
+    require_changeable_draft, require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
 )
 from .account_routes import accounts_on, draft_label
 from .accounts import Accounts, AccountsConfig
@@ -118,6 +121,7 @@ async def lifespan(app: FastAPI):
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
     app.state.crm = integrations.env_hubspot
     if not config.enabled:
+        workflow.live.directory = integrations.hunter
         workflow.on_alerts = lambda campaign, alerts: deliver_alerts(
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
     if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
@@ -185,8 +189,10 @@ app = FastAPI(title="SignalOps AI", description="Local account research and huma
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
 app.include_router(operator_routes.router)
+app.include_router(agent_routes.router)
 app.include_router(update_routes.router)
 app.include_router(sso_routes.router)
+app.include_router(contact_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -333,10 +339,10 @@ def save_workspace_integrations(workspace_id: str, payload: IntegrationsInput, r
                                  'print(Fernet.generate_key().decode())"') from exc
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    names = {"webhook_url": "webhook URL", "webhook_secret": "signing secret", "hubspot_token": "HubSpot token"}
+    names = {"webhook_url": "webhook URL", "webhook_secret": "signing secret", "hubspot_token": "HubSpot token", "hunter_key": "Hunter key"}
     changed = [("removed " if value == "" else "saved ") + names[key] for key, value in payload.model_dump(exclude_none=True).items()]
     if changed:
-        record(request, "integrations.changed", workspace_id, ", ".join(changed).capitalize().replace("hubspot", "HubSpot").replace("url", "URL"), workspace_id)
+        record(request, "integrations.changed", workspace_id, ", ".join(changed).capitalize().replace("hubspot", "HubSpot").replace("hunter", "Hunter").replace("url", "URL"), workspace_id)
     return integrations_of(request).status(workspace_id)
 
 
@@ -378,7 +384,7 @@ def public_status(request: Request, workflow: Workflow = Depends(current)) -> di
 def settings(request: Request, workflow: Workflow = Depends(current)) -> Settings:
     status = integrations_of(request).status(scope_of(request).workspace_id)
     return Settings(
-        webhook=status["webhook"], crm=status["hubspot"], integrations_can_store=status["can_store"],
+        webhook=status["webhook"], crm=status["hubspot"], hunter=status["hunter"], integrations_can_store=status["can_store"],
         integrations_need_reentry=status["needs_reentry"],
         mode="demo", search_configured=bool(workflow.live.tavily_key),
         model_configured=bool(workflow.model), model=workflow.model.model if workflow.model else None,
@@ -492,8 +498,9 @@ def create_campaign(payload: CampaignInput, request: Request, workflow: Workflow
         raise HTTPException(422, "Unknown seller profile.")
     if payload.mode == "demo" and is_customer(request, workflow):
         raise HTTPException(422, "Sample data is not available here. Choose live research.")
+    agent_routes.check_agents(request, workflow, payload.agents)
     if payload.mode == "live":
-        workflow.live.require_discovery_input(payload)
+        workflow.live.require_discovery_input(payload, scope_of(request).workspace_id)
     config = config_of(request)
     scope = scope_of(request)
     share = allowance(request)
@@ -693,7 +700,12 @@ def metrics(request: Request, campaign_id: str | None = None, workflow: Workflow
 def review_queue(request: Request, workflow: Workflow = Depends(current)) -> list[ReviewAccount]:
     """Drafts waiting for a person, best account first."""
     queue = []
-    for item in workflow.store.accounts(within=visible_ids(request, workflow)):
+    visible = visible_ids(request, workflow)
+    if scope_of(request).public:  # A visitor with a copy of the sample reviews that one, not the same companies twice.
+        seen = [item for item in workflow.store.campaigns() if item.id in visible]
+        if any(item.mode == "demo" and not item.is_sample for item in seen):
+            visible = visible - {item.id for item in seen if item.is_sample}
+    for item in workflow.store.accounts(within=visible):
         account = workflow.store.account(item.id)
         if account is None:  # Deleted since the list was read.
             continue
@@ -788,7 +800,7 @@ def revise_draft_in(connection: sqlite3.Connection, draft_id: str, workflow: Wor
 
 @app.patch("/api/drafts/{draft_id}")
 def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "edit", payload.body, actor=actor_of(request))
 
 
@@ -820,7 +832,7 @@ def approve_draft(
     draft_id: str, request: Request, background_tasks: BackgroundTasks, accept_unsourced: bool = False,
     workflow: Workflow = Depends(current),
 ) -> Draft:
-    prior = require_visible_draft(request, workflow, draft_id)
+    prior = require_changeable_draft(request, workflow, draft_id)
     draft = revise_draft(draft_id, workflow, "approve", accept_unsourced=accept_unsourced, actor=actor_of(request))
     workspace_id = scope_of(request).workspace_id
     hook = integrations_of(request).webhook(workspace_id)
@@ -841,7 +853,7 @@ def approve_draft(
 @app.post("/api/drafts/{draft_id}/unapprove")
 def unapprove_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
     """Put an approved draft back in the review queue. Anything already sent to a webhook or CRM stays there."""
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "unapprove", actor=actor_of(request))
 
 
@@ -926,7 +938,7 @@ async def test_webhook(request: Request, hook: notify.Webhook = Depends(webhook_
 
 @app.post("/api/drafts/{draft_id}/regenerate")
 def regenerate_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "regenerate", actor=actor_of(request))
 
 
@@ -946,10 +958,13 @@ def export(
     with store.snapshot() as connection:
         records = [found for item in store.account_ids(connection, campaign_id, account_id)
                    if (found := store.read_account(connection, item)) is not None and found.campaign_id in visible]
+        never = {item.value for item in store.suppressions(connection, scope_of(request).workspace_id)}
+        chosen = {item.account_id: item for account in records for item in store.read_contacts(connection, account.id)
+                  if item.chosen and not store.is_suppressed(never, item.email)}
     record(request, "export.downloaded", campaign_id or "", f"{format.upper()}, {'approved drafts' if approved_only or format == 'sequencer' else 'all drafts'}")
     if format == "sequencer":
         name = f"signalops-{export_slug(request, workflow)}-sequencer.csv"
-        return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account))],
+        return csv_file(SEQUENCER_FIELDS, [row for account in records if (row := sequencer_row(account, chosen.get(account.id)))],
                         {"Content-Disposition": f'attachment; filename="{name}"'})
     rows: list[dict[str, str | int | None]] = []
     for account in records:

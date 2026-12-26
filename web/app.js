@@ -8,6 +8,8 @@ import { companiesFromCsv } from './csv.js';
 import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
+import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, readScout, scoutPage, scoutProblem, trialResult } from './agents.js';
+import { keepsList } from './contacts.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -33,6 +35,7 @@ const state = {
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
   companies: [], companyDetail: null, service: null,  // The operator's console.
   sso: null,  // The company's single sign-on, for an owner.
+  agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null,
   busy: false
 };
 
@@ -86,11 +89,18 @@ async function api(url, { method = 'GET', body } = {}) {
       selectWorkspace('default');
       message = 'That workspace no longer exists. Select Try again to open My workspace.';
     }
-    else if (Array.isArray(detail)) message = detail.map(issue => label(issue.loc?.at(-1) ?? 'input') + ' ' + issue.msg).join('. ');
+    else if (Array.isArray(detail)) message = [...new Set(detail.map(problem))].join('. ') + '.';
     else if (detail?.message) message = detail.message;
     throw new Error(message);
   }
   return data;
+}
+
+/** A refused value in words. In a list, the last part of `loc` is a position, so the list's name goes first. */
+function problem({ loc = [], msg }) {
+  const at = loc.at(-1);
+  const name = typeof at === 'number' && loc.length > 1 ? label(loc.at(-2)) + ' ' + (at + 1) : label(at ?? 'input');
+  return name + ' ' + msg.replace(/^(String|List|Input) should/,'should').replace(/^Value error, /,'').replace(/ after validation, not \d+$/,'').replace(/\.$/,'');
 }
 
 function navLink([page, title, glyph], current) {
@@ -115,7 +125,7 @@ function renderShell(current, account) {
       '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
     '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + (state.session?.signups === 'company' ? '' : '<p>Independent portfolio project</p>') + '</div>';
   const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
-  const within = current === 'account' && account ? account.name : current === 'campaigns' && route().id === 'new' ? 'New' : '';
+  const within = current === 'account' && account ? account.name : ['campaigns','agents'].includes(current) && route().id === 'new' ? 'New' : current === 'agents' && route().id ? state.agent?.name ?? '' : '';
   document.title = (within || name) + ' · SignalOps';
   document.body.dataset.page = current;
   header.innerHTML = '<div class="breadcrumb"><button type="button" class="round menu-button phone-only" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
@@ -137,7 +147,35 @@ function notify(message, type = 'success', back = null) {
   setTimeout(() => item.remove(),back ? 9000 : 5600);
 }
 
+// Where the person was, so the keyboard keeps its place when a control is redrawn, disabled or gone.
+let acting = null;  // Of the action under way.
+let opener = null;  // Of the dialog on screen.
+
+function placeOf(element) {
+  if (!element || !main.contains(element)) return null;
+  return { hash:location.hash, id:element.id, form:element.form?.id, action:element.dataset.action, value:element.dataset.value,
+    panel:element.closest('.panel')?.querySelector('h2')?.textContent };
+}
+
+/** Focus what took the place of the control, or the heading over it. Leaves a focus that is already somewhere alone. */
+function keepPlace(place) {
+  if (!place || dialog.open || location.hash !== place.hash) return;
+  if (document.activeElement && document.activeElement !== document.body && !document.activeElement.disabled) return;
+  const panel = place.panel && [...main.querySelectorAll('.panel')].find(item => item.querySelector('h2')?.textContent === place.panel);
+  const controls = [...(panel || main).querySelectorAll('button[data-action]:not(:disabled)')];
+  const signal = place.action === 'judge-signal' ? place.value.split('~').slice(0,2).join('~') + '~' : '';
+  const found = (place.id && document.getElementById(place.id))
+    || (place.action && (controls.find(item => item.dataset.action === place.action && item.dataset.value === place.value)
+      || (place.value !== undefined && controls.find(item => item.dataset.value === place.value))
+      || (signal && controls.find(item => item.dataset.value?.startsWith(signal)))))
+    || (place.form && document.getElementById(place.form)?.querySelector('[type="submit"]:not(:disabled)'));
+  const target = found || panel?.querySelector('h2') || main.querySelector('h1') || main;
+  if (!found && target !== main) target.tabIndex = -1;
+  target.focus({preventScroll:true});
+}
+
 function showDialog(title, text, body, formId = '', wide = false) {
+  opener = placeOf(document.activeElement) ?? acting ?? opener;
   if (dialog.open) dialog.close();
   dialog.classList.toggle('wide',wide);
   dialog.innerHTML = '<header class="dialog-head"><div><h2 id="dialog-title">' + html(title) + '</h2>' +
@@ -147,7 +185,11 @@ function showDialog(title, text, body, formId = '', wide = false) {
 }
 
 // Leave nothing behind, such as a new API key. A dialog replaced by another is already open again by now.
-dialog.addEventListener('close',() => { if (!dialog.open) dialog.replaceChildren(); });
+dialog.addEventListener('close',() => {
+  if (dialog.open) return;
+  dialog.replaceChildren();
+  keepPlace(opener);
+});
 
 function field(title, input, { full = false, hint = '' } = {}) {
   return '<label class="field' + (full ? ' full' : '') + '"><span>' + html(title) + '</span>' + input +
@@ -195,7 +237,7 @@ function exportDialog() {
     anchor('Export for a sequencer','/api/export?format=sequencer','download') +
     anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
     anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
-    '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. Add the contact name and email yourself: SignalOps does not guess them.</p>');
+    '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. It is addressed to the person you chose on each account, and “Hi team” becomes their first name. Where you chose nobody, the name and email are empty: SignalOps never guesses them.</p>');
 }
 
 function actionDialog(title, message, confirm, action, value) {
@@ -287,7 +329,9 @@ async function refreshPage() {
       const detail = id ? await api('/api/accounts/' + encodeURIComponent(id)) : null;
       const syncs = detail && state.settings.crm?.configured
         ? await api('/api/crm/syncs?account_id=' + encodeURIComponent(detail.id)).catch(() => []) : [];
+      const [verdicts,contacts] = detail && current.page === 'account' ? await Promise.all([api(accountUrl(detail.id) + '/verdicts'),api(accountUrl(detail.id) + '/contacts').catch(() => null)]) : [[],null];
       if (token !== navigationVersion) return;
+      Object.assign(state,{ verdicts, contacts });
       state.account = detail;
       state.crmSyncs = syncs;
     } else if (current.page === 'review') {
@@ -312,13 +356,22 @@ async function refreshPage() {
       if (token !== navigationVersion) return;
       state.service = service;
       if (current.id) state.companyDetail = found; else state.companies = found;
-    } else if (current.page === 'settings' && companyOf(state) && isOwner(state)) {
-      const found = await api(workspaceUrl('/sso'));
+    } else if (current.page === 'agents') {
+      const known = current.id && current.id !== 'new';
+      const [first,second] = await Promise.all(current.id === 'new' ? [api('/api/scouts/templates')]
+        : known ? [api('/api/agents/' + encodeURIComponent(current.id)).catch(() => null)] : [api('/api/agents'),api('/api/sources')]);
       if (token !== navigationVersion) return;
-      state.sso = found;
+      if (known) state.agent = first;
+      else if (current.id) state.templates = first;
+      else [state.agents,state.sources] = [first,second];
+    } else if (current.page === 'settings') {
+      const [sso,doNotContact] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null]);
+      if (token !== navigationVersion) return;
+      Object.assign(state,{ sso, doNotContact });
     } else if (current.page === 'campaigns') {
-      state.campaignMetrics = await campaignMetrics();
+      const [metrics,agents] = await Promise.all([campaignMetrics(),api('/api/agents')]);
       if (token !== navigationVersion) return;
+      Object.assign(state,{ campaignMetrics:metrics, agents });
     } else if (current.page === 'monitoring' || current.page === 'overview') {
       const changes = current.page === 'overview' ? state.alerts.filter(item => !item.read).slice(0,3) : state.alerts;
       const ids = [...new Set(changes.map(item => item.account_id))].slice(0,20);
@@ -351,6 +404,7 @@ function render(current = route(), { preserve = false } = {}) {
   const view = () => {
     switch (current.page) {
       case 'account': return state.account ? accountPage(state,state.account) : empty('Account not found','Choose one from the account list.',anchor('All accounts',path('accounts')));
+      case 'agents': return current.id === 'new' ? scoutPage(state) : current.id ? agentPage(state,current.query) : agentsPage(state);
       case 'company': return companyPage(state);
       case 'campaigns': return current.id === 'new' && setupStep(state) ? setupPage(state) : current.id === 'new' ? newCampaignPage(state,current.query) : campaignsPage(state);
       case 'accounts': return accountsPage(state);
@@ -399,6 +453,8 @@ async function reload() {
 async function mutation(callback, trigger, errorTarget) {
   if (state.busy) return;
   state.busy = true;
+  const place = trigger && dialog.contains(trigger) ? opener : placeOf(trigger);
+  acting = place;
   if (trigger) trigger.disabled = true;
   if (errorTarget) errorTarget.textContent = '';
   try {
@@ -408,7 +464,12 @@ async function mutation(callback, trigger, errorTarget) {
     else notify(error.message,'error');
   } finally {
     state.busy = false;
-    if (trigger?.isConnected) trigger.disabled = false;
+    acting = null;
+    if (trigger?.isConnected) {
+      trigger.disabled = false;
+      if (document.activeElement === document.body && (!dialog.open || dialog.contains(trigger))) trigger.focus({preventScroll:true});
+    }
+    keepPlace(place);
   }
 }
 
@@ -489,6 +550,8 @@ function splitTargets(raw) {
 }
 const splitUrls = raw => String(raw ?? '').split(/\r?\n/).map(url => url.trim()).filter(Boolean);
 const post = (url,body) => api(url,{method:'POST',body});
+const accountUrl = id => '/api/accounts/' + encodeURIComponent(id);
+const scoutUrl = id => '/api/scouts/' + encodeURIComponent(id);
 const draftUrl = id => '/api/drafts/' + encodeURIComponent(id);
 
 async function runAction(action, value, trigger) {
@@ -496,12 +559,90 @@ async function runAction(action, value, trigger) {
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
     case 'campaign-for': location.hash = '#campaigns/new?seller=' + encodeURIComponent(value); return;
+    case 'own-sample':
+      if (state.campaigns.some(item => item.mode === 'demo' && !item.is_sample)) { navigate('review'); return; }
+      await startRun((await post('/api/campaigns',{ name:'My sample companies', mode:'demo', account_limit:6 })).id);
+      return;
     case 'try-sample': {
-      const sample = state.campaigns.find(item => item.is_sample) ?? state.campaigns.find(item => item.mode === 'demo')
+      const sample = state.campaigns.find(item => item.is_sample && !state.public?.enabled) ?? state.campaigns.find(item => item.mode === 'demo' && !item.is_sample)
         ?? await post('/api/campaigns',{ name:'Sample companies', mode:'demo', account_limit:6 });
       await startRun(sample.id);
       return;
     }
+    case 'agent-template': fillScout(document.getElementById('scout-form'),state.templates[value]); document.getElementById('scout-trial').replaceChildren(); document.getElementById('scout-name').focus(); return;
+    case 'pause-agent': {
+      const paused = !state.agent.scout.enabled;
+      await api(scoutUrl(value),{method:'PATCH',body:{enabled:paused}});
+      await refreshPage();
+      notify(paused ? 'Agent resumed. It works from the next run.' : 'Agent paused. It is left out from the next run.');
+      return;
+    }
+    case 'delete-agent':
+      actionDialog('Delete ' + state.agent.name + '?','It leaves every campaign. Signals it already found stay until those campaigns run again.','Delete agent','confirm-delete-agent',value);
+      return;
+    case 'confirm-delete-agent':
+      dialog.close();
+      await api(scoutUrl(value),{method:'DELETE'});
+      await fetchBase();
+      navigate('agents');
+      notify('Agent deleted.');
+      return;
+    case 'choose-agents': {
+      const campaign = state.campaigns.find(item => item.id === value);
+      if (!campaign) return;
+      showDialog('Agents for ' + campaign.name,'Choose up to 5. The change applies from the next run.',chooseAgentsForm(state,campaign),'campaign-agents-form');
+      dialog.querySelector('form').dataset.campaignId = value;
+      return;
+    }
+    case 'judge-signal': {
+      const [accountId,signalId,verdict] = value.split('~');
+      const verdicts = await api(accountUrl(accountId) + '/signals/' + encodeURIComponent(signalId) + '/verdict',{method:'PUT',body:{verdict:verdict || null}});
+      if (state.account?.id !== accountId) return;
+      state.verdicts = verdicts;
+      render(route(),{preserve:true});
+      notify(verdict ? 'Marked ' + verdict + '.' : 'Mark taken back. It applies from the next run.');
+      return;
+    }
+    case 'find-again':
+      actionDialog('Search Hunter again?','This account was already searched. Another search can use up to 5 of your Hunter credits.','Search again','confirm-find-again',value);
+      return;
+    case 'find-contacts':
+    case 'confirm-find-again': {
+      if (dialog.open) dialog.close();
+      let found;
+      try {
+        found = await post(accountUrl(value) + '/contacts/find',{again:action === 'confirm-find-again'});
+      } catch(error) {  // Someone else may have searched since this page loaded, so show what they found and offer to search again.
+        const latest = await api(accountUrl(value) + '/contacts').catch(() => null);
+        if (latest) showContacts(value,latest);
+        throw error;
+      }
+      showContacts(value,found);
+      notify(found.contacts.length ? 'Found ' + found.contacts.length + (found.contacts.length === 1 ? ' person.' : ' people.') : found.reason || 'Nobody was found for these roles.');
+      return;
+    }
+    case 'choose-contact':
+    case 'unchoose-contact': {
+      await post('/api/contacts/' + encodeURIComponent(value) + '/choose',{chosen:action === 'choose-contact'});
+      await refreshPage();
+      notify(action === 'choose-contact' ? 'Chosen. The sequencer export will be addressed to them.' : 'Choice undone.');
+      return;
+    }
+    case 'remove-contact':
+      await removeContact(...value.split('~'),false);
+      return;
+    case 'never-contact':
+      actionDialog('Never contact this person?','They are removed, and their address goes on this workspace’s do-not-contact list. An owner or member can take it off in Settings.','Do not contact','confirm-never-contact',value);
+      return;
+    case 'confirm-never-contact':
+      dialog.close();
+      await removeContact(...value.split('~'),true);
+      return;
+    case 'allow-contact':
+      await api('/api/do-not-contact',{method:'DELETE',body:{value}});
+      await refreshPage();
+      notify('Taken off the list.');
+      return;
     case 'add-source': addSource(value); return;
     case 'edit-profile': {
       const profile = (state.settings.sellers ?? []).find(item => item.id === value);
@@ -722,12 +863,12 @@ async function runAction(action, value, trigger) {
       actionDialog('Reset demo data?','This restores the sample demo campaign and discards its draft edits and approvals.','Restore demo data','confirm-reset');
       return;
     case 'clear-integration': {
-      const body = { webhook: { webhook_url: '', webhook_secret: '' }, secret: { webhook_secret: '' }, hubspot: { hubspot_token: '' } }[value];
+      const body = { webhook: { webhook_url: '', webhook_secret: '' }, secret: { webhook_secret: '' }, hubspot: { hubspot_token: '' }, hunter: { hunter_key: '' } }[value];
       if (!body) return;
       await api('/api/workspaces/' + encodeURIComponent(state.workspace) + '/integrations',{method:'PUT',body});
       await fetchBase();
       render();
-      notify({ webhook: 'Webhook removed.', secret: 'Signing secret removed.', hubspot: 'HubSpot token removed.' }[value]);
+      notify({ webhook: 'Webhook removed.', secret: 'Signing secret removed.', hubspot: 'HubSpot token removed.', hunter: 'Hunter key removed.' }[value]);
       return;
     }
     case 'test-webhook': {
@@ -849,6 +990,18 @@ async function runAction(action, value, trigger) {
   }
 }
 
+function showContacts(accountId, contacts) {
+  if (state.account?.id !== accountId || route().page !== 'account') return;  // They moved on while Hunter was answering.
+  state.contacts = contacts;
+  render(route(),{preserve:true});
+}
+
+async function removeContact(id, accountId, never) {
+  await api('/api/contacts/' + encodeURIComponent(id) + (never ? '?never=true' : ''),{method:'DELETE'});
+  showContacts(accountId,await api(accountUrl(accountId) + '/contacts'));
+  notify(never ? 'Removed, and added to do not contact.' : 'Contact removed.');
+}
+
 async function approveDraft(id, acceptUnsourced = false) {
   const queued = route().page === 'review';
   if (queued) state.reviewIndex = currentReview(state).index;  // The next draft moves into this place.
@@ -913,7 +1066,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['suspend-company','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -954,6 +1107,7 @@ function updateAccountResults() {
 document.addEventListener('input',event => {
   const target = event.target;
   if (target.form?.id === 'feedback-form') state.feedbackText[target.form.dataset.draftId] = target.value;  // Kept if the page redraws.
+  if (target.form?.id === 'scout-form') document.getElementById('scout-trial')?.replaceChildren();  // It was about the old words.
   if (target.id === 'account-search') {
     state.filters.search = target.value;
     updateAccountResults();
@@ -1003,6 +1157,7 @@ document.addEventListener('change',event => {
     case 'studio-account': navigate('outreach',target.value); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
+  if (target.name === 'agents') limitAgents(target.closest('.agent-checks'));
   if (target.dataset?.memberRole) void changeRole(target);
 });
 
@@ -1027,6 +1182,42 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify('Invitation sent to ' + invitation.email + '.');
     },event.submitter,document.getElementById('invite-error'));
+  } else if (form.id === 'scout-form') {
+    event.preventDefault();
+    const scout = readScout(form);
+    const { id } = form.dataset;
+    const error = document.getElementById('scout-error');
+    error.textContent = scoutProblem(scout);
+    if (error.textContent) return;
+    void mutation(async () => {
+      if (event.submitter?.value === 'try') {
+        const trial = await post('/api/scouts/try',scout);
+        const target = document.getElementById('scout-trial');
+        if (target) { target.innerHTML = trialResult(trial); target.scrollIntoView({block:'nearest'}); }
+        return;
+      }
+      const saved = await api(id ? scoutUrl(id) : '/api/scouts',{method:id ? 'PUT' : 'POST',body:scout});
+      navigate('agents',saved.id);
+      notify(id ? 'Agent saved.' : 'Agent saved. Choose it on a campaign to put it to work.');
+    },event.submitter,error);
+  } else if (form.id === 'campaign-agents-form') {
+    event.preventDefault();
+    const { campaignId } = form.dataset;
+    void mutation(async () => {
+      await api('/api/campaigns/' + encodeURIComponent(campaignId) + '/agents',{method:'PUT',body:{agents:new FormData(form).getAll('agents')}});
+      dialog.close();
+      await fetchBase();
+      await refreshPage();
+      notify('Agents saved. They work from the next run.');
+    },event.submitter,document.getElementById('campaign-agents-error'));
+  } else if (form.id === 'suppress-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      const added = await post('/api/do-not-contact',{value:new FormData(form).get('value')});
+      const known = state.doNotContact?.some(item => item.value === added.value);
+      await refreshPage();
+      notify(known ? added.value + ' was already on the list.' : 'Added to do not contact.');
+    },event.submitter,document.getElementById('suppress-error'));
   } else if (form.id === 'feedback-form') {
     event.preventDefault();
     const id = form.dataset.draftId;
@@ -1130,7 +1321,7 @@ document.addEventListener('submit',event => {
     event.preventDefault();
     const fields = new FormData(form);
     const body = {};
-    for (const key of ['webhook_url','webhook_secret','hubspot_token']) {
+    for (const key of ['webhook_url','webhook_secret','hubspot_token','hunter_key']) {
       const value = String(fields.get(key) ?? '').trim();
       if (value) body[key] = value;  // Empty means keep; removing is a separate button.
     }
@@ -1217,7 +1408,7 @@ document.addEventListener('submit',event => {
     const entries = splitList(fields.companies);
     const { companies, urls } = live ? splitTargets(fields.companies) : { companies:entries, urls:[] };
     const limit = Number(form.elements.account_limit.max);
-    const values = { ...fields, companies, urls, account_limit:Math.min(limit,Math.max(Number(fields.account_limit),entries.length)) };
+    const values = { ...fields, agents:new FormData(form).getAll('agents'), companies, urls, account_limit:Math.min(limit,Math.max(Number(fields.account_limit),entries.length)) };
     const run = event.submitter?.value !== 'save';
     void mutation(async () => {
       if (entries.length > limit) throw new Error('A campaign takes up to ' + limit + ' companies. Remove ' + (entries.length - limit) + '.');
@@ -1302,10 +1493,13 @@ setInterval(async () => {
     if (completed && current.page === 'campaigns' && current.id !== 'new') state.campaignMetrics = await campaignMetrics();
     if (['overview','activity','campaigns'].includes(current.page) && current.id !== 'new') render(current,{preserve:true});
     if (current.page === 'accounts') updateAccountResults();
-    if (completed && ['overview','signals','account','outreach','review'].includes(current.page)) {
+    const writing = document.getElementById('scout-form');  // Leave a half-written agent alone.
+    if (completed && !writing && ['overview','signals','account','outreach','review','agents'].includes(current.page)) {
       const line = document.activeElement?.dataset?.line;
       const at = line === undefined ? null : getSelection().focusOffset;
+      const place = placeOf(document.activeElement);
       await refreshPage();
+      keepPlace(place);
       if (line !== undefined && route().page === 'outreach') focusLine(Number(line),at);
     }
   } catch(error) {

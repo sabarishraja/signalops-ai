@@ -118,6 +118,14 @@ What happens on approval, for accounts from live research:
 
 Demo accounts are fictional, so they're never sent. A failed sync never blocks an approval: the error shows in Settings, and **Send to HubSpot** in the Outreach Studio tries again.
 
+## Hunter
+
+1. In Hunter, copy your API key.
+2. Paste it in **Settings → Integrations** as **Hunter API key**. This needs `SIGNALOPS_SECRET_KEY`. For the default workspace you can set `HUNTER_API_KEY` instead.
+3. Open a researched account and choose **Find contacts**. A search can use up to 5 Hunter credits.
+
+Each workspace uses its own Hunter account. Hunter's [terms](https://hunter.io/terms-of-service) limit sharing an account and building competing services on it, so read them, and ask Hunter if you plan to resell. See [Contacts](../README.md#contacts) for what is stored.
+
 ## n8n
 
 1. Add a **Webhook** node.

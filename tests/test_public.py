@@ -111,10 +111,16 @@ def test_only_owner_changes_campaign_but_sample_is_shared(public_client):
     sample = next(item for item in public_client.get("/api/campaigns").json() if item["is_sample"])
     sample_account = public_client.get("/api/accounts", params={"campaign_id": sample["id"]}).json()[0]
     sample_draft = public_client.get(f"/api/accounts/{sample_account['id']}").json()["drafts"][0]
-    edited = public_client.patch(
-        f"/api/drafts/{sample_draft['id']}", json={"body": sample_draft["body"] + " Thanks."}, headers=as_visitor("2.2.2.2"),
-    )
-    assert edited.status_code == 200
+    url = f"/api/drafts/{sample_draft['id']}"
+    other = as_visitor("2.2.2.2")
+    refused = [public_client.patch(url, json={"body": sample_draft["body"] + " Thanks."}, headers=other),
+               *(public_client.post(f"{url}/{action}", headers=other) for action in ("approve", "unapprove", "regenerate"))]
+    assert [item.status_code for item in refused] == [403] * 4 and "own copy" in refused[0].json()["detail"]
+    assert public_client.get(f"/api/accounts/{sample_account['id']}").json()["drafts"][0] == sample_draft
+    # Their own copy can be approved, and takes the sample's place in their queue only.
+    assert public_client.post(f"/api/drafts/{draft['id']}/approve", headers=mine).status_code == 200
+    assert {item["campaign_id"] for item in public_client.get("/api/review", headers=mine).json()} == {campaign["id"]}
+    assert {item["campaign_id"] for item in public_client.get("/api/review", headers=other).json()} == {sample["id"]}
 
 
 def test_demo_reset_disabled_in_public_mode(public_client):

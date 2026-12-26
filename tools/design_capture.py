@@ -50,7 +50,7 @@ def server(folder: Path, name: str, **extra: str) -> Iterator[tuple[str, Path]]:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     database = folder / f"{name}.sqlite3"
-    blank = dict.fromkeys(("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "SIGNALOPS_WEBHOOK_URL",
+    blank = dict.fromkeys(("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY", "SIGNALOPS_WEBHOOK_URL",
                            "SIGNALOPS_PUBLIC", "SIGNALOPS_SELLER_DIR"), "")
     from cryptography.fernet import Fernet
 

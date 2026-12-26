@@ -91,9 +91,11 @@ export function sourceButton(account, record) {
 }
 
 /** A quote with where it came from. */
-export function quoteBlock(account, record, { fresh = false } = {}) {
-  return '<div class="quote"><p>“' + html(record.excerpt) + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
-    (fresh ? ' · <strong>New</strong>' : '') + '</span></p></div>';
+export function quoteBlock(account, record, { fresh = false, ground = null, note = '' } = {}) {
+  const at = ground ? record.excerpt.indexOf(ground) : -1;  // Mark the sentence a signal rests on.
+  const words = at < 0 ? html(record.excerpt) : html(record.excerpt.slice(0, at)) + '<mark class="mark-src">' + html(ground) + '</mark>' + html(record.excerpt.slice(at + ground.length));
+  return '<div class="quote"><p>“' + words + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
+    (fresh ? ' · <strong>New</strong>' : '') + '</span></p>' + (note ? '<p class="quote-source">' + html(note) + '</p>' : '') + '</div>';
 }
 
 function backing(part, kind, { account, seen, confirmed, editing }) {

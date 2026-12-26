@@ -6,10 +6,11 @@ server's background loop calls it every minute and executes what it queued.
 
 import logging
 import os
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
-from .models import Account, Alert, AlertKind, Watch, now
+from .models import Account, Alert, AlertKind, Scout, Watch, now
 from .store import identifier
 
 if TYPE_CHECKING:  # The workflow imports this module for diff().
@@ -26,20 +27,24 @@ def tick_seconds() -> int:
         return 60
 
 
-def diff(account: Account, run_id: str = "", at: str | None = None) -> list[Alert]:
+def diff(account: Account, run_id: str = "", at: str | None = None, scouts: Sequence[Scout] = ()) -> list[Alert]:
     """Alerts for signals or sources this account did not have before, and the updated memory on the account.
 
-    The first check only records a baseline: everything would be "new", which says nothing.
+    The first check only records a baseline: everything would be "new", which says nothing. The first
+    check with a new scout, or a changed one, is a baseline for that scout.
     """
     stamp = at or now()
     alerts: list[Alert] = []
     history = account.signal_history
+    first = {item.id for item in scouts if f"{item.id}:{item.version}" not in history}
     if account.baseline_at:
         published = {item.id: item.published_at for item in account.evidence}
         # Demo sources are dated against a fixed demo day, so only live research applies the staleness rule.
         cutoff = None if account.mode == "demo" else (
             datetime.fromisoformat(stamp) - timedelta(days=STALE_DAYS)).date().isoformat()
         for signal in account.signals:
+            if signal.agent_id in first:
+                continue
             seen = history.get(signal.id)
             fresh = [
                 item for item in signal.evidence_ids
@@ -57,6 +62,8 @@ def diff(account: Account, run_id: str = "", at: str | None = None) -> list[Aler
             ))
     for signal in account.signals:
         history[signal.id] = list(dict.fromkeys([*history.get(signal.id, []), *signal.evidence_ids]))
+    for scout in scouts:
+        history.setdefault(f"{scout.id}:{scout.version}", [])
     account.baseline_at = account.baseline_at or stamp
     return alerts
 

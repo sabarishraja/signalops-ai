@@ -1,11 +1,21 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
+
+
+def pytest_collection_modifyitems(items):
+    """tools/check_all.py runs a long file as several processes. CHECK_SHARD=2/3 is every third test, from the second."""
+    shard = os.getenv("CHECK_SHARD")
+    if shard:
+        part, parts = map(int, shard.split("/"))
+        items[:] = items[part - 1::parts]
 
 
 @pytest.fixture(autouse=True)
 def no_provider_keys(monkeypatch):
     """No test may reach a paid provider or a real CRM with the developer's keys from .env. Empty values are not refilled."""
-    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN"):
+    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY"):
         monkeypatch.setenv(key, "")
 
 

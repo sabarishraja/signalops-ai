@@ -1,9 +1,11 @@
 import { alert, badge, button, count, empty, html, icon, label, list, options, pageHead, panel, safeLink, when, isReadOnly } from './ui.js';
 import { draftState, lineTable, needsSource, partsOf, quoteBlock, sourceButton, unsourced } from './lines.js';
-import { activeRun, anchor, channelLabel, path } from './workspace.js';
+import { activeRun, anchor, channelLabel, ownSample, path, sampleNote, sharedSample } from './workspace.js';
 import { freshEvidence } from './monitoring.js';
 import { feedbackPanel, openRequests } from './feedback.js';
 import { approver } from './team.js';
+import { groundNote, leftOut, nearMissPanel, verdictLine, visitsPanel } from './agents.js';
+import { contactsPanel } from './contacts.js';
 
 export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
 
@@ -23,15 +25,25 @@ const confidence = value => value == null || value === '' ? 'Confidence unknown'
   : (typeof value === 'number' ? Math.round(value * 100) + '%' : label(value)) + ' confidence';
 
 function whyNow(state, account) {
+  const verdicts = state.verdicts ?? [];
+  const fixed = sharedSample(state,account);
+  const out = leftOut(account,verdicts,fixed);
+  if (!account.signals.length && out) {
+    return panel('Why now','<div class="none-found"><h3>No signal is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
+      ' for this company. Apart from what people here marked wrong, nothing in ' + (account.evidence.length === 1 ? 'it shows' : 'them shows') + ' an initiative or a business event worth writing about.</p>' + out + '</div>');
+  }
   if (!account.signals.length) {
     return panel('Why now','<div class="none-found"><h3>No signal traces to a source, so none is claimed.</h3><p>SignalOps stored ' + count(account.evidence.length,'public page') +
       ' for this company. ' + (account.evidence.length === 1 ? 'It does' : 'They do') + ' not show an initiative or a business event worth writing about.</p></div>');
   }
   const fresh = freshEvidence(state);
   const used = new Set(account.signals.flatMap(signal => signal.evidence_ids.map(String)));
-  return panel('Why now',account.signals.map(signal => row(signal.category,confidence(signal.confidence),
-    account.evidence.filter(item => signal.evidence_ids.map(String).includes(String(item.id))).map(item => quoteBlock(account,item,{fresh:fresh.has(String(item.id))})).join('') +
-    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : ''))).join(''),
+  return panel('Why now',account.signals.map(signal => row(signal.category,confidence(signal.confidence) + (signal.points ? ' · ' + count(signal.points,'point') : ''),
+    account.evidence.filter(item => signal.evidence_ids.map(String).includes(String(item.id))).map(item => {
+      const ground = signal.grounds?.find(found => found.evidence_id === item.id);
+      return quoteBlock(account,item,{fresh:fresh.has(String(item.id)),ground:ground?.quote,note:groundNote(ground)});
+    }).join('') +
+    (signal.implication ? '<p><strong>What it may mean:</strong> ' + html(signal.implication) + '</p>' : '') + verdictLine(account,signal,verdicts,fixed))).join('') + out,
     {text:count(account.signals.length,'signal') + ' from ' + count(used.size,'source') + '. Buying intent is unknown.'});
 }
 
@@ -82,9 +94,9 @@ function scorePanel(account) {
     {action:'<p class="score-total"><strong>' + html(account.score) + '</strong> of 100</p>'});
 }
 
-function sideNotes(account) {
+function sideNotes(state, account) {
   const gaps = account.action?.gaps ?? [];
-  return (account.personas.length ? panel('Who to talk to','<div class="section-text">' + account.personas.map(item => '<p><strong>' + html(item.role) + '.</strong> ' + html(item.responsibilities) + '</p>').join('') + '</div>') : '') +
+  return contactsPanel(state,account,state.contacts,sharedSample(state,account)) +
     (gaps.length && account.signals.length ? panel('Still to confirm',list(gaps)) : '') +
     (account.research_notes?.length ? panel('Research notes',list(account.research_notes)) : '');
 }
@@ -99,7 +111,7 @@ export function accountPage(state, account) {
   return '<a class="link back-link" href="' + path('accounts') + '">All accounts</a><div class="page-head account-head"><div><h1>' + html(account.name) + '</h1><p>' + html(facts.join(' · ')) + '</p></div><div class="page-actions">' + action + '</div></div>' +
     '<div class="split wide-gap"><div>' + whyNow(state,account) + productFit(account) +
     (account.signals.length ? '' : panel('What to do next',list(['Add a relevant company page, such as a launch, a job post or an engineering note','Run the research again','Leave this account out if nothing turns up']))) +
-    otherPages(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(account) + '</div></div>';
+    nearMissPanel(account,sourceButton) + otherPages(account) + visitsPanel(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(state,account) + '</div></div>';
 }
 
 function channelTabs(account, selected) {
@@ -117,6 +129,7 @@ function channelTabs(account, selected) {
 export const canUndo = state => !state.settings.webhook?.configured && !state.settings.crm?.configured;
 
 export function studioActions(state, account, draft) {
+  if (sharedSample(state,account)) return '<div class="cluster">' + button('Copy text',{action:'copy-draft'}) + '</div><div class="cluster">' + ownSample() + '</div>';
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
   const left = button('Copy text',{action:'copy-draft'}) + button('Write it again',{action:'regenerate-draft',value:draft.id,disabled:running});
   let right;
@@ -140,13 +153,14 @@ export function studioPage(state, account) {
   const draft = account.drafts.find(item => item.channel === channel);
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
   const picker = '<label class="picker"><span class="sr-only">Account</span><select id="studio-account">' + options(state.accounts.map(item => [item.id,item.name]),account.id) + '</select></label>';
-  const fix = (line, name) => button('Cite a source',{action:'cite-source',value:line,small:true}) +
+  const fixed = sharedSample(state,account);
+  const fix = (line, name) => fixed ? '' : button('Cite a source',{action:'cite-source',value:line,small:true}) +
     (name === 'Subject' ? '' : button('Remove line',{action:'remove-line',value:line,small:true}));
-  return '<div class="studio">' + pageHead(account.name,isReadOnly() ? 'Each line, beside what backs it.' : 'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
+  return '<div class="studio">' + pageHead(account.name,isReadOnly() || fixed ? 'Each line, beside what backs it.' : 'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
     channelTabs(account,channel) + '<div role="tabpanel" id="studio-tab-panel" aria-labelledby="studio-tab-' + channel + '">' + (draft
-      ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
-        lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:true,fix}) +
-        '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>' +
+      ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (fixed ? alert(sampleNote) : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
+        lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:!fixed,fix}) +
+        (fixed ? '' : '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>') +
         ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) + feedbackPanel(state,draft) +
         '<p class="form-error" id="draft-error" role="alert"></p>'
       : empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach needs account evidence and an angle for the conversation.')) + '</div>' +

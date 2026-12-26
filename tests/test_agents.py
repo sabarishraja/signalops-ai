@@ -1,3 +1,5 @@
+import pytest
+
 from signalops.agents import (
     detect_signals, generate_drafts, match_products, recommend_personas, score_account, verify_draft,
 )
@@ -95,6 +97,22 @@ def test_hedged_model_quote_is_ignored():
     account = live_account("Bolt Pay could migrate to microservices next year.")
     votes = [Classification(evidence_id="e1", category="microservices", quote="Bolt Pay could migrate to microservices")]
     assert detect_signals(account, votes) == []
+
+
+@pytest.mark.parametrize("text, category, quote", [
+    ("We may launch an AI assistant for merchants.", "ai_launch", "launch an AI assistant for merchants"),
+    ("Bolt Pay is considering whether to migrate to microservices.", "microservices", "migrate to microservices"),
+    ("Bolt Pay plans to migrate to microservices.", "microservices", "migrate to microservices"),
+    ("Our customers raised a Series B this year.", "funding", "raised a Series B this year"),
+])
+def test_a_model_cannot_quote_around_a_hedge(text, category, quote):
+    from signalops.providers import Classification
+    assert detect_signals(live_account(text), [Classification(evidence_id="e1", category=category, quote=quote)]) == []
+
+
+def test_a_launch_announced_politely_or_in_may_still_counts():
+    for text in ("We would like to announce that Bolt Pay launched AI agents.", "In May Bolt Pay launched AI agents."):
+        assert [signal.category for signal in detect_signals(live_account(text))] == ["AI product launch"], text
 
 
 def test_model_only_signal_is_low_confidence():
