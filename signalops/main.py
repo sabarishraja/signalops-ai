@@ -30,7 +30,7 @@ from . import (
 )
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
-    require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
+    require_changeable_draft, require_role, require_visible_account, require_visible_draft, scope_of, visible_ids,
 )
 from .account_routes import accounts_on, draft_label
 from .accounts import Accounts, AccountsConfig
@@ -700,7 +700,12 @@ def metrics(request: Request, campaign_id: str | None = None, workflow: Workflow
 def review_queue(request: Request, workflow: Workflow = Depends(current)) -> list[ReviewAccount]:
     """Drafts waiting for a person, best account first."""
     queue = []
-    for item in workflow.store.accounts(within=visible_ids(request, workflow)):
+    visible = visible_ids(request, workflow)
+    if scope_of(request).public:  # A visitor with a copy of the sample reviews that one, not the same companies twice.
+        seen = [item for item in workflow.store.campaigns() if item.id in visible]
+        if any(item.mode == "demo" and not item.is_sample for item in seen):
+            visible = visible - {item.id for item in seen if item.is_sample}
+    for item in workflow.store.accounts(within=visible):
         account = workflow.store.account(item.id)
         if account is None:  # Deleted since the list was read.
             continue
@@ -795,7 +800,7 @@ def revise_draft_in(connection: sqlite3.Connection, draft_id: str, workflow: Wor
 
 @app.patch("/api/drafts/{draft_id}")
 def edit_draft(draft_id: str, payload: DraftEdit, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "edit", payload.body, actor=actor_of(request))
 
 
@@ -827,7 +832,7 @@ def approve_draft(
     draft_id: str, request: Request, background_tasks: BackgroundTasks, accept_unsourced: bool = False,
     workflow: Workflow = Depends(current),
 ) -> Draft:
-    prior = require_visible_draft(request, workflow, draft_id)
+    prior = require_changeable_draft(request, workflow, draft_id)
     draft = revise_draft(draft_id, workflow, "approve", accept_unsourced=accept_unsourced, actor=actor_of(request))
     workspace_id = scope_of(request).workspace_id
     hook = integrations_of(request).webhook(workspace_id)
@@ -848,7 +853,7 @@ def approve_draft(
 @app.post("/api/drafts/{draft_id}/unapprove")
 def unapprove_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
     """Put an approved draft back in the review queue. Anything already sent to a webhook or CRM stays there."""
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "unapprove", actor=actor_of(request))
 
 
@@ -933,7 +938,7 @@ async def test_webhook(request: Request, hook: notify.Webhook = Depends(webhook_
 
 @app.post("/api/drafts/{draft_id}/regenerate")
 def regenerate_draft(draft_id: str, request: Request, workflow: Workflow = Depends(current)) -> Draft:
-    require_visible_draft(request, workflow, draft_id)
+    require_changeable_draft(request, workflow, draft_id)
     return revise_draft(draft_id, workflow, "regenerate", actor=actor_of(request))
 
 

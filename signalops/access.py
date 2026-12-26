@@ -257,6 +257,16 @@ def require_visible_draft(request: Request, workflow: Workflow, draft_id: str) -
     return draft
 
 
+def require_changeable_draft(request: Request, workflow: Workflow, draft_id: str) -> Draft:
+    """A draft this request may change. Nobody changes the sample every demo visitor reads."""
+    draft = require_visible_draft(request, workflow, draft_id)
+    account = workflow.store.account(draft.account_id)
+    campaign = workflow.store.campaign(account.campaign_id) if account else None
+    if campaign and campaign.is_sample and config_of(request).enabled:
+        raise HTTPException(403, "The sample is shared by every visitor. Make your own copy to edit and approve its drafts.")
+    return draft
+
+
 def allowance(request: Request) -> tuple[str, int] | None:
     """Whose daily live runs a request uses, and how many they get. None on a server the owner runs for themselves."""
     config = config_of(request)

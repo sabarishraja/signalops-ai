@@ -1,6 +1,6 @@
 import { alert, badge, button, count, empty, html, icon, label, list, options, pageHead, panel, safeLink, when, isReadOnly } from './ui.js';
 import { draftState, lineTable, needsSource, partsOf, quoteBlock, sourceButton, unsourced } from './lines.js';
-import { activeRun, anchor, channelLabel, path } from './workspace.js';
+import { activeRun, anchor, channelLabel, ownSample, path, sampleNote, sharedSample } from './workspace.js';
 import { freshEvidence } from './monitoring.js';
 import { feedbackPanel, openRequests } from './feedback.js';
 import { approver } from './team.js';
@@ -23,9 +23,6 @@ export function evidenceRecord(record, account) {
 const row = (name, aside, body) => '<div class="fact-row"><div><h3>' + html(name) + '</h3>' + (aside ? '<p>' + html(aside) + '</p>' : '') + '</div><div>' + body + '</div></div>';
 const confidence = value => value == null || value === '' ? 'Confidence unknown'
   : (typeof value === 'number' ? Math.round(value * 100) + '%' : label(value)) + ' confidence';
-
-/** In the public demo everyone shares the sample, so nobody may mark it. */
-const sharedSample = (state, account) => Boolean(state.public?.enabled && state.campaigns.find(item => item.id === account.campaign_id)?.is_sample);
 
 function whyNow(state, account) {
   const verdicts = state.verdicts ?? [];
@@ -132,6 +129,7 @@ function channelTabs(account, selected) {
 export const canUndo = state => !state.settings.webhook?.configured && !state.settings.crm?.configured;
 
 export function studioActions(state, account, draft) {
+  if (sharedSample(state,account)) return '<div class="cluster">' + button('Copy text',{action:'copy-draft'}) + '</div><div class="cluster">' + ownSample() + '</div>';
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
   const left = button('Copy text',{action:'copy-draft'}) + button('Write it again',{action:'regenerate-draft',value:draft.id,disabled:running});
   let right;
@@ -155,13 +153,14 @@ export function studioPage(state, account) {
   const draft = account.drafts.find(item => item.channel === channel);
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
   const picker = '<label class="picker"><span class="sr-only">Account</span><select id="studio-account">' + options(state.accounts.map(item => [item.id,item.name]),account.id) + '</select></label>';
-  const fix = (line, name) => button('Cite a source',{action:'cite-source',value:line,small:true}) +
+  const fixed = sharedSample(state,account);
+  const fix = (line, name) => fixed ? '' : button('Cite a source',{action:'cite-source',value:line,small:true}) +
     (name === 'Subject' ? '' : button('Remove line',{action:'remove-line',value:line,small:true}));
-  return '<div class="studio">' + pageHead(account.name,isReadOnly() ? 'Each line, beside what backs it.' : 'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
+  return '<div class="studio">' + pageHead(account.name,isReadOnly() || fixed ? 'Each line, beside what backs it.' : 'Edit any line in place. Its label is checked again when you save.',picker + anchor('Open account',path('account',account.id))) +
     channelTabs(account,channel) + '<div role="tabpanel" id="studio-tab-panel" aria-labelledby="studio-tab-' + channel + '">' + (draft
-      ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
-        lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:true,fix}) +
-        '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>' +
+      ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (fixed ? alert(sampleNote) : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
+        lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:!fixed,fix}) +
+        (fixed ? '' : '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>') +
         ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) + feedbackPanel(state,draft) +
         '<p class="form-error" id="draft-error" role="alert"></p>'
       : empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach needs account evidence and an angle for the conversation.')) + '</div>' +

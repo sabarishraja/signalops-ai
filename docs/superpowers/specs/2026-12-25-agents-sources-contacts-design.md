@@ -87,3 +87,17 @@ found by filters, and that a reason is still to be found.
 - Verdicts measure agreement with the people in one workspace. They are not a measured accuracy, and the page says so.
 - Hunter documents two different prices for Domain Search, so the app says "up to 5 credits".
 - Hunter, Greenhouse, Lever and Ashby are tested against recorded shapes from their documentation, not live calls.
+
+## Decisions after testing (2026-12-25)
+
+The owner handed these four over. Each can be reversed.
+
+- **Hedged statements (call):** the built-in rules and the model's quotes now get the check scouts use, on the whole
+  sentence. The rules had the same gap: "we may launch" counted as a launch. Offline scores did not change on either set.
+  It only takes signals away, so it needed no paid run. What it costs in recall with a real model is not measured.
+- **Greeting (call):** the sequencer file opens with the chosen person's first name instead of "Hi team,". The approved
+  draft in SignalOps keeps its text, because a contact can change after approval.
+- **Shared sample (call):** in the public demo nobody can edit, approve or rewrite its drafts. Until now one visitor could
+  put any words in front of the next. A free copy of their own keeps the review flow open to visitors.
+- **Hunter (call):** each customer brings their own key, SignalOps never resells the data, and contacts stay optional. The
+  owner should have Hunter's written answer before selling this feature.

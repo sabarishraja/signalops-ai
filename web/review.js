@@ -1,7 +1,7 @@
 import { alert, button, html, isReadOnly } from './ui.js';
 import { chip, draftState, lineSummary, lineTable, needsSource, tally } from './lines.js';
 import { changeAsked, feedbackPanel, openRequests } from './feedback.js';
-import { activeRun, anchor, channelLabel, path } from './workspace.js';
+import { activeRun, anchor, channelLabel, ownSample, path, sampleNote, sharedSample } from './workspace.js';
 
 /** Every stop in the queue, best account first. An account with nothing to write about is one stop, not six. */
 export function reviewStops(state) {
@@ -71,17 +71,18 @@ function draftView(state, { items, index, item }) {
   const running = state.runs.some(run => run.campaign_id === account.campaign_id && activeRun(run));
   const status = draftState(draft);
   const studio = path('outreach', account.id) + '?channel=' + encodeURIComponent(draft.channel);
-  const fix = (line, name) => (name === 'Subject' ? '' : button('Remove line', { action: 'review-remove-line', value: draft.id + '~' + line, small: true, disabled: running })) +
+  const fixed = sharedSample(state, account);
+  const fix = (line, name) => fixed ? '' : (name === 'Subject' ? '' : button('Remove line', { action: 'review-remove-line', value: draft.id + '~' + line, small: true, disabled: running })) +
     anchor('Cite a source', studio + '&line=' + line, '', 'secondary small');
   return '<article class="review-pane" data-testid="review-draft" data-draft-id="' + html(draft.id) + '" data-channel="' + html(draft.channel) + '">' + position(state, item) +
     '<h1 id="review-title" tabindex="-1">' + html(channelLabel(draft.channel)) + ' to <a href="' + path('account', account.id) + '">' + html(account.name) + '</a></h1>' +
     '<p class="review-summary">' + lineSummary(draft.review) + '</p>' +
     (draft.review.issues ?? []).map(issue => alert(issue, 'warning')).join('') +
-    (running ? alert('This campaign is running. Approve after it finishes.') : '') +
+    (running ? alert('This campaign is running. Approve after it finishes.') : '') + (fixed ? alert(sampleNote) : '') +
     lineTable(account, draft, { fix }) + feedbackPanel(state, draft) +
     '<footer class="action-bar"><div class="cluster">' + steps(index, index >= items.length - 1) + '</div><div class="cluster">' +
-    '<span class="send-note">Nothing is sent from SignalOps</span>' + anchor(isReadOnly() ? 'Open in Studio' : 'Edit in Studio', studio) +
-    button(status === 'check' ? 'Review and approve' : 'Approve and next', { action: 'review-approve', value: draft.id, style: 'primary', icon: 'check', disabled: running || status === 'held' || openRequests(state, draft.id).length > 0 }) +
+    '<span class="send-note">Nothing is sent from SignalOps</span>' + anchor(isReadOnly() || fixed ? 'Open in Studio' : 'Edit in Studio', studio) +
+    (fixed ? ownSample() : button(status === 'check' ? 'Review and approve' : 'Approve and next', { action: 'review-approve', value: draft.id, style: 'primary', icon: 'check', disabled: running || status === 'held' || openRequests(state, draft.id).length > 0 })) +
     '</div></footer></article>';
 }
 

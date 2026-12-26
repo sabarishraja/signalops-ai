@@ -54,7 +54,7 @@ Research suggests roles, and **Find contacts** on an account asks [Hunter](https
 
 - **Only when you ask.** No run ever searches for people, and a repeat search within 30 days asks first.
 - **What you see:** the name, title and address, Hunter's confidence, whether the address was checked, and the pages where Hunter saw it. SignalOps never works out an address.
-- **You choose.** The sequencer file is addressed to the person you chose, and to nobody if you chose nobody.
+- **You choose.** The sequencer file is addressed to the person you chose, and to nobody if you chose nobody. There, “Hi team,” becomes “Hi” and their first name. A greeting you rewrote stays as you wrote it.
 - **Do not contact.** An address or a whole domain on this list is never stored or exported.
 - **LinkedIn is never read.** Each role has a link that opens a LinkedIn people search in your own browser.
 - **Finding companies.** With a Hunter key and no list of companies, a campaign's filters also go to Hunter Discover.
@@ -141,7 +141,7 @@ A workspace keeps its own campaigns, generated seller profiles, watches, alerts 
 
 - **Locally,** the client menu at the top of the sidebar lists workspaces, switches between them and creates new ones. **Settings → Workspace** renames or deletes the current one. Deleting removes everything in it. `My workspace` always exists and holds the sample.
 - **API clients** choose a workspace with the `X-SignalOps-Workspace` header; the dashboard uses a cookie. A record in another workspace answers 404, as if it did not exist.
-- **In the public demo,** each visitor gets one private workspace. Other visitors can't see your campaigns, accounts, drafts or exports. The sample is shared.
+- **In the public demo,** each visitor gets one private workspace. Other visitors can't see your campaigns, accounts, drafts or exports. The sample is shared, so nobody can change its drafts, marks or contacts. **Make my own copy** gives a visitor the same companies to edit and approve.
 
 A local install has no sign-in: whoever runs it can open every workspace. To share one server with a team, turn on accounts.
 
@@ -320,7 +320,7 @@ Set `SIGNALOPS_PUBLIC=1` to host a shared demo that strangers can use safely:
 - **Spending limits:** live runs are limited to 3 per visitor and 30 for the whole site each UTC day (`SIGNALOPS_VISITOR_DAILY_RUNS`, `SIGNALOPS_SITE_DAILY_RUNS`). Building a profile from a website counts as a live run. A run is reserved atomically before the action starts and refunded if it fails, so parallel requests cannot exceed the limit. Offline demo runs are unlimited, but each visitor can create at most 20 campaigns a day (`SIGNALOPS_VISITOR_DAILY_CAMPAIGNS`). Over a limit, the API returns HTTP 429.
 - **Concurrency:** each campaign runs one job at a time, and the site runs at most `SIGNALOPS_MAX_CONCURRENT_RUNS` jobs at once (3 by default).
 - **Visitor identity:** visitors are identified by a salted SHA-256 hash of their IP address, never the address itself. `SIGNALOPS_HASH_SALT` is required. With `SIGNALOPS_TRUST_PROXY=1`, the IP comes from the rightmost `X-Forwarded-For` entry.
-- **Privacy:** each visitor works in their own workspace. Only its creator can see, run or change a campaign, its accounts, drafts and exports. The sample campaign is shared.
+- **Privacy:** each visitor works in their own workspace. Only its creator can see, run or change a campaign, its accounts, drafts and exports. The sample campaign is shared, and visitors can't change its drafts.
 - **Cleanup:** visitor campaigns are deleted after 24 hours, and a "Public demo" banner shows the live runs left today.
 - **Allowed hosts:** set them with `SIGNALOPS_ALLOWED_HOSTS`.
 - **With accounts on too:** visitors still get the demo, and people who sign in get workspaces that last. Their live runs count towards the site's daily limit. Integrations and live watches stay off for everyone.

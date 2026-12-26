@@ -52,7 +52,7 @@ Stage results are typed. Research text is input data. The workflow chooses the n
 
 ### Grounds, marks and near misses
 
-A signal keeps `grounds`: for each source, the sentence it rests on and whether a rule, a model, both, a sample label or a scout found it. `agents.near_misses` keeps sentences that matched a rule and were turned down, with the reason. A person's mark lives in `signal_verdicts` with the sources the signal cited at the time. A signal marked wrong is dropped from the next run until it cites a source that is not among them, and the drafts are written again. Independently, the final check takes back the approval of any draft with an unsupported line that nobody confirmed.
+A signal keeps `grounds`: for each source, the sentence it rests on and whether a rule, a model, both, a sample label or a scout found it. A model's quote counts only if the whole sentence around it is not a plan, a hedge or, for timing signals, about someone else (`agents.quoted_fairly`). `agents.near_misses` keeps sentences that matched a rule and were turned down, with the reason. A person's mark lives in `signal_verdicts` with the sources the signal cited at the time. A signal marked wrong is dropped from the next run until it cites a source that is not among them, and the drafts are written again. Independently, the final check takes back the approval of any draft with an unsupported line that nobody confirmed.
 
 ### Scouts: agents a workspace makes
 
@@ -116,7 +116,7 @@ A workspace owns campaigns and generated seller profiles. Everything else (accou
 Each request resolves a `Scope` in `access.py`:
 
 - **Locally,** from the `X-SignalOps-Workspace` header (each dashboard tab sends its own), then `?workspace=` (download links), then the `signalops_workspace` cookie (the last choice, for a new tab), then `default`. An unknown id is 404. A campaign whose generated profile is missing from its workspace fails with a clear error instead of researching for another seller.
-- **In public mode,** from the visitor's hash (`visitor-` plus 24 hex characters). The header and cookie are ignored, and the sample stays visible to everyone.
+- **In public mode,** from the visitor's hash (`visitor-` plus 24 hex characters). The header and cookie are ignored, and the sample stays visible to everyone. Its drafts can't be changed (`require_changeable_draft`), and it leaves a visitor's review queue once they have a sample campaign of their own.
 
 Every read filters by the scope's campaign ids, and every lookup of a single record outside the scope answers 404, so other workspaces' records are indistinguishable from missing ones. Deleting a workspace deletes its campaigns, whose foreign-key cascades remove the rest, and is refused while one of its runs is queued or running. Monitoring stays a single server-wide loop.
 

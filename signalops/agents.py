@@ -77,14 +77,14 @@ def sentences(text: str) -> list[str]:
     return [part.strip() for part in re.split(r"[.!?\n]+", text) if part.strip()]
 
 
-# Scouts match looser phrases than the rules do, so more ways of speaking about the future are turned down for them.
-# "may" is matched in lower case only, because of the month.
-STRICTER = re.compile(r"\bmay\b|\b(?i:consider|would|plan(?:s|ned|ning)? (?:to|for)|hop(?:e|es|ing) to|aim(?:s|ing)? to|intend(?:s|ing)? to)\b")
+# Other ways of speaking about what has not happened. "may" is matched in lower case only, because of the month, and
+# "we would like to announce" is how some launches start.
+UNDECIDED = re.compile(r"\bmay\b|\b(?i:consider|would(?! like to (?:announce|introduce|share|welcome)\b)|plan(?:s|ned|ning)? (?:to|for)|hop(?:e|es|ing) to|aim(?:s|ing)? to|intend(?:s|ing)? to)\b")
 
 
-def objection(sentence: str, timing: bool, strict: bool = False) -> str:
+def objection(sentence: str, timing: bool) -> str:
     """Why a sentence that matches a signal still does not count. Empty when it does."""
-    hedge = AMBIGUOUS.search(sentence) or (STRICTER.search(sentence) if strict else None)
+    hedge = AMBIGUOUS.search(sentence) or UNDECIDED.search(sentence)
     if hedge:
         return f"“{hedge.group()}” makes it a plan, a forecast or something that stopped."
     if timing and ADDRESSED.search(sentence):
@@ -98,18 +98,18 @@ def quoted_fairly(quote: str, text: str, timing: bool) -> bool:
     while at >= 0:
         start = max((text.rfind(mark, 0, at) for mark in ".!?\n"), default=-1) + 1
         ends = [found for mark in ".!?\n" if (found := text.find(mark, at + len(quote))) >= 0]
-        if not objection(text[start:min(ends, default=len(text))], timing, strict=True):
+        if not objection(text[start:min(ends, default=len(text))], timing):
             return True
         at = text.find(quote, at + 1)
     return False
 
 
-def judge(pattern: str, timing: bool, text: str, strict: bool = False) -> tuple[list[str], list[tuple[str, str]]]:
+def judge(pattern: str, timing: bool, text: str) -> tuple[list[str], list[tuple[str, str]]]:
     """(sentences that count, sentences that match but were turned down, with the reason)."""
     accepted, refused = [], []
     for sentence in sentences(text):
         if re.search(pattern, sentence, re.I):
-            reason = objection(sentence, timing, strict)
+            reason = objection(sentence, timing)
             if reason:
                 refused.append((sentence, reason))
             else:
@@ -152,13 +152,11 @@ def detect_signals(
 ) -> list[Signal]:
     """Signals from the rules, the model's votes and the scouts' findings. Sources a person judged wrong are left out."""
     wrong = _judged_wrong(verdicts)
-    # Model votes are grounded: the quote is verbatim in its source (checked by the classifier) and unhedged.
+    # Model votes are grounded: the quote is verbatim in its source, and the sentence around it is not a plan or a hedge.
     excerpts = {source.id: source.excerpt for source in account.evidence}
     quotes: dict[tuple[str, str], str] = {}
     for item in classifications or []:
-        addressed = item.category in TIMING and ADDRESSED.search(item.quote)
-        if (item.category in RULES and item.quote in excerpts.get(item.evidence_id, "") and not AMBIGUOUS.search(item.quote)
-                and not addressed):
+        if item.category in RULES and quoted_fairly(item.quote, excerpts.get(item.evidence_id, ""), item.category in TIMING):
             quotes.setdefault((item.evidence_id, item.category), item.quote)
     grouped: dict[str, list[Evidence]] = {}
     agreed: set[str] = set()

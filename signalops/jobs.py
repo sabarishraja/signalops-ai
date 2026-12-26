@@ -176,10 +176,10 @@ def read_board(board: Board, domain: str) -> tuple[int, list[Role]]:
 
 def _hiring_rules(text: str) -> set[str]:
     """The built-in hiring signals a text would raise."""
-    from .agents import AMBIGUOUS, RULES  # agents imports providers, which reaches this module.
+    from .agents import RULES, objection  # agents imports providers, which reaches this module.
 
     return {key for key in HIRING_RULES for sentence in re.split(r"[.!?\n]+", text)
-            if re.search(RULES[key].pattern, sentence, re.I) and not AMBIGUOUS.search(sentence)}
+            if re.search(RULES[key].pattern, sentence, re.I) and not objection(sentence, RULES[key].kind == "timing")}
 
 
 def _excerpt(role: Role, engineering: bool) -> str:

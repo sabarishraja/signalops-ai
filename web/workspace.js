@@ -184,6 +184,11 @@ function campaignSection(state, campaign) {
     (live ? 'Live research, limit ' + count(campaign.account_limit,'account') : 'Sample data') + (facts ? '. ' + html(facts) : '') + '</p><div class="campaign-body">' + body + '</div></div><div class="campaign-actions">' + actions + '</div></section>';
 }
 
+/** In the public demo everyone reads the same sample, so nobody may change it. A visitor's own copy is theirs. */
+export const sharedSample = (state, account) => Boolean(state.public?.enabled && state.campaigns.find(item => item.id === account.campaign_id)?.is_sample);
+export const sampleNote = 'Every visitor sees this sample, so it stays as it is. Make your own copy to edit and approve its drafts. It is free and takes a few seconds.';
+export const ownSample = () => button('Make my own copy',{action:'own-sample',style:'primary'});
+
 export const limitNotice = state => state.public?.enabled && state.public.live_runs_left === 0
   ? '<div class="notice warning" role="status">' + icon('alert',18) + '<span><strong>Today’s live research limit is used up.</strong> It resets tomorrow. You can still review drafts and run sample companies.</span></div>' : '';
 

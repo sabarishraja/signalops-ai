@@ -237,7 +237,7 @@ function exportDialog() {
     anchor('Export for a sequencer','/api/export?format=sequencer','download') +
     anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
     anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
-    '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. It is addressed to the person you chose on each account. Where you chose nobody, the name and email are empty: SignalOps never guesses them.</p>');
+    '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. It is addressed to the person you chose on each account, and “Hi team” becomes their first name. Where you chose nobody, the name and email are empty: SignalOps never guesses them.</p>');
 }
 
 function actionDialog(title, message, confirm, action, value) {
@@ -559,8 +559,12 @@ async function runAction(action, value, trigger) {
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
     case 'campaign-for': location.hash = '#campaigns/new?seller=' + encodeURIComponent(value); return;
+    case 'own-sample':
+      if (state.campaigns.some(item => item.mode === 'demo' && !item.is_sample)) { navigate('review'); return; }
+      await startRun((await post('/api/campaigns',{ name:'My sample companies', mode:'demo', account_limit:6 })).id);
+      return;
     case 'try-sample': {
-      const sample = state.campaigns.find(item => item.is_sample) ?? state.campaigns.find(item => item.mode === 'demo')
+      const sample = state.campaigns.find(item => item.is_sample && !state.public?.enabled) ?? state.campaigns.find(item => item.mode === 'demo' && !item.is_sample)
         ?? await post('/api/campaigns',{ name:'Sample companies', mode:'demo', account_limit:6 });
       await startRun(sample.id);
       return;

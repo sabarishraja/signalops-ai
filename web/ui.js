@@ -93,7 +93,7 @@ export function badge(value, text = label(value)) {
 
 // A client who can only view a workspace gets pages without the controls that change it. The server refuses those
 // changes anyway; this keeps the page honest.
-const changes = new Set(['try-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
+const changes = new Set(['try-sample','own-sample','add-source','add-research-sources','campaign-for','edit-profile','delete-profile','delete-workspace','watch-campaign','unwatch-campaign',
   'read-alerts','run-campaign','retry-run','cancel-run','reset-demo','clear-integration','test-webhook','regenerate-draft','sync-crm','review-remove-line','undo-approval',
   'review-approve','approve-draft','resolve-feedback','pause-agent','delete-agent','choose-agents','judge-signal','find-contacts','find-again',
   'choose-contact','unchoose-contact','remove-contact','never-contact','allow-contact','add-line','remove-line','cite-source','use-quote','save-draft','discard-edits']);

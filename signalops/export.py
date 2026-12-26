@@ -28,6 +28,15 @@ def split_subject(body: str) -> tuple[str, str]:
     return (first[8:].strip(), rest.strip()) if first.startswith("Subject:") else ("", body)
 
 
+GREETING = re.compile(r"\A(Hi|Hello|Hey) (?:team|there),")
+
+
+def greet(body: str, contact: Contact | None) -> str:
+    """Open with the chosen person's first name instead of "Hi team,". A greeting that someone rewrote stays as it is."""
+    name = " ".join(contact.first_name.split()) if contact else ""
+    return GREETING.sub(lambda found: f"{found[1]} {name},", body) if name else body
+
+
 def sequencer_row(account: Account, contact: Contact | None = None) -> dict[str, str | int | None] | None:
     """One row per account, as sequencers import it. Contact fields are empty until a person chooses a contact:
     SignalOps never guesses one."""
@@ -42,7 +51,7 @@ def sequencer_row(account: Account, contact: Contact | None = None) -> dict[str,
         "email": contact.email if contact else "", "first_name": contact.first_name if contact else "",
         "last_name": contact.last_name if contact else "", "company_name": account.name, "website": account.domain,
         "suggested_role": account.action.persona if account.action else None, "fit_score": account.score,
-        "email_subject": subject, "email_body": body, "follow_up_subject": next_subject, "follow_up_body": next_body,
+        "email_subject": subject, "email_body": greet(body, contact), "follow_up_subject": next_subject, "follow_up_body": greet(next_body, contact),
         "linkedin_message": approved["linkedin"].body if "linkedin" in approved else "",
         "source_urls": " | ".join(item.url for item in account.evidence if item.id in cited), "mode": account.mode,
     }

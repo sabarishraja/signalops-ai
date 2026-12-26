@@ -34,7 +34,7 @@ export function contactsPanel(state, account, view, fixed = false) {
   return panel('Who to talk to','<div class="section-text">' + roles + '</div>' +
     (view.contacts.length ? '<ul class="contacts">' + view.contacts.map(item => person(account,item,demo,keepsList(state),fixed)).join('') + '</ul>' : '') +
     '<div class="section-text stack">' + (view.reason ? '<p class="fine muted" role="status">' + html(view.reason) + '</p>' : '') + (find ? '<div>' + find + '</div>' : '') + (cost ? '<p class="fine muted">' + cost + '</p>' : '') +
-    (view.contacts.some(item => item.chosen) ? '<p class="fine muted">The sequencer export is addressed to the person you chose.</p>' : '') + '</div>' + searches);
+    (view.contacts.some(item => item.chosen) ? '<p class="fine muted">The sequencer export is addressed to the person you chose. “Hi team” becomes their first name there.</p>' : '') + '</div>' + searches);
 }
 
 /** `list` is null when this workspace has no list, as in the public demo. */

@@ -13,7 +13,7 @@ from cryptography.fernet import Fernet
 
 from signalops import contact_routes, contacts, integrations, providers
 from signalops.contacts import ContactError, Hunter
-from signalops.models import Account, Campaign, CampaignInput, Persona
+from signalops.models import Account, Campaign, CampaignInput, Contact, Persona
 from signalops.providers import LiveResearch, ProviderError
 from tests.people import OWNER, join, sign_in
 from tests.test_public import as_visitor, env
@@ -498,15 +498,27 @@ def rows_of(client, campaign):
     return list(csv.DictReader(io.StringIO(client.get(f"/api/export?format=sequencer&campaign_id={campaign}").text)))
 
 
+@pytest.mark.parametrize("body, first_name, expected", [
+    ("Hi team,\n\nHi team, again", "Ana", "Hi Ana,\n\nHi team, again"), ("Hello there,\nx", "Ana", "Hello Ana,\nx"),
+    ("Hi Morgan,\nx", "Ana", "Hi Morgan,\nx"), ("Hi team,\nx", "", "Hi team,\nx"), ("Hi team,\nx", r"\1", "Hi \\1,\nx"),
+])
+def test_only_a_general_greeting_is_replaced(body, first_name, expected):
+    from signalops.export import greet
+    contact = Contact(id="c", account_id="a", email="ana@acme.example", first_name=first_name, found_at="2026-12-25", provider="sample")
+    assert greet(body, contact) == expected and greet(body, None) == body
+
+
 def test_the_chosen_contact_fills_the_sequencer_file_unless_suppressed(client):
     campaign = campaign_run(client)
     account = approvable(client, campaign)["id"]
     approve(client, account, "email")
     person = ok(find(client, account))["contacts"][0]
-    assert rows_of(client, campaign)[0]["email"] == ""  # Found, but nobody chose them.
+    before = rows_of(client, campaign)[0]
+    assert before["email"] == "" and before["email_body"].startswith("Hi team,")  # Found, but nobody chose them.
     ok(client.post(f"/api/contacts/{person['id']}/choose", json={"chosen": True}))
     row = rows_of(client, campaign)[0]
     assert (row["email"], row["first_name"], row["last_name"]) == (person["email"], person["first_name"], person["last_name"])
+    assert row["email_body"] == before["email_body"].replace("Hi team,", f"Hi {person['first_name']},", 1)
     store = client.app.state.workflow.store
     with store.connect(write=True) as connection:
         saved = store.read_contact(connection, person["id"]).model_copy(update={"first_name": "=1+1", "chosen": True})

@@ -76,7 +76,7 @@ def by_phrase(scout: ScoutInput, evidence: Sequence[Evidence]) -> tuple[dict[str
     pattern = pattern_of(scout.phrases)
     found, refused = {}, {}
     for item in readable(scout, evidence):
-        accepted, rejected = agents.judge(pattern, scout.timing, item.excerpt, strict=True)
+        accepted, rejected = agents.judge(pattern, scout.timing, item.excerpt)
         if accepted:
             found[item.id] = accepted[0]
         elif rejected:
