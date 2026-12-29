@@ -11,8 +11,8 @@ from typing import Protocol
 
 from pydantic import Field, ValidationError
 
-from . import agents, providers
-from .models import Account, AgentMessage, Channel, Draft, Record, now
+from . import agents, providers, style
+from .models import Account, AgentMessage, Channel, Draft, Record, WritingRules, now
 
 Written = dict[Channel, tuple[str, list[str]]]
 Feedback = dict[Channel, list[str]]
@@ -88,7 +88,8 @@ WRITER_PROMPT = (
     "account must come from the evidence and list that evidence's id in evidence_ids; product statements may only "
     "restate the recommendation; never invent numbers, people, customers or events; no person names; no contact "
     "details; plain text with no citation markers or brackets; stay within each channel's word limit; email and "
-    "follow_up begin with 'Subject: '. When feedback is given, fix exactly those problems. "
+    "follow_up begin with 'Subject: '. When writing_rules are given, follow them, but never at the cost of the rules "
+    "above. When feedback is given, fix exactly those problems. "
     'Return JSON: {"drafts": {"<channel>": {"body": str, "evidence_ids": [str]}}} for every channel listed.'
 )
 
@@ -105,8 +106,9 @@ class ModelWriter:
     name = "model"
     revises = True
 
-    def __init__(self, model: providers.OpenAIClassifier) -> None:
+    def __init__(self, model: providers.OpenAIClassifier, rules: WritingRules | None = None) -> None:
         self.model = model
+        self.rules = rules
         self.last: Written = {}
 
     def write(self, account: Account, feedback: Feedback) -> Written:
@@ -128,12 +130,14 @@ class ModelWriter:
                 "value": recommendation.value, "question": recommendation.questions[0],
             },
             "recipient_role": account.personas[0].role if account.personas else None,
-            "channels": {channel: {"word_limit": agents.WORD_LIMITS[channel]} for channel in channels},
+            "channels": {channel: {"word_limit": style.word_limit(channel, agents.WORD_LIMITS[channel], self.rules)} for channel in channels},
             "feedback": {
                 channel: {"previous": self.last.get(channel, ("", []))[0], "problems": problems}
                 for channel, problems in feedback.items()
             },
         }
+        if self.rules and self.rules != WritingRules():
+            user["writing_rules"] = {"avoid": self.rules.avoid, "exclamation_marks": not self.rules.no_exclamation}
         result = WrittenDrafts.model_validate_json(_ask(self.model, WRITER_PROMPT, user))
         output: Written = {}
         for channel in channels:
@@ -194,17 +198,18 @@ def _message(agent: str, action: str, detail: str) -> AgentMessage:
 def _problems(drafts: list[Draft]) -> Feedback:
     feedback: Feedback = {}
     for draft in drafts:
-        problems = [issue for issue in draft.review.issues if issue.startswith("Critical")]
+        problems = [issue for issue in draft.review.issues if issue.startswith(("Critical", style.PREFIX))]
         problems += [f"No source supports: {line.text}" for line in draft.review.lines if line.kind == "unsupported"]
         if problems:
             feedback[draft.channel] = problems
     return feedback
 
 
-def _quality(drafts: list[Draft]) -> tuple[int, int]:
-    passing = sum(draft.review.status == "pass" for draft in drafts)
+def _quality(drafts: list[Draft]) -> tuple[int, int, int]:
+    """Facts first: following the writing rules only decides between rounds that are otherwise equal."""
+    passing = sum(len(style.breaks(draft)) == len(draft.review.issues) for draft in drafts)
     untraced = sum(line.kind == "unsupported" for draft in drafts for line in draft.review.lines)
-    return passing, -untraced
+    return passing, -untraced, -sum(len(style.breaks(draft)) for draft in drafts)
 
 
 def _summary(drafts: list[Draft]) -> str:
@@ -219,6 +224,7 @@ def _summary(drafts: list[Draft]) -> str:
 def run_crew(
     account: Account, writer: Writer, checker: Checker,
     fallback_writer: Writer | None = None, fallback_checker: Checker | None = None, max_rounds: int = 2,
+    rules: WritingRules | None = None,
 ) -> tuple[list[Draft], list[AgentMessage]]:
     fallback_writer = fallback_writer or TemplateWriter()
     fallback_checker = fallback_checker or RuleChecker()
@@ -249,7 +255,13 @@ def run_crew(
             trace.append(_message("Fact-checker", "fell back", f"Model check failed, used {checker.name}. {_reason(exc)}"))
         for draft in drafts:
             draft.review.rounds = round_number
+            style.apply(draft, rules)
         trace.append(_message("Fact-checker", "checked", f"Checked with {checker.name}: {_summary(drafts)}"))
+        if rules and rules != WritingRules():
+            checked = [draft for draft in drafts if draft.channel not in style.INTERNAL]
+            count = sum(bool(style.breaks(draft)) for draft in checked)
+            trace.append(_message("Style check", "checked", f"{count} of {len(checked)} messages break a writing rule."
+                                  if count else f"All {len(checked)} messages follow the writing rules."))
         if best is None or _quality(drafts) >= _quality(best):
             best = drafts
         feedback = _problems(drafts)
@@ -265,7 +277,7 @@ def _reason(exc: Exception) -> str:
     return "The model response did not match the expected format."
 
 
-def recheck(draft: Draft, account: Account) -> None:
+def recheck(draft: Draft, account: Account, rules: WritingRules | None = None) -> None:
     """Rule-based re-verification that keeps the model checker's earlier downgrades for unchanged lines."""
     previous = draft.review
     flagged = {line.text: line.note for line in previous.lines if line.kind == "unsupported" and line.note.startswith("Fact-checker")}
@@ -276,6 +288,7 @@ def recheck(draft: Draft, account: Account) -> None:
             line.kind = "unsupported"
             line.note = flagged[line.text]
     _suggest_sources(draft)
+    style.apply(draft, rules)
 
 
 def _suggest_sources(draft: Draft) -> None:

@@ -85,6 +85,8 @@ Each account keeps the `visits` of its latest research: the address, the kind of
 
 For live campaigns with a model, the Writer is the model. It sees evidence under short references (E1, E2 and so on), and any id the account doesn't own is dropped. The model also acts as a second fact-checker, which can only downgrade a line.
 
+**Writing rules** (`signalops/style.py`) are checked by code after the Fact-checker. Broken rules go into the review's `issues` with the prefix `Writing rule:`, which holds the draft and joins the Writer's feedback. `_quality` compares facts first, so style only decides between rounds that are otherwise equal. `PUT /api/writing-rules` saves a workspace's set in `writing_rules` and checks its waiting drafts again in the same transaction, without labelling their lines again. Approval reads the current rules in its own transaction. Drafts that are already approved are not held to rules made later. A demo visitor's rules never change the shared sample.
+
 The budget is two rounds, so at most four model calls per account. Any model error hands that turn to the template writer or the rule checker, and the trace records it. Every agent turn is stored on its step as `trace` and shown in Agent Activity. The Quality stage re-runs the rules independently and keeps the model's downgrades for unchanged lines, as do human edits. UI progress comes from persisted run and step records polled by the client. A run can preserve completed results when a stage fails, and cancelled work stops at a stage boundary. Run records include timestamps, durations, attempts and human-readable summaries.
 
 ## Data model

@@ -13,7 +13,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
-    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, now,
+    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, WritingRules, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS scouts (
     id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, created_at TEXT NOT NULL, payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS scouts_by_workspace ON scouts(workspace_id);
+CREATE TABLE IF NOT EXISTS writing_rules (
+    workspace_id TEXT PRIMARY KEY, updated_at TEXT NOT NULL, payload TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS signal_verdicts (
     account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, signal_id TEXT NOT NULL, payload TEXT NOT NULL,
     PRIMARY KEY(account_id, signal_id)
@@ -366,6 +369,7 @@ class Store:
         connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM scouts WHERE workspace_id=?", (workspace_id,))
+        connection.execute("DELETE FROM writing_rules WHERE workspace_id=?", (workspace_id,))
         return connection.execute("DELETE FROM workspaces WHERE id=?", (workspace_id,)).rowcount > 0
 
     # ---- People ----------------------------------------------------------------------------
@@ -1370,6 +1374,7 @@ class Store:
             (created_before,),
         )
         connection.execute("DELETE FROM scouts WHERE created_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces)", (created_before,))
+        connection.execute("DELETE FROM writing_rules WHERE updated_at < ? AND workspace_id NOT IN (SELECT id FROM workspaces)", (created_before,))
         return deleted
 
     def delete_left_visitors(self, created_before: str, usage_before: str) -> int:
@@ -1380,6 +1385,7 @@ class Store:
             if not any(connection.execute(query, (value,)).fetchone() for query, value in (
                     (f"SELECT 1 FROM campaigns WHERE {theirs}", created_before), (f"SELECT 1 FROM seller_profiles WHERE {theirs}", created_before),
                     (f"SELECT 1 FROM scouts WHERE {theirs}", created_before),
+                    (f"SELECT 1 FROM writing_rules WHERE {theirs.replace('created_at', 'updated_at')}", created_before),
                     ("SELECT 1 FROM usage WHERE day < ?", usage_before))):
                 return 0
         with self.connect(write=True) as connection:
@@ -1389,8 +1395,35 @@ class Store:
             connection.execute(f"DELETE FROM seller_profiles WHERE {theirs} AND id NOT IN "
                                "(SELECT json_extract(payload, '$.seller_profile') FROM campaigns)", (created_before,))
             connection.execute(f"DELETE FROM scouts WHERE {theirs}", (created_before,))
+            connection.execute(f"DELETE FROM writing_rules WHERE {theirs.replace('created_at', 'updated_at')}", (created_before,))
             connection.execute("DELETE FROM usage WHERE day < ?", (usage_before,))
         return deleted
+
+    # ---- Writing rules ------------------------------------------------------------------------
+
+    @staticmethod
+    def read_writing_rules(connection: sqlite3.Connection, workspace_id: str) -> WritingRules:
+        row = connection.execute("SELECT payload FROM writing_rules WHERE workspace_id=?", (workspace_id,)).fetchone()
+        return WritingRules.model_validate_json(row[0]) if row else WritingRules()
+
+    def writing_rules(self, workspace_id: str) -> WritingRules:
+        with self.connect() as connection:
+            return self.read_writing_rules(connection, workspace_id)
+
+    @staticmethod
+    def write_writing_rules(connection: sqlite3.Connection, workspace_id: str, rules: WritingRules) -> None:
+        connection.execute("INSERT INTO writing_rules VALUES (?, ?, ?) ON CONFLICT(workspace_id) DO UPDATE SET "
+                           "updated_at=excluded.updated_at, payload=excluded.payload", (workspace_id, now(), rules.model_dump_json()))
+
+    @staticmethod
+    def waiting_drafts(connection: sqlite3.Connection, workspace_id: str, include_sample: bool) -> list[Draft]:
+        """The workspace's drafts nobody has approved."""
+        rows = connection.execute(
+            "SELECT drafts.payload FROM drafts JOIN accounts ON accounts.id=drafts.account_id "
+            "JOIN campaigns ON campaigns.id=accounts.campaign_id WHERE campaigns.workspace_id=? "
+            "AND json_extract(drafts.payload, '$.status')='pending' AND (? OR json_extract(campaigns.payload, '$.is_sample')=0)",
+            (workspace_id, include_sample))
+        return [Draft.model_validate_json(row[0]) for row in rows]
 
     # ---- Scouts and what people say about signals ----------------------------------------------
 

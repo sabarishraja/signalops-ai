@@ -70,6 +70,7 @@ Rules that hold for every agent, built in or not:
   contacts, Hunter Discover, project agents.
 - **B. Go live as a service:** the owner's steps in `docs/going-live.md`. Nothing in A blocks it.
 - **C. Agents that check style:** reviewer agents with a company's own writing rules, run beside the Fact-checker.
+  (The rules code can check were built on 2026-12-29: `2026-12-29-writing-rules-design.md`.)
   Then a small eval set for each scout, built from its right/wrong marks.
 - **D. More sources:** SEC filings for listed US companies (needs a contact address in each request, so the owner has to
   choose one), changelogs, and status pages. One reader at a time, each with evals.
