@@ -166,6 +166,16 @@ class VerdictInput(Record):
     verdict: Literal["right", "wrong"] | None  # None takes the mark back.
 
 
+class JudgedSentence(Record):
+    """A sentence a signal rested on when a person judged it. The page it came from can change later."""
+
+    kind: SourceKind
+    title: str
+    url: str
+    text: str
+    by_phrase: bool  # False when only a model found it.
+
+
 class Verdict(Record):
     """What a person said about a signal, and the sources it cited when they said it."""
 
@@ -177,6 +187,7 @@ class Verdict(Record):
     evidence_ids: list[str]
     # Sources judged wrong for this signal. They stay rejected when a later version of it is marked right.
     rejected: list[str] = Field(default_factory=list)
+    sentences: list[JudgedSentence] = Field(default_factory=list)  # For signals a scout found.
     at: str
 
 
@@ -942,6 +953,25 @@ class ScoutTrial(Record):
     sources: int  # Stored sources of the kinds the scout reads.
     matches: list[Match]
     turned_down: list[Match]
+
+
+class MarkResult(Record):
+    """What an edited scout does with a signal somebody marked. A right one should be found, a wrong one should not."""
+
+    account_id: str
+    account: str
+    verdict: Literal["right", "wrong"]
+    title: str
+    url: str
+    quote: str
+    finds: bool
+    found_before: bool  # Whether the saved version finds it.
+    reason: str = ""  # Why it is not found.
+
+
+class MarkCheck(Record):
+    results: list[MarkResult]
+    unchecked: int  # Marks made before SignalOps kept their sentences.
 
 
 class CampaignAgents(Record):

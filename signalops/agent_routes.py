@@ -9,7 +9,7 @@ from fastapi.responses import Response
 from . import contact_routes, roster, scouts, sources
 from .access import config_of, current, record, require_visible_account, scope_of, visible_ids
 from .models import (
-    AgentDetail, AgentTurn, AgentView, Campaign, CampaignAgents, Match, Scout, ScoutChange, ScoutInput, ScoutTrial, Verdict, VerdictInput, now,
+    AgentDetail, AgentTurn, AgentView, Campaign, CampaignAgents, MarkCheck, Match, Scout, ScoutChange, ScoutInput, ScoutTrial, Verdict, VerdictInput, now,
 )
 from .workflow import Workflow, WorkflowConflict
 
@@ -112,6 +112,14 @@ def try_scout(payload: ScoutInput, request: Request, workflow: Workflow = Depend
     return trial
 
 
+@router.post("/api/scouts/{scout_id}/check")
+def check_scout(scout_id: str, payload: ScoutInput, request: Request, workflow: Workflow = Depends(current)) -> MarkCheck:
+    """What an edit does with the signals people marked for this agent. It saves nothing and calls nothing outside."""
+    saved, visible = _own(request, workflow, scout_id), visible_ids(request, workflow)
+    accounts = {item.id: (item.name, item.domain) for item in workflow.store.accounts(within=visible)}
+    return scouts.check_marks(payload, saved, workflow.store.verdicts_in(visible), accounts)
+
+
 @router.put("/api/scouts/{scout_id}")
 def edit_scout(scout_id: str, payload: ScoutInput, request: Request, workflow: Workflow = Depends(current)) -> Scout:
     prior = _own(request, workflow, scout_id)
@@ -201,6 +209,7 @@ def judge_signal(account_id: str, signal_id: str, payload: VerdictInput, request
             workflow.store.set_verdict(connection, Verdict(
                 account_id=account_id, signal_id=signal_id, signal=signal.category, agent_id=signal.agent_id or roster.SIGNALS_KEY,
                 verdict=payload.verdict, evidence_ids=sorted(cited),
-                rejected=sorted(rejected | cited if payload.verdict == "wrong" else rejected - cited), at=now()))
+                rejected=sorted(rejected | cited if payload.verdict == "wrong" else rejected - cited),
+                sentences=scouts.judged_sentences(account, signal), at=now()))
     record(request, "signal.judged", account_id, f"{signal.category if signal else 'Signal'} at {account.name}: {payload.verdict or 'mark removed'}")
     return workflow.store.verdicts(account_id)

@@ -92,16 +92,21 @@ def objection(sentence: str, timing: bool) -> str:
     return ""
 
 
-def quoted_fairly(quote: str, text: str, timing: bool) -> bool:
-    """Whether the full sentences around a quote count. "launch a program" must not be cut out of "we may launch a program"."""
+def fair_sentence(quote: str, text: str, timing: bool) -> str | None:
+    """The full sentences around a quote, if they count. "launch a program" must not be cut out of "we may launch a program"."""
     at = text.find(quote)
     while at >= 0:
         start = max((text.rfind(mark, 0, at) for mark in ".!?\n"), default=-1) + 1
         ends = [found for mark in ".!?\n" if (found := text.find(mark, at + len(quote))) >= 0]
-        if not objection(text[start:min(ends, default=len(text))], timing):
-            return True
+        around = text[start:min(ends, default=len(text))]
+        if not objection(around, timing):
+            return around.strip()
         at = text.find(quote, at + 1)
-    return False
+    return None
+
+
+def quoted_fairly(quote: str, text: str, timing: bool) -> bool:
+    return fair_sentence(quote, text, timing) is not None
 
 
 def judge(pattern: str, timing: bool, text: str) -> tuple[list[str], list[tuple[str, str]]]:

@@ -101,7 +101,7 @@ export function scoutPage(state, scout = null) {
     '<div class="checks column"><label class="check"><input type="checkbox" name="timing"' + (value.timing ? ' checked' : '') + '> It is a reason to write now</label>' +
     '<label class="check"><input type="checkbox" name="search"' + (value.search ? ' checked' : '') + '> Let it make one news search of its own for each account. This uses search credits.</label></div>' +
     '<p class="form-error" id="scout-error" role="alert"></p><div class="cluster">' + button(scout ? 'Save changes' : 'Save agent',{type:'submit',name:'then',value:'save',style:'primary'}) + button('Try it on stored pages',{type:'submit',name:'then',value:'try'}) + '</div>' +
-    '<p class="fine muted">Trying it is free. It checks only the phrases, on pages already stored here.</p></form><div id="scout-trial" aria-live="polite"></div></div>';
+    '<p class="fine muted">Trying it is free. It checks only the phrases, on pages already stored here' + (scout ? ' and on the signals your team marked' : '') + '.</p></form><div id="scout-trial" aria-live="polite"></div></div>';
 }
 
 export function readScout(form) {
@@ -140,6 +140,24 @@ export function trialResult(trial) {
   return panel(trial.matches.length ? 'It would find ' + count(trial.matches.length,'sentence') : 'It would find nothing here',(trial.matches.length ? matches(trial.matches,false) : '<p class="section-text">No stored sentence has these phrases. Try a shorter phrase, or a * at the end of a word.</p>') +
     (trial.turned_down.length ? '<h3 class="turned-down">Matched, but turned down</h3>' + matches(trial.turned_down,true) : ''),
     {text:'Checked ' + count(trial.sources,'stored page') + ' from ' + count(trial.accounts,'account')});
+}
+
+/** What an edit does with the sentences people marked, next to the saved version. */
+export function markResult({ results, unchecked }) {
+  const old = unchecked ? '<p class="section-text muted">' + count(unchecked,'mark') + ' from before SignalOps kept the sentence ' + (unchecked === 1 ? 'is' : 'are') + ' not checked.</p>' : '';
+  if (!results.length) return panel('Against your marks','<p class="section-text">Nobody has marked a sentence this agent found. Mark its signals Right or Wrong on an account, and changes are checked against them here.</p>' + old);
+  const right = results.filter(item => item.verdict === 'right');
+  const wrong = results.filter(item => item.verdict === 'wrong');
+  const score = key => [right.length && 'finds ' + right.filter(item => item[key]).length + ' of ' + right.length + ' marked right',
+    wrong.length && 'leaves out ' + wrong.filter(item => !item[key]).length + ' of ' + wrong.length + ' marked wrong'].filter(Boolean).join(' and ');
+  const list = (title, items, note) => items.length ? '<h3 class="turned-down">' + title + '</h3><ul class="matches">' + items.map(item => '<li data-testid="mark-problem"><p>“' + html(item.quote) + '”</p><p class="fine muted">' +
+    html(item.account) + ' · ' + html(item.title) + ' · ' + html(note(item)) + '</p></li>').join('') + '</ul>' : '';
+  const lost = right.filter(item => !item.finds);
+  const kept = wrong.filter(item => item.finds);
+  return panel('Against your marks','<p class="section-text" data-testid="mark-score"><strong>With these words it ' + score('finds') + '.</strong> The saved version ' + score('found_before') + '.</p>' +
+    list('Marked right, but not found',lost,item => item.reason + (item.found_before ? ' The saved version finds it.' : '')) +
+    list('Marked wrong, but still found',kept,item => item.found_before ? 'The saved version finds it too.' : 'The saved version leaves it out.') + old +
+    '<p class="section-text muted">This checks only the phrases, on sentences your team has already judged. It does not show how the agent does on new pages.</p>');
 }
 
 const scoutsOf = state => (state.agents ?? []).filter(agent => agent.scout);

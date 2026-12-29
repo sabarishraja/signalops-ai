@@ -63,6 +63,7 @@ A signal keeps `grounds`: for each source, the sentence it rests on and whether 
 - **Hedges** are judged more strictly than for the built-in rules, because the phrases are looser. The built-in rules are pinned by the evals and unchanged.
 - **The topic** needs at least two words. The Fact-checker accepts a line that names a found signal's topic, so one common word would vouch for any line.
 - **Limits:** 20 in a workspace and 5 in a campaign.
+- **Marks as a test set:** a mark on a scout's signal stores the full sentence it judged (`Verdict.sentences`). `POST /api/scouts/{id}/check` runs an edit's phrases and the saved version's over those sentences (`scouts.check_marks`). It calls no model, saves nothing and never blocks a save.
 - **Monitoring:** the first check with a new or edited scout is a baseline for that scout and raises no alert.
 
 `signalops/roster.py` describes every agent and counts its work from stored steps, drafts and marks. Nothing is estimated. Model calls, tokens and searches are metered for each step in `providers.py`.
