@@ -22,6 +22,8 @@
   <link rel="preload" href="/static/fonts/schibstedgrotesk.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/home.css">
   <script src="/static/home.js"></script>
+  <script type="module" src="/static/threads.js"></script>
+  <script type="module" src="/static/story.js"></script>
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
@@ -45,31 +47,50 @@
   <main id="top">
     <section class="hero">
       <div class="wrap">
-        <div>
+        <div class="pitch">
           <h1>Know what backs every line before you send it</h1>
-          <p class="lede">SignalOps researches the companies you want to sell to, finds a reason to contact one now, and drafts the message. Your team sees the source beside each line and approves every draft.</p>
-          <!--demo-->
-          <div class="actions">
-            <a class="btn primary" href="#how">See how it works</a>
-            <a class="btn" href="/security">Read about security</a>
+          <div>
+            <p class="lede">SignalOps researches the companies you want to sell to, finds a reason to contact one now, and drafts the message. Your team sees the source beside each line and approves every draft.</p>
+            <!--demo-->
+            <div class="actions">
+              <a class="btn primary" href="#how">See how it works</a>
+              <a class="btn" href="/security">Read about security</a>
+            </div>
+            <p class="try">SignalOps never messages anyone for you.</p>
+            <!--/demo-->
+            <!--service-->
+            <div class="actions">
+              <a class="btn primary" href="/register">Register your company</a>
+              <a class="btn" href="/signin">Sign in</a>
+            </div>
+            <p class="try">Describe your product, name the companies you want to reach, and research starts. SignalOps never messages them for you.</p>
+            <!--/service-->
           </div>
-          <p class="try">SignalOps never messages anyone for you.</p>
-          <!--/demo-->
-          <!--service-->
-          <div class="actions">
-            <a class="btn primary" href="/register">Register your company</a>
-            <a class="btn" href="/signin">Sign in</a>
-          </div>
-          <p class="try">Describe your product, name the companies you want to reach, and research starts. SignalOps never messages them for you.</p>
-          <!--/service-->
         </div>
-        <div class="draft">
-          <h2>Example: draft lines for Aster Relay, a fictional company</h2>
-          <ul>
-            <li><span><span class="chip chip-src">Source</span></span><div><p class="line"><mark class="mark-src">Hi, I’m reaching out about Aster Relay’s AI product launch.</mark></p><p class="note">“Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.”<br>Product note, Nov 28, 2026</p></div></li>
-            <li><span><span class="chip chip-sel">Seller claim</span></span><div><p class="line"><mark class="mark-sel">New AI workloads may create model-access, routing, or usage-visibility gaps.</mark></p><p class="note">From your seller profile. A hypothesis, not a fact.</p></div></li>
-            <li><span><span class="chip chip-no">No source</span></span><div><p class="line"><mark class="mark-no">Congrats on closing your Series C!</mark></p><p class="note">Nothing backs it. Fix it, or confirm it yourself.</p></div></li>
-          </ul>
+        <div class="board" id="board">
+          <div class="papers">
+            <article class="paper" data-paper="page">
+              <h2>Stored page</h2>
+              <p class="from">Aster Relay, product note, Nov 28, 2026</p>
+              <p class="line"><span class="fact fact-src" id="fact-page">Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.</span></p>
+            </article>
+            <article class="paper" data-paper="profile">
+              <h2>Your seller profile</h2>
+              <p class="from">What you told SignalOps you solve</p>
+              <p class="line"><span class="fact fact-sel" id="fact-profile">New AI workloads may create model-access, routing, or usage-visibility gaps.</span></p>
+            </article>
+          </div>
+          <div class="draft">
+            <h2>Email draft</h2>
+            <p class="from">To Aster Relay, a fictional company</p>
+            <ul>
+              <li data-line="page"><span class="chip chip-src">Source</span><p class="line"><mark class="mark-src">Hi, I’m reaching out about Aster Relay’s AI product launch.</mark></p></li>
+              <li data-line="profile"><span class="chip chip-sel">Seller claim</span><p class="line"><mark class="mark-sel">New AI workloads may create model-access, routing, or usage-visibility gaps.</mark></p></li>
+              <li data-line="none"><span class="chip chip-no">No source</span><p class="line"><mark class="mark-no">Congrats on closing your Series C!</mark></p>
+                <p class="verdict" id="verdict" role="status">Nothing backs it. Fix it, or confirm it yourself.</p>
+                <button class="btn small" id="look" type="button" hidden>Look for a source</button></li>
+            </ul>
+          </div>
         </div>
       </div>
     </section>
@@ -96,6 +117,7 @@
       <div class="wrap">
         <h2>How a run goes</h2>
         <p class="lede">The agents do the reading and the first draft. A person makes the decision.</p>
+        <div class="story" id="story">
         <ol class="steps">
           <li><h3>Read public pages</h3><p>Agents read each company’s public pages and follow its robots rules. They store the link, the words they found and the date they read them.</p></li>
           <li><h3>Find a reason to write now</h3><p>They look for fifteen kinds of signal, such as a funding round, a new leader or an AI launch. Each signal keeps the sentence it rests on.</p></li>
@@ -108,6 +130,30 @@
             <!--/service-->
           </div></li>
         </ol>
+        <div class="stage" id="stage" data-step="5" aria-hidden="true">
+          <div class="sheet">
+            <p class="sheet-bar"><span class="bar-a">Aster Relay, product note</span><span class="bar-b">Reason to write</span><span class="bar-c">Email draft</span></p>
+            <p class="line other o1">Aster Relay plans to open a Berlin office next year.<span class="why">A plan, so it is turned down</span></p>
+            <p class="line key"><span class="swipe">Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.</span><span class="tag">AI product launch</span></p>
+            <p class="line other o2">Customers can keep their current plan.</p>
+            <span class="tie"></span>
+            <div class="score">
+              <p><span>Target match</span><span class="meter"><i style="--of:1.00"></i></span><b>25/25</b></p>
+              <p><span>Buying-signal strength</span><span class="meter"><i style="--of:1.00"></i></span><b>25/25</b></p>
+              <p><span>Product relevance</span><span class="meter"><i style="--of:1.00"></i></span><b>20/20</b></p>
+              <p><span>Signal recency</span><span class="meter"><i style="--of:1.00"></i></span><b>15/15</b></p>
+              <p><span>Evidence quality</span><span class="meter"><i style="--of:0.90"></i></span><b>9/10</b></p>
+              <p><span>Persona clarity</span><span class="meter"><i style="--of:1.00"></i></span><b>5/5</b></p>
+            </div>
+            <ul class="mail">
+              <li><span class="chip chip-src">Source</span><span class="line"><mark class="mark-src">Hi, I’m reaching out about Aster Relay’s AI product launch.</mark></span></li>
+              <li><span class="chip chip-sel">Seller claim</span><span class="line"><mark class="mark-sel">New AI workloads may create model-access, routing, or usage-visibility gaps.</mark></span></li>
+              <li class="gone"><span class="chip chip-no">No source</span><span class="line"><mark class="mark-no">Congrats on closing your Series C!</mark></span></li>
+            </ul>
+            <p class="sign"><span class="press"><span class="ask">Approve</span><span class="done">Approved by you</span></span><span class="files">Export as CSV, JSON or a report</span></p>
+          </div>
+        </div>
+        </div>
         <!--service-->
         <p class="aside">Have a campaign checked again every week, and new signals and sources are listed first.</p>
         <!--/service-->
