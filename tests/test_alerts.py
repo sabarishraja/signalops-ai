@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from signalops import alerts, mailer, monitor
+from signalops import alerts, mailer, monitor, providers
 from signalops.accounts import AccountsConfig
 from signalops.mailer import Mailer
 from signalops.store import SERVICE, Store
@@ -345,10 +345,27 @@ def test_alerts_run_without_accounts_and_a_slow_webhook_delays_nothing(store, sl
 
     async def watch():
         task = asyncio.create_task(main.watch_loop(workflow, SimpleNamespace(config=QUIET)))
-        while len(executed) < 5:
+        while not calls:  # The webhook hangs from here on.
+            await asyncio.sleep(0.01)
+        before = len(executed)
+        while len(executed) < before + 5:
             await asyncio.sleep(0.01)
         release.set()
         task.cancel()
 
     asyncio.run(asyncio.wait_for(watch(), 8))
     assert calls == [(store, QUIET, 7, None)]
+
+
+def test_a_provider_that_keeps_failing(store, slack):
+    alerts.tick(store, QUIET, None, NOW)
+    assert slack.texts == []
+    outcome = providers.OUTCOMES.setdefault("Model provider", providers.ProviderOutcomes())
+    for _ in range(3):
+        outcome.failed("Model provider refused this server's key.")
+    alerts.tick(store, QUIET, None, NOW + MINUTE)
+    alerts.tick(store, QUIET, None, NOW + HOUR)
+    assert len(slack.texts) == 1 and "3 calls in a row" in slack.texts[0] and "refused this server's key" in slack.texts[0]
+    outcome.worked()
+    alerts.tick(store, QUIET, None, NOW + 2 * HOUR)
+    assert "solved" in slack.texts[1] and "Model provider answers again" in slack.texts[1]

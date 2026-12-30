@@ -607,10 +607,55 @@ def _count(name: str, amount: int = 1) -> None:
         counts[name] = counts.get(name, 0) + amount
 
 
+class ProviderOutcomes:
+    """How calls to one provider go since the server started, for the operator's alerts."""
+
+    def __init__(self) -> None:
+        self.failed_in_a_row = 0
+        self.problem = ""  # Our own words, never the provider's.
+        self.worked_once = False
+        self._lock = threading.Lock()
+
+    def worked(self) -> None:
+        with self._lock:
+            self.failed_in_a_row, self.worked_once = 0, True
+
+    def failed(self, problem: str) -> None:
+        with self._lock:
+            self.failed_in_a_row, self.problem = self.failed_in_a_row + 1, problem
+
+
+OUTCOMES: dict[str, ProviderOutcomes] = {}
+
+
+def _refused(service: str) -> str:
+    return f"{service} refused this server's key. It may be wrong or expired, and whoever runs this server has to replace it."
+
+
+def model_problem(base_url: str, key: str, model: str) -> str:
+    """Why the model cannot be used, or nothing. Asking about a model is free."""
+    try:
+        with httpx.Client(timeout=HTTP_TIMEOUT, trust_env=False) as client:
+            status = client.get(f"{base_url.rstrip('/')}/models/{model}", headers={"Authorization": f"Bearer {key}"}).status_code
+    except httpx.HTTPError as exc:
+        return f"Model provider could not be reached ({type(exc).__name__})."
+    if status in (401, 403):
+        return _refused("Model provider")
+    if status == 404:
+        return f"Model provider does not offer the model {model} to this key. Check OPENAI_MODEL."
+    return "" if status < 400 else f"Model provider returned HTTP {status}."
+
+
 def _provider_post(url: str, key: str, payload: dict, service: str, timeout: float = HTTP_TIMEOUT) -> dict:
     asks_model = service == "Model provider"
     _count("model_calls" if asks_model else "searches")
-    result = _post_once_more(url, key, payload, service, timeout)
+    outcomes = OUTCOMES.setdefault(service, ProviderOutcomes())
+    try:
+        result = _post_once_more(url, key, payload, service, timeout)
+    except ProviderError as exc:
+        outcomes.failed(str(exc))
+        raise
+    outcomes.worked()
     found = result.get("usage")
     used: dict = found if isinstance(found, dict) else {}
     tokens = used.get("total_tokens")
@@ -640,6 +685,8 @@ def _post_once_more(url: str, key: str, payload: dict, service: str, timeout: fl
                         continue
                     if response.status_code == 429:
                         raise ProviderError(f"{service} rate limit reached. Wait before retrying this stage.")
+                    if response.status_code in (401, 403):
+                        raise ProviderError(_refused(service))
                     if not response.is_success:
                         raise ProviderError(f"{service} returned HTTP {response.status_code}. Check configuration.")
                     buffer = bytearray()
@@ -876,14 +923,11 @@ class LiveResearch:
         hits = list({hit.url: hit for hit in hits}.values())
         if not hits:
             raise ProviderError("Search returned no results for these campaign filters. " + " ".join(errors[:1]))
-        candidates: list[Candidate] = []
-        if self.model:
-            try:
-                candidates = self.model.extract_companies(hits, campaign, seller)
-            except ProviderError:
-                candidates = []
-        candidates = [found for found in map(self.verify_domain, candidates) if found is not None]
-        if not candidates:
+        if self.model:  # Its failure is not covered up: whoever published the news is seldom the company it is about.
+            candidates = [found for found in map(self.verify_domain, self.model.extract_companies(hits, campaign, seller)) if found is not None]
+            if not candidates:
+                raise ProviderError("Search found news, but no company that fits these filters. Broaden them, or add company names.")
+        else:
             candidates = self.candidates_from_hosts(hits, seller.exclude_domains)
         candidates = [item for item in candidates if not is_non_account(item.domain, seller.exclude_domains)]
         if not candidates:
