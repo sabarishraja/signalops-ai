@@ -29,7 +29,7 @@ from typing_extensions import TypedDict
 from . import alerts as operator_alerts
 from . import (
     account_routes, agent_routes, agents, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
-    style_routes, update_routes, updates,
+    style_routes, tryline, update_routes, updates,
 )
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
@@ -1111,6 +1111,12 @@ def page(name: str, request: Request, **values: str) -> HTMLResponse:
 def home(request: Request) -> HTMLResponse:
     """One page, two offers: registering where companies can, the demo elsewhere. The other one's blocks are cut."""
     return page("home.html", request)
+
+
+@app.post("/api/try-line")
+def try_line(payload: tryline.LineInput) -> tryline.Tried:
+    """The front page's example, open to everyone. It reads no workspace, stores nothing and calls no provider."""
+    return tryline.check(payload.line)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

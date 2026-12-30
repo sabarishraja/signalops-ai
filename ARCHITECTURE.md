@@ -61,7 +61,7 @@ A signal keeps `grounds`: for each source, the sentence it rests on and whether 
 - **Phrases** are escaped into one pattern, so nobody can supply a regular expression.
 - **A model** gets one call for each account, in live campaigns. Every quote must stand word for word in the source, or it is dropped.
 - **Hedges** are judged more strictly than for the built-in rules, because the phrases are looser. The built-in rules are pinned by the evals and unchanged.
-- **The topic** needs at least two words. The Fact-checker accepts a line that names a found signal's topic, so one common word would vouch for any line.
+- **The topic** needs at least two words. The Fact-checker accepts a line that names a found signal's topic, so one common word would vouch for too much.
 - **Limits:** 20 in a workspace and 5 in a campaign.
 - **Marks as a test set:** a mark on a scout's signal stores the full sentence it judged (`Verdict.sentences`). `POST /api/scouts/{id}/check` runs an edit's phrases and the saved version's over those sentences (`scouts.check_marks`). It calls no model, saves nothing and never blocks a save.
 - **Monitoring:** the first check with a new or edited scout is a baseline for that scout and raises no alert.
@@ -81,10 +81,12 @@ Each account keeps the `visits` of its latest research: the address, the kind of
 `signalops/crew.py` runs a bounded two-agent loop for each account, and the workflow stays the orchestrator:
 
 1. The Writer drafts all six channels.
-2. The Fact-checker runs the rule checks and attributes every line. A line is `evidence` when it carries a signal topic or overlaps an owned excerpt, `seller` when it restates the recommended product's profile text, `ask` when it is a question or framing, and `unsupported` otherwise.
+2. The Fact-checker runs the rule checks and attributes every line. A line is `evidence` when it carries a signal topic and claims little more, or overlaps an owned excerpt, `seller` when it restates the recommended product's profile text, `ask` when it is a question or framing, and `unsupported` otherwise.
 3. If any line is unsupported or any critical issue remains, the Writer revises the flagged channels once, and the better round is kept.
 
 For live campaigns with a model, the Writer is the model. It sees evidence under short references (E1, E2 and so on), and any id the account doesn't own is dropped. The model also acts as a second fact-checker, which can only downgrade a line. The Writer copies the seller's own sentences about the problem and the product (`pitch`), because a reworded claim can trace and still say the opposite. After the last round, `_replace_untraced` swaps a channel that still has an unsupported line or a critical issue for its template, and the trace names it.
+
+A name is not support: naming a product or a topic does not vouch for whatever else the line says (`_only_names`). The front page runs the same rules on a visitor's own line through `POST /api/try-line` (`signalops/tryline.py`), which is open to everyone, stores nothing and calls no provider.
 
 **Writing rules** (`signalops/style.py`) are checked by code after the Fact-checker. Broken rules go into the review's `issues` with the prefix `Writing rule:`, which holds the draft and joins the Writer's feedback. `_quality` compares facts first, so style only decides between rounds that are otherwise equal. `PUT /api/writing-rules` saves a workspace's set in `writing_rules` and checks its waiting drafts again in the same transaction, without labelling their lines again. Approval reads the current rules in its own transaction. Drafts that are already approved are not held to rules made later. A demo visitor's rules never change the shared sample.
 

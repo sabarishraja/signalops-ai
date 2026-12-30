@@ -26,6 +26,7 @@ function start() {
     points: [], reach: 0, end: null, length: LOOSE,
   }));
   const loose = threads[2];
+  let subject = 'a Series C';  // What the unsupported line is about, until a visitor writes their own.
   const grab = shape('circle', 'grab', svg);
   grab.setAttribute('r', 26);
   let frame = 0, calm = 0, held = false, busy = false, seen = true;
@@ -40,6 +41,7 @@ function start() {
         const fact = thread.fact.closest('.paper').getBoundingClientRect(), words = thread.fact.getBoundingClientRect();
         thread.goal = { x: (narrow.matches ? fact.left : fact.right) - base.left, y: words.top - base.top + (narrow.matches ? 14 : words.height / 2) };
         thread.lane = 16 - index * 11;
+        if (thread === loose) thread.goal.y += narrow.matches ? 18 : 17;  // Beside the thread that is already tied there.
       }
     });
   }
@@ -154,7 +156,7 @@ function start() {
     paper.classList.remove('asked');
     void paper.offsetWidth;  // Restart the shake.
     paper.classList.add('asked');
-    verdict.textContent = nameOf(paper) + ' says nothing about a Series C.';
+    verdict.textContent = nameOf(paper) + (subject ? ` says nothing about ${subject}.` : ' does not back this line.');
   }
   function drop() {
     loose.end = null;
@@ -162,23 +164,88 @@ function start() {
     if (still.matches) settle();
   }
 
-  look.addEventListener('click', async () => {
-    if (busy) return;
-    busy = true;
-    look.setAttribute('aria-disabled', 'true');
+  /** The loose thread asks both sources, is turned down twice and falls. */
+  async function search() {
     for (const paper of papers) {
       await carry(loose, edge(paper), 460);
       refuse(paper);
       await wait(620);
     }
     drop();
-    verdict.textContent = 'Neither source mentions a Series C, so the line stays marked. Fix it, or confirm it yourself.';
-    busy = false;
-    look.removeAttribute('aria-disabled');
+    verdict.textContent = `Neither source ${subject ? 'mentions ' + subject : 'backs it'}, so the line stays marked. Fix it, or confirm it yourself.`;
+  }
+  async function alone(work) {
+    if (busy) return;
+    busy = true;
+    for (const button of [look, send]) button.setAttribute('aria-disabled', 'true');
+    try { await work(); } finally {
+      busy = false;
+      for (const button of [look, send]) button.removeAttribute('aria-disabled');
+    }
+  }
+
+  // A visitor's own line. The server's checker labels it, and the thread shows what it found.
+  const own = document.getElementById('own'), field = document.getElementById('own-line'), send = own.querySelector('[type="submit"]');
+  const chip = document.getElementById('own-chip'), words = document.getElementById('own-text');
+  const LABEL = { evidence: ['src', 'Source'], seller: ['sel', 'Seller claim'], ask: ['plain', 'Question'], unsupported: ['no', 'No source'] };
+  const FOUND = { evidence: 'The stored page backs it.', seller: 'Your profile backs it. It is marked as your claim, not as a fact.', ask: 'It claims nothing, so it needs no source.' };
+
+  function untie() {
+    loose.fact = null;
+    loose.reach = 0;
+    loose.end = null;
+    loose.yarn.setAttribute('class', 'yarn none');
+    svg.classList.remove('all-tied', 'no-loose');
+    place();
+    if (narrow.matches || still.matches) lay(loose);
+  }
+
+  async function judge() {
+    const line = field.value.trim();
+    if (!line) return;
+    let result;
+    try {
+      const answer = await fetch('/api/try-line', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line }) });
+      if (!answer.ok) throw new Error();
+      result = await answer.json();
+    } catch {
+      verdict.textContent = 'The checker did not answer. Try again.';
+      return;
+    }
+    untie();
+    subject = '';
+    const [kind, label] = LABEL[result.kind];
+    look.hidden = result.kind !== 'unsupported';
+    chip.className = 'chip chip-' + (kind === 'no' ? 'no' : 'wait');
+    chip.textContent = kind === 'no' ? label : 'Checking';
+    words.className = kind === 'no' ? 'mark-no' : '';
+    words.textContent = line;
+    place();
+    if (result.kind === 'unsupported') { await search(); return; }
+    if (result.source) {
+      loose.fact = document.getElementById('fact-' + result.source);
+      loose.yarn.setAttribute('class', 'yarn ' + kind);
+      svg.classList.add('all-tied');
+      place();
+      await carry(loose, loose.goal, 620);
+    } else svg.classList.add('no-loose');
+    chip.className = 'chip chip-' + kind;
+    chip.textContent = label;
+    words.className = kind === 'plain' ? '' : 'mark-' + kind + ' fresh';
+    verdict.textContent = FOUND[result.kind];
+  }
+
+  look.addEventListener('click', () => alone(search));
+  own.addEventListener('submit', event => { event.preventDefault(); alone(judge); });
+  own.addEventListener('click', event => {
+    const line = event.target.closest('[data-try]')?.dataset.try;
+    if (!line || busy) return;
+    field.value = line;
+    alone(judge);
   });
 
   grab.addEventListener('pointerdown', event => {
-    if (busy) return;
+    if (busy || loose.fact) return;
     held = true;
     grab.setPointerCapture(event.pointerId);
     grab.classList.add('held');
@@ -238,7 +305,7 @@ function start() {
     if (!busy && !held) drop();
   }
 
-  look.hidden = false;
+  look.hidden = own.hidden = false;
   arrange();
   new ResizeObserver(arrange).observe(board);
   document.fonts?.ready.then(arrange);
