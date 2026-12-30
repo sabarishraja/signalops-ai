@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -19,9 +19,11 @@ from .models import (
 DEFAULT_WORKSPACE = "default"
 VISITOR_PREFIX = "visitor-"
 SERVICE = "service"  # The usage row that counts every live run of a server for companies.
+OLDEST_READER = "schema.oldest_reader"  # The oldest schema version whose release can still use this database.
 MAX_FEEDBACK = 100  # Entries on one draft.
 Actor = tuple[str, str, str]  # Who did something: kind (user, key, operator or local), id, and the name of a key.
 
+# The tables of version 1. A later change to them is a new step in MIGRATIONS, at the end of this file.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, website TEXT NOT NULL, status TEXT NOT NULL, run_limit INTEGER NOT NULL,
@@ -234,9 +236,21 @@ class Store:
         """Copy the live database, including committed changes still in the WAL, and check the copy."""
         with self.connect() as connection, closing(sqlite3.connect(target)) as copy:
             connection.backup(copy)
-            result = copy.execute("PRAGMA integrity_check").fetchone()[0]
+            self._check(copy)
+
+    @staticmethod
+    def _check(connection: sqlite3.Connection) -> None:
+        result = connection.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
             raise sqlite3.DatabaseError(f"integrity check failed: {result}")
+
+    def row_counts(self) -> dict[str, int]:
+        """Check that the database is intact, then count the rows of every table. For trying out a restored copy."""
+        with self.connect() as connection:
+            self._check(connection)
+            tables = [row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")]
+            return {table: connection.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] for table in tables}
 
     def state(self, key: str) -> str | None:
         """What the service remembers about itself between restarts, such as when it last copied a backup elsewhere."""
@@ -252,28 +266,18 @@ class Store:
         """Create or upgrade the tables, and mark interrupted runs as failed. A server whose runs queue keeps the queue."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as connection:
+            self._refuse_unreadable(connection)  # Before anything is written.
             connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute("DROP INDEX IF EXISTS active_run")  # Old site-wide rule: one run at a time.
-            connection.executescript(SCHEMA)
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(alerts)")}
-            if "delivered" not in columns:  # Databases created before delivery was tracked.
-                connection.execute("ALTER TABLE alerts ADD COLUMN delivered INTEGER NOT NULL DEFAULT 0")
-            if "live_limit" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
-                connection.execute("ALTER TABLE workspaces ADD COLUMN live_limit INTEGER")
-            if "company_id" not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
-                connection.execute("ALTER TABLE workspaces ADD COLUMN company_id TEXT REFERENCES companies(id)")
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(runs)")}
-            for name, kind in (("charged_on", "TEXT"), ("place", "INTEGER")):
-                if name not in columns:
-                    connection.execute(f"ALTER TABLE runs ADD COLUMN {name} {kind}")
-            for column in ("keep_days INTEGER", "retention_at TEXT"):
-                if column.split()[0] not in {row[1] for row in connection.execute("PRAGMA table_info(workspaces)")}:
-                    connection.execute(f"ALTER TABLE workspaces ADD COLUMN {column}")
-            connection.execute("CREATE INDEX IF NOT EXISTS workspaces_by_company ON workspaces(company_id)")
-        # One transaction: a failure part way must not leave the new column without the visitor reassignment, or the
-        # next start would skip the migration and show visitors' campaigns in the default workspace.
+        for number, migrate in MIGRATIONS:
+            with self.connect(write=True) as connection:  # One transaction a step: it is done and numbered, or neither.
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                # Version 1 only adds what is missing. While it is the latest it repeats at every start, as it did before
+                # versions had numbers, so a table added to SCHEMA without a step is still created.
+                if number > version or number == version == 1:
+                    migrate(connection)
+                if number > version:
+                    connection.execute(f"PRAGMA user_version={number}")
         with self.connect(write=True) as connection:
-            self._migrate_workspaces(connection)
             self._forget_deleted_people(connection)  # The previous release does not, if it ran in between.
         for run in self.runs():
             if run.status == "running" or (run.status == "queued" and not keep_queued):
@@ -287,6 +291,39 @@ class Store:
                     run.status = "failed"
                     run.finished_at = now()
                     self.write_run(connection, run)
+
+    @staticmethod
+    def _refuse_unreadable(connection: sqlite3.Connection) -> None:
+        """After a rollback the database can be newer than this release. Stop, unless the newer release said we can use it."""
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+        if version <= SCHEMA_VERSION:
+            return
+        try:
+            row = connection.execute("SELECT value FROM service_state WHERE key=?", (OLDEST_READER,)).fetchone()
+            if row and int(row[0]) <= SCHEMA_VERSION:
+                return
+        except (sqlite3.OperationalError, ValueError):
+            pass  # No such table, or not a number: nothing says this is safe.
+        raise RuntimeError(f"The database has version {version}, and this release only understands version {SCHEMA_VERSION}. "
+                           "Nothing was changed. Deploy the newer release again, or restore a copy made before it.")
+
+    @classmethod
+    def _create_tables(cls, connection: sqlite3.Connection) -> None:
+        """Version 1: every table, and the columns that databases from before numbering may lack. Safe to repeat."""
+        connection.execute("DROP INDEX IF EXISTS active_run")  # Old site-wide rule: one run at a time.
+        for statement in SCHEMA.split(";"):  # Not executescript, which would commit the transaction first.
+            connection.execute(statement)
+        for table, column in (
+            ("alerts", "delivered INTEGER NOT NULL DEFAULT 0"), ("workspaces", "live_limit INTEGER"),
+            ("workspaces", "company_id TEXT REFERENCES companies(id)"), ("workspaces", "keep_days INTEGER"),
+            ("workspaces", "retention_at TEXT"), ("runs", "charged_on TEXT"), ("runs", "place INTEGER"),
+        ):
+            if column.split()[0] not in {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
+        connection.execute("CREATE INDEX IF NOT EXISTS workspaces_by_company ON workspaces(company_id)")
+        cls._migrate_workspaces(connection)
+        # Releases from before numbering, version 0, can use this database too.
+        connection.execute("INSERT OR IGNORE INTO service_state VALUES (?, '0')", (OLDEST_READER,))
 
     @staticmethod
     def _migrate_workspaces(connection: sqlite3.Connection) -> None:
@@ -1919,3 +1956,13 @@ class Store:
                ON CONFLICT(id) DO UPDATE SET payload=excluded.payload""",
             (step.id, run_id, run_id, step.model_dump_json()),
         )
+
+
+# How a database moves from one version to the next. Add a step with the next number; never change one that has shipped.
+# Steps run inside a transaction, so they must not commit or call executescript. The previous release must be able to use
+# the result, because a rollback opens it. A step that breaks older releases must also set OLDEST_READER to the oldest
+# version that still works, and those releases then refuse to start instead of failing on some rows.
+MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
+    (1, Store._create_tables),
+]
+SCHEMA_VERSION = MIGRATIONS[-1][0]
