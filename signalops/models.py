@@ -484,6 +484,7 @@ class ReviewAccount(Record):
     score: int
     priority: Literal["high", "medium", "low"]
     strongest_signal: str | None
+    signals: list[Signal]  # Their grounds say which sentence of a source counts.
     evidence: list[Evidence]
     drafts: list[Draft]
 

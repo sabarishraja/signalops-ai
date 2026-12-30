@@ -254,9 +254,9 @@ def test_create_campaign_and_distinguish_modes(page):
 def test_draft_lines_use_source_marks(page):
     page.goto("/app#outreach")
     sourced = page.locator(".line-evidence").first
-    expect(sourced.locator("mark.mark-src")).to_be_visible()
+    expect(sourced.locator(".line-text mark.mark-src")).to_be_visible()
     expect(sourced.locator(".chip")).to_have_text("Source")
-    expect(sourced.locator(".line-quote")).to_contain_text("“")
+    expect(sourced.locator(".line-quote mark.mark-src")).to_be_visible()  # The sentence that counts.
     seller = page.locator(".line-seller").first
     expect(seller.locator("mark.mark-sel")).to_be_visible()
     expect(seller.locator(".chip")).to_have_text("Seller claim")
