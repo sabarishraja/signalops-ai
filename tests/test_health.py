@@ -130,3 +130,20 @@ def test_the_loop_reports_that_it_runs_even_when_its_work_fails(store, monkeypat
         task.cancel()
 
     asyncio.run(asyncio.wait_for(watch(), 10))
+
+
+def test_the_service_loop_makes_the_off_site_copy_too(monkeypatch):
+    """Also with accounts off: the public demo and staging have no other loop."""
+    from signalops import main
+
+    calls = []
+    monkeypatch.setattr(main.operator_alerts, "tick", lambda *values: calls.append("alerts"))
+    monkeypatch.setattr(main.offsite, "tick", lambda store: calls.append("offsite"))
+    main.service_upkeep(SimpleNamespace(store=None, daily_limit=None), SimpleNamespace(config=None))
+    assert calls == ["alerts", "offsite"]
+
+
+def test_no_test_can_reach_the_real_backups():
+    from signalops import offsite
+
+    assert not offsite.configured() and len(offsite.missing()) == 5

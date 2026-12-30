@@ -14,6 +14,8 @@ import pytest
 pytest.importorskip("playwright", reason="Install requirements-dev.txt to run browser tests.")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
+from tests.conftest import OUTSIDE  # noqa: E402
+
 
 
 BROWSER_SERVER = """
@@ -59,7 +61,7 @@ def serve(folder, extra):
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ | {
         "SIGNALOPS_DB": str(folder / "browser.sqlite3"),
-        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", "HUBSPOT_TOKEN": "", "HUNTER_API_KEY": "",
+        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "TAVILY_API_KEY": "", "HUBSPOT_TOKEN": "", "HUNTER_API_KEY": "", **dict.fromkeys(OUTSIDE, ""),
         "SIGNALOPS_WEBHOOK_URL": "", "SIGNALOPS_SECRET_KEY": "P1ykmyJ4bS6rC4O9ZxQ3tWQf0n0b3Jq6l2lH7cGdKqY=",
         "SIGNALOPS_ALLOW_PRIVATE_WEBHOOKS": "1", "SIGNALOPS_ACCOUNTS": "", **(extra(base_url) if callable(extra) else extra),  # No DNS lookups from the test server.
     }

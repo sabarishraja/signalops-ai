@@ -27,7 +27,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, offsite, operator_routes, profiles, public, report, retention, sso_routes,
     style_routes, update_routes, updates,
 )
 from .access import (
@@ -171,6 +171,7 @@ def upkeep(accounts: Accounts) -> None:
 def service_upkeep(workflow: Workflow, accounts: Accounts) -> None:
     """What every server needs, with accounts on or off. Nothing here may raise."""
     operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit)
+    offsite.tick(workflow.store)  # Last: an upload can take minutes.
 
 
 def _chore(work: Callable[..., None], *values: Any) -> None:
