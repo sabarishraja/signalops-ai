@@ -10,6 +10,28 @@ Staging must exist and run the commit you want to switch to. See [Releases](#rel
 
 Decide these too: your terms, your price and an address customers can write to. Read `/privacy` and `/security` once more and make sure you agree with every line.
 
+## Set up email with Resend
+
+The free plan sends 100 emails a day and 3,000 a month (checked December 30, 2026).
+
+1. **Check email forwarding at Namecheap first.** Under **Domain List > Manage**, look at the domain's email forwarding. Resend needs **Custom MX**, which turns Namecheap's forwarding off for the whole domain. If any address there forwards mail you need, stop, and use a separate domain for SignalOps email.
+2. In Resend, choose **Domains > Add Domain**. Enter `signalops.sabarishraja.com` and pick North Virginia, the region nearest the server. Leave open and click tracking off.
+3. At Namecheap, open **Advanced DNS** and add what Resend's **Records** tab shows. Copy the values from there. Host leaves out `.sabarishraja.com`:
+
+   | Type | Host | Value |
+   | --- | --- | --- |
+   | MX, under **Mail Settings > Custom MX** | `send.signalops` | The mail server Resend shows, priority 10 |
+   | TXT | `send.signalops` | The one starting with `v=spf1` |
+   | TXT | `resend._domainkey.signalops` | The long key |
+   | TXT | `_dmarc.signalops` | `v=DMARC1; p=none;` |
+
+   Leave the `signalops` record that points at the site alone.
+4. In Resend, choose **Verify DNS Records**. It often takes 15 minutes, and can take up to 72 hours.
+5. Choose **API Keys > Create API Key**. Pick **Sending access** and only this domain. Resend shows the key once.
+6. In your own terminal, run `python tools/email_setup.py you@example.com --save signalops`. It asks for the key, sends you a test email, and saves the settings once you say it arrived.
+
+This address only sends. Replies to it reach nobody, so set `SIGNALOPS_SUPPORT_EMAIL` to an inbox you read.
+
 ## 1. Save the secrets
 
 Run this in your own terminal. Never paste the values into a chat or a file in this repository.
@@ -19,10 +41,10 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 fly secrets set --stage --app signalops \
   SIGNALOPS_OWNER_EMAIL=you@yourdomain.com \
   SIGNALOPS_SUPPORT_EMAIL=help@yourdomain.com \
-  SIGNALOPS_SECRET_KEY=... \
-  SIGNALOPS_SMTP_HOST=... SIGNALOPS_SMTP_USER=... SIGNALOPS_SMTP_PASSWORD=... \
-  "SIGNALOPS_SMTP_FROM=SignalOps <hello@yourdomain.com>"
+  SIGNALOPS_SECRET_KEY=...
 ```
+
+With another provider than Resend, also set `SIGNALOPS_SMTP_HOST`, `SIGNALOPS_SMTP_USER`, `SIGNALOPS_SMTP_PASSWORD` and `SIGNALOPS_SMTP_FROM`.
 
 `--stage` saves them without restarting the demo. Keep a copy of `SIGNALOPS_SECRET_KEY` in a password manager: without it, saved tokens cannot be read again.
 
