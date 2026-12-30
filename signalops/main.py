@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -27,7 +28,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, contact_routes, costs, crew, crm, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
     style_routes, update_routes, updates,
 )
 from .access import (
@@ -172,6 +173,10 @@ def upkeep(accounts: Accounts) -> None:
 
 def service_upkeep(workflow: Workflow, accounts: Accounts) -> None:
     """What every server needs, with accounts on or off. Nothing here may raise."""
+    try:
+        measure.flush(workflow.store)
+    except Exception as exc:  # Kept for the next tick. A full disk must not stop the alert about it.
+        logging.getLogger("signalops.measure").error("The measurements could not be saved (%s).", type(exc).__name__)
     operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit, budget=workflow.budget)
     offsite.tick(workflow.store)  # Last: an upload can take minutes.
 
@@ -257,7 +262,17 @@ async def browser_boundary(request: Request, call_next):
         site = request.headers.get("sec-fetch-site")
         if site == "cross-site" or (origin and urlsplit(origin).netloc.casefold() != expected):
             return JSONResponse({"detail": "Use this application from its own address to change data."}, status_code=403)
-    response = await call_next(request)
+    path, started = request.url.path, time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        measure.count("error")
+        raise
+    if response.status_code >= 500 and path != "/api/ready":  # That one answers 503 to say what the watcher asked.
+        measure.count("error")
+    if request.method == "GET" and not path.startswith("/static/") and path not in ("/api/health", "/api/ready"):
+        busy = request.app.state.workflow.busy
+        measure.observe("page_busy" if busy else "page", (time.perf_counter() - started) * 1000)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"

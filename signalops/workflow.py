@@ -9,9 +9,10 @@ import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from uuid import uuid4
 
-from . import agents, costs, crew, monitor, providers, scouts, style
+from . import agents, costs, crew, measure, monitor, providers, scouts, style
 from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, Verdict, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import SERVICE, Store, identifier
@@ -109,6 +110,8 @@ class Workflow:
         self.store = store
         self.max_concurrent = max_concurrent
         self.queueing = False  # With companies: a run over the limit waits for its turn instead of being refused.
+        self.busy = 0  # Runs being worked on right now, for the measurements.
+        self._busy_lock = threading.Lock()
         self.stopping = False  # The server is shutting down: leave what is queued for the next start.
         self.daily_limit: int | None = None  # With companies: live runs a UTC day for the whole server.
         self.budget: int | None = None  # Millionths of a dollar that live research may cost in a UTC month, on the whole server.
@@ -220,25 +223,46 @@ class Workflow:
 
     def _execute(self, wanted: str | None) -> bool:
         """Run one, or the oldest queued. False when there was none to run: already taken, or no slot is free."""
+        found = self._take(wanted)
+        if found is None:
+            return False
+        run_id, campaign = found
+        started = time.perf_counter()
+        with self._busy_lock:
+            self.busy += 1
+        try:
+            if campaign:
+                self._work(run_id, campaign)
+        finally:
+            with self._busy_lock:
+                self.busy -= 1
+            measure.observe("run", (time.perf_counter() - started) * 1000)
+        return True
+
+    def _take(self, wanted: str | None) -> tuple[str, Campaign | None] | None:
         with self.store.connect(write=True) as connection:
             run_id = wanted or self.store.next_queued_run(connection)
             run = self.store.read_run(connection, run_id) if run_id else None
             if run_id is None or run is None or run.status != "queued":
-                return False
+                return None
             if self.queueing and (self.stopping or self.store.running_count(connection) >= self.max_concurrent):
-                return False
+                return None
             campaign = self.store.read_campaign(connection, run.campaign_id)
             run.status = "running"
             self.store.write_run(connection, run)
-        if not campaign:
-            return True
+        if not run.steps:  # A retry keeps the time of its first start, which says nothing about this wait.
+            waited = datetime.now(UTC) - datetime.fromisoformat(run.started_at)
+            measure.observe("queue_wait", max(0.0, waited.total_seconds() * 1000))
+        return run_id, campaign
+
+    def _work(self, run_id: str, campaign: Campaign) -> None:
         try:
             if not self.run_stage(run_id, campaign, CREATED):
                 self.finish(run_id, "failed")
-                return True
+                return
             if not self.run_stage(run_id, campaign, DISCOVERY):
                 self.finish(run_id, "failed")
-                return True
+                return
             accounts = self.store.accounts(campaign.id)
             with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="signalops-account") as workers:
                 outcomes = list(workers.map(lambda item: self.run_account(run_id, campaign, item.id), accounts))
@@ -257,7 +281,6 @@ class Workflow:
             threading.Thread(target=self.report_alerts, args=(run_id, campaign), name="signalops-alerts").start()
         else:
             self.report_alerts(run_id, campaign)
-        return True
 
     def report_alerts(self, run_id: str, campaign: Campaign) -> None:
         # Handed over even with no receiver, so a webhook added later never receives old alerts.

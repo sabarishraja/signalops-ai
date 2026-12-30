@@ -4,6 +4,7 @@ import hashlib
 import json
 import secrets
 import sqlite3
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
@@ -11,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from . import measure
 from .costs import MICROS, Spent
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyDetails, CompanyMember,
@@ -230,7 +232,11 @@ class Store:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")
             if write:
-                connection.execute("BEGIN IMMEDIATE")
+                started = time.perf_counter()
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                finally:  # Also when it gave up: those waits matter most.
+                    measure.observe("write_wait", (time.perf_counter() - started) * 1000)
             yield connection
 
     def backup(self, target: Path) -> None:
@@ -281,6 +287,8 @@ class Store:
         with self.connect(write=True) as connection:
             self._forget_deleted_people(connection)  # The previous release does not, if it ran in between.
         for run in self.runs():
+            if run.status == "running":
+                measure.count("cut")
             if run.status == "running" or (run.status == "queued" and not keep_queued):
                 with self.connect(write=True) as connection:
                     for step in run.steps:
@@ -1369,6 +1377,21 @@ class Store:
             "INSERT INTO spending VALUES (?, ?, ?, ?, ?) ON CONFLICT(day, owner) DO UPDATE SET micros=micros+excluded.micros, "
             "model_calls=model_calls+excluded.model_calls, searches=searches+excluded.searches",
             (day, owner, spent.micros, spent.model_calls, spent.searches))
+
+    def add_measures(self, day: str, counts: dict[tuple[str, int], int], before: str) -> None:
+        """Add to a day's counts, and delete the days before `before`."""
+        with self.connect(write=True) as connection:
+            connection.executemany("INSERT INTO measures VALUES (?, ?, ?, ?) ON CONFLICT(day, name, bucket) DO UPDATE SET count=count+excluded.count",
+                                   [(day, name, bucket, count) for (name, bucket), count in counts.items()])
+            connection.execute("DELETE FROM measures WHERE day < ?", (before,))
+
+    def measures(self, since: str) -> dict[str, dict[int, int]]:
+        """Name to bucket to count, from a day on."""
+        found: dict[str, dict[int, int]] = {}
+        with self.connect() as connection:
+            for name, bucket, count in connection.execute("SELECT name, bucket, SUM(count) FROM measures WHERE day >= ? GROUP BY name, bucket", (since,)):
+                found.setdefault(name, {})[bucket] = count
+        return found
 
     @staticmethod
     def running_count(connection: sqlite3.Connection) -> int:

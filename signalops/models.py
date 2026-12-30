@@ -786,6 +786,14 @@ class ServiceUse(Record):
     month_budget: float | None = None  # None when there is no limit.
 
 
+class Measure(Record):
+    """One thing measured over the last seven days. See `signalops/measure.py`."""
+
+    name: str
+    count: int
+    most_within_ms: int | None = None  # 95% took this long or less. None for plain counts, and beyond an hour.
+
+
 class CompanyMember(Record):
     email: str
     name: str

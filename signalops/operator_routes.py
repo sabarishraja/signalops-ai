@@ -9,7 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .access import current, person
 from .costs import MICROS
-from .models import Company, CompanyChange, CompanyDetail, ServiceUse, now
+from . import measure
+from .models import Company, CompanyChange, CompanyDetail, Measure, ServiceUse, now
 from .store import SERVICE
 from .workflow import Workflow
 
@@ -24,6 +25,12 @@ def service(workflow: Workflow = Depends(current)) -> ServiceUse:
             runs_today=workflow.store.usage(connection, now()[:10], SERVICE), daily_limit=workflow.daily_limit or 0,
             month_cost=workflow.store.spent(connection, now()[:7]) / MICROS,
             month_budget=None if workflow.budget is None else workflow.budget / MICROS)
+
+
+@router.get("/health")
+def service_health(workflow: Workflow = Depends(current)) -> list[Measure]:
+    """How long things took and what went wrong in the last seven days. Numbers only."""
+    return measure.report(workflow.store)
 
 
 @router.get("/companies")
