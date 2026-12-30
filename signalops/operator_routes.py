@@ -1,7 +1,8 @@
 """The console of whoever runs SignalOps as a service: which companies registered, and what they may use.
 
-`gate` lets only the operator in. These routes return account facts and counts. They must never return a company's
-work: campaigns, researched accounts, profiles, drafts, feedback, workspace names or tokens.
+`gate` lets only the operator in. These routes return account facts and counts, and the details a company gave about
+itself and its responsible person. They must never return a company's work: campaigns, researched accounts, profiles,
+drafts, feedback, workspace names or tokens.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request

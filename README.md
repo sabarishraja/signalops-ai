@@ -197,12 +197,13 @@ SIGNALOPS_EMAIL_CONSOLE=1
 
 Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a service that companies register for. The person in `SIGNALOPS_OWNER_EMAIL` is the operator. The public demo must be off: the server refuses to start with both.
 
-1. **Register.** A company gives its name, website and a work email at `/register`. It is created when the emailed link is used, and the operator gets an email.
+1. **Register.** At `/register`, a company gives its name, website, industry, size and country, and the name, job title and work email of the person responsible for its account. That person confirms that they may register it. The company is created when the emailed link is used, and the operator gets an email.
 2. **Set up.** The owner describes one product, or has it drafted from the website when a model is configured, then names the companies to research.
 3. **Research starts.** The agents read the companies' public pages, now and every week if chosen, and drafts arrive in the review queue. Customers never see sample data or another company's work.
 
-**The operator** opens the app on **Companies**: who registered, how far they got, people, live runs used and last activity. From there they can change a company's monthly runs, suspend it or reactivate it. The console shows account details and counts, never research or drafts, and each change appears in the customer's own audit log.
+**The operator** opens the app on **Companies**: who registered, how far they got, people, live runs used and last activity. From there they can change a company's monthly runs, suspend it or reactivate it. The console shows the details each company gave, its responsible person and counts, never research or drafts, and each change appears in the customer's own audit log.
 
+- **Company details:** owners of the company's first workspace change them in **Settings**, and hand the responsible role to another owner there. Everyone else in the company can read them. Deleting the responsible person's account removes their name and job title. Companies that registered before these were asked for can add them.
 - **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces. Closing an account and registering again in the same month with the same website or address does not start a new allowance.
 - **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (100), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
 - **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running. Waiting runs survive a server restart. Suspending a company cancels its waiting runs and returns them, and its running ones stop at the next stage.
