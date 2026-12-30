@@ -367,7 +367,7 @@ async function refreshPage() {
       else if (current.id) state.templates = first;
       else [state.agents,state.sources] = [first,second];
     } else if (current.page === 'settings') {
-      const [sso,doNotContact,writingRules,registration] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null,api('/api/writing-rules'),companyOf(state) ? api(workspaceUrl('/company')) : null]);
+      const [sso,doNotContact,writingRules,registration] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null,api('/api/writing-rules'),companyOf(state) ? api(workspaceUrl('/company')).catch(() => null) : null]);
       if (token !== navigationVersion) return;
       Object.assign(state,{ sso, doNotContact, writingRules, registration });
     } else if (current.page === 'campaigns') {

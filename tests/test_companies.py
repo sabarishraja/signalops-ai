@@ -217,11 +217,15 @@ def test_colleagues_read_the_details_but_do_not_change_them(service):
     ana = register(ANA)
     main = home(ana)["id"]
     side = ana.post("/api/workspaces", json={"name": "Client one"}).json()["id"]
-    for email, role, place in (("vi@acme.example", "viewer", main), ("mo@acme.example", "member", main), (BO, "owner", side)):
+    for email, role, place in (("vi@acme.example", "viewer", main), ("mo@acme.example", "member", main)):
         client = join(ana, email, role, place)
         found = client.get(f"/api/workspaces/{place}/company")
         assert found.status_code == 200 and found.json()["name"] == "Ana Silva" and found.json()["editable"] is False
         assert client.put(f"/api/workspaces/{place}/company", json=edit(ana)).status_code == 403
+    client = join(ana, BO, "owner", side)  # Someone invited to one side workspace may be a customer of the company.
+    refused = client.get(f"/api/workspaces/{side}/company")
+    assert refused.status_code == 403 and "Ana" not in refused.text
+    assert ana.get(f"/api/workspaces/{side}/company").json()["name"] == "Ana Silva"
     assert ana.put(f"/api/workspaces/{side}/company", json=edit(ana)).status_code == 403  # The company is run from its first workspace.
     key = ana.post(f"/api/workspaces/{main}/keys", json={"name": "n8n", "role": "member"}).json()["key"]
     assert person().put(f"/api/workspaces/{main}/company", json=edit(ana), headers={"Authorization": "Bearer " + key}).status_code == 403

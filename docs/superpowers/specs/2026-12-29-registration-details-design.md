@@ -25,7 +25,8 @@ answers for its account.
   registration still waiting for its link is deleted with the account too.
 - **The confirmation is about registering.** Its time stays when the role passes to someone else, and the screens call it
   "Registration confirmed".
-- **Who:** owners of the first workspace change the details in Settings. Everyone else in the company reads them. The audit
+- **Who:** owners of the first workspace change the details in Settings. Others in that workspace read them. People
+  invited only to a side workspace do not: they may be the company's own customers. The audit
   log of the first workspace says which parts changed, never the values.
 - **The operator sees them** on the company's page in the console. This is account information, not the company's work. The
   privacy page says so.

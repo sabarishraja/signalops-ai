@@ -84,7 +84,7 @@ export function companyDetailsPanel(state) {
   const owners = (state.members ?? []).filter(item => item.role === 'owner').map(item => [item.user_id, item.name ? item.name + ' (' + item.email + ')' : item.email]);
   const known = owners.some(([id]) => id === details.person_id);
   const input = (title, name, max, more = '') => '<label class="field"><span>' + title + '</span><input name="' + name + '" required maxlength="' + max + '" value="' + html(details[name]) + '"' + more + '></label>';
-  return panel('Company details', '<form id="company-details-form" class="panel-body stack"><p class="muted fine">Everyone in your company can read these, and so can SignalOps.</p>' +
+  return panel('Company details', '<form id="company-details-form" class="panel-body stack"><p class="muted fine">Everyone in your company’s first workspace can read these, and so can SignalOps.</p>' +
     '<div class="groups"><fieldset class="group"><legend>Your company</legend>' + input('Industry', 'industry', 80, ' autocomplete="off"') +
     '<label class="field"><span>Company size</span><select name="size" required>' + options([...(details.size ? [] : [['', 'Choose the number of people']]), ...companySizes], details.size) + '</select></label>' +
     input('Country', 'country', 60, ' autocomplete="country-name"') + '</fieldset>' +

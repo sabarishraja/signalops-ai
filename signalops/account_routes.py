@@ -259,8 +259,10 @@ def company_details(workspace_id: str, request: Request, workflow: Workflow = De
     company_id, who = company_in(request, workspace_id), identity(request)
     with workflow.store.connect() as connection:
         found = workflow.store.company_details(connection, company_id) or CompanyDetails()
-        main = workflow.store.main_workspace(connection, company_id) == workspace_id
-    return CompanyDetailsAnswer(**found.model_dump(), editable=bool(main and who and who.roles[workspace_id] == "owner"))
+        main = workflow.store.main_workspace(connection, company_id)
+    if who is None or main not in who.roles:  # A side workspace may have the company's own customers in it.
+        raise HTTPException(403, "Only people in your company's first workspace can read these details.")
+    return CompanyDetailsAnswer(**found.model_dump(), editable=main == workspace_id and who.roles[workspace_id] == "owner")
 
 
 @router.put("/api/workspaces/{workspace_id}/company")
