@@ -7,6 +7,7 @@ import re
 import sqlite3
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
 from html import escape
@@ -24,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from typing_extensions import TypedDict
 
+from . import alerts as operator_alerts
 from . import (
     account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes,
     style_routes, update_routes, updates,
@@ -35,6 +37,7 @@ from .access import (
 from .account_routes import accounts_on, draft_label
 from .accounts import Accounts, AccountsConfig
 from .export import EXPORT_FIELDS, SEQUENCER_FIELDS, csv_file, sequencer_row, slug
+from .health import Readiness
 from .integrations import Integrations, VaultMissing, token_fingerprint
 from .models import (
     ProductInput, Account, AccountSummary, Alert, AlertsRead, BudgetInput, Campaign, CampaignInput, CrmSync, Draft, DraftEdit,
@@ -127,7 +130,10 @@ async def lifespan(app: FastAPI):
             integrations.webhook(campaign.workspace_id), workflow, campaign, alerts)
     if not people.companies and not any(item.is_sample for item in workflow.store.campaigns()):
         seed_demo(workflow)
-    tasks = [asyncio.create_task(watch_loop(workflow, app.state.accounts))]
+    readiness = app.state.readiness = Readiness(workflow.store)
+    if problem := operator_alerts.webhook_problem():  # Not worth refusing to start for.
+        logging.getLogger("signalops.alerts").error(problem)
+    tasks = [asyncio.create_task(watch_loop(workflow, app.state.accounts, readiness.beat))]
     if config.enabled:
         tasks.append(asyncio.create_task(clean_daily(workflow)))
     if people.companies:  # Runs that were waiting when the server stopped. They were charged when they were queued.
@@ -136,6 +142,7 @@ async def lifespan(app: FastAPI):
     workflow.stopping = True
     for task in tasks:
         task.cancel()
+    readiness.close()
 
 
 def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Campaign, alerts: list[Alert]) -> None:
@@ -161,13 +168,36 @@ def upkeep(accounts: Accounts) -> None:
     updates.tick(accounts)
 
 
-async def watch_loop(workflow: Workflow, accounts: Accounts | None = None) -> None:
-    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts. With
-    accounts on, upkeep gets a thread of its own, one at a time, so a slow mail server holds up nothing else."""
-    chores: asyncio.Task | None = None
+def service_upkeep(workflow: Workflow, accounts: Accounts) -> None:
+    """What every server needs, with accounts on or off. Nothing here may raise."""
+    operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit)
+
+
+def _chore(work: Callable[..., None], *values: Any) -> None:
+    try:
+        work(*values)
+    except Exception as exc:  # Tried again on the next tick. Nobody reads the thread's result, so say it here.
+        logging.getLogger("signalops.monitor").error("Upkeep failed (%s).", type(exc).__name__)
+
+
+async def watch_loop(workflow: Workflow, accounts: Accounts, beat: Callable[[], None] = lambda: None) -> None:
+    """Run watched campaigns when they are due. Runs execute in worker threads, like runs a person starts. Upkeep has
+    two threads that runs never use: one for the service and, with accounts on, one for accounts. Each does one round at
+    a time, so a slow webhook or mail server holds up nothing else. `beat` says that the loop still runs."""
+    chores = ThreadPoolExecutor(2, thread_name_prefix="upkeep")
+    try:
+        await _watch(workflow, accounts, beat, chores)
+    finally:
+        chores.shutdown(wait=False, cancel_futures=True)
+
+
+async def _watch(workflow: Workflow, accounts: Accounts, beat: Callable[[], None], chores: ThreadPoolExecutor) -> None:
+    service: Future | None = None
+    people: Future | None = None
     running: set[asyncio.Task] = set()  # Holds references so finished runs are not garbage-collected early.
     while True:
         await asyncio.sleep(monitor.tick_seconds())
+        beat()
         try:
             await asyncio.to_thread(workflow.store.forget_allowances)
             for run_id in await asyncio.to_thread(monitor.tick, workflow):
@@ -176,8 +206,10 @@ async def watch_loop(workflow: Workflow, accounts: Accounts | None = None) -> No
                 task.add_done_callback(running.discard)
         except Exception as exc:  # A failed tick is retried on the next one; it must not stop the server.
             logging.getLogger("signalops.monitor").error("Monitoring tick failed (%s).", type(exc).__name__)
-        if accounts and accounts.config.enabled and (chores is None or chores.done()):
-            chores = asyncio.create_task(asyncio.to_thread(upkeep, accounts))
+        if service is None or service.done():
+            service = chores.submit(_chore, service_upkeep, workflow, accounts)
+        if accounts.config.enabled and (people is None or people.done()):
+            people = chores.submit(_chore, upkeep, accounts)
 
 
 async def clean_daily(workflow: Workflow) -> None:
@@ -202,10 +234,10 @@ app.include_router(style_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
-    """Reject unknown Host headers, except on the health check: Fly probes it by the machine's private IP."""
+    """Reject unknown Host headers, except on the health checks: Fly probes them by the machine's private IP."""
 
     async def __call__(self, scope, receive, send):  # type: ignore[no-untyped-def]
-        if scope["type"] == "http" and scope["path"] == "/api/health":
+        if scope["type"] == "http" and scope["path"] in ("/api/health", "/api/ready"):
             await self.app(scope, receive, send)
             return
         await super().__call__(scope, receive, send)
@@ -371,6 +403,13 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "product": "SignalOps AI"}
+
+
+@app.get("/api/ready")
+async def ready(request: Request) -> JSONResponse:
+    """For watchers. Open to anyone, so it says which part fails and never why."""
+    found = await request.app.state.readiness.check()
+    return JSONResponse(found, status_code=200 if found["status"] == "ok" else 503)
 
 
 @app.get("/api/public")

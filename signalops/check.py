@@ -6,7 +6,6 @@ It never prints a secret and changes nothing. The exit code is 1 when something 
 
 import argparse
 import os
-import shutil
 import smtplib
 import sys
 from pathlib import Path
@@ -14,6 +13,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
+from . import alerts, health
 from .accounts import AccountsConfig
 from .integrations import Vault
 from .mailer import Mailer
@@ -64,8 +64,8 @@ def database(path: Path) -> list[Finding]:
     folder = path.resolve().parent
     if not folder.is_dir() or not os.access(folder, os.W_OK):
         return [("problem", f"The database folder {folder} is missing or read-only.")]
-    free = shutil.disk_usage(folder).free // (1024 * 1024)
-    return [("problem" if free < 100 else "ok", f"The database disk has {free} MB free.")]
+    free = health.free_mb(folder)
+    return [("problem" if free < health.MIN_FREE_MB else "ok", f"The database disk has {free} MB free.")]
 
 
 def mail(mailer: Mailer, owner: str, send_test: bool) -> list[Finding]:
@@ -86,15 +86,42 @@ def mail(mailer: Mailer, owner: str, send_test: bool) -> list[Finding]:
     return found
 
 
+def watching(people: AccountsConfig | None, send_test: bool) -> list[Finding]:
+    """Whether the operator hears about trouble, and whether backups leave this server."""
+    found: list[Finding] = []
+    if problem := alerts.webhook_problem():
+        found.append(("problem", problem))
+    elif url := alerts.webhook():
+        if not send_test:
+            found.append(("ok", "Alerts go to SIGNALOPS_ALERT_WEBHOOK."))
+        elif alerts.post(url, "SignalOps test alert: this webhook works."):
+            found.append(("ok", "A test alert is on its way to SIGNALOPS_ALERT_WEBHOOK."))
+        else:
+            found.append(("problem", "SIGNALOPS_ALERT_WEBHOOK did not accept the test alert. Check the address."))
+    elif people and people.mailer and people.owner_email:
+        found.append(("note", "Alerts go to SIGNALOPS_OWNER_EMAIL only. Set SIGNALOPS_ALERT_WEBHOOK too, to hear about it when email fails."))
+    else:
+        found.append(("note", "Nobody is told about trouble. Set SIGNALOPS_ALERT_WEBHOOK to a Slack webhook to receive alerts."))
+    missing = [name for name in alerts.BACKUP_SETTINGS if not _set(name)]
+    if not missing:
+        found.append(("ok", "Off-site backups are set up."))
+    elif len(missing) == len(alerts.BACKUP_SETTINGS):
+        found.append(("note", "Off-site backups are off."))
+    else:
+        found.append(("problem", f"Off-site backups are only half set up, so none is made. Still missing: {', '.join(missing)}."))
+    return found
+
+
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m signalops.check", description="Check the settings before customers arrive.")
-    parser.add_argument("--send-test", action="store_true", help="also email SIGNALOPS_OWNER_EMAIL")
+    parser.add_argument("--send-test", action="store_true", help="also email SIGNALOPS_OWNER_EMAIL and post to SIGNALOPS_ALERT_WEBHOOK")
     options = parser.parse_args(arguments)
     load_dotenv(ROOT / ".env")
     people, found = settings()
     found += database(Path(os.getenv("SIGNALOPS_DB", "").strip() or ROOT / "data" / "signalops.sqlite3"))
     if people and people.mailer:
         found += mail(people.mailer, people.owner_email, options.send_test and bool(people.owner_email))
+    found += watching(people, options.send_test)
     for kind, text in found:
         print(f"{kind.upper():8}{text}")
     problems = sum(kind == "problem" for kind, _ in found)
