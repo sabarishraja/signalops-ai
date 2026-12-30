@@ -18,6 +18,7 @@ def ready(monkeypatch, tmp_path):
                 SIGNALOPS_SUPPORT_EMAIL="help@signalops.example", SIGNALOPS_SMTP_USER="u", SIGNALOPS_SMTP_PASSWORD="hunter2-secret", FLY_APP_NAME="",
                 SIGNALOPS_TRUST_PROXY="")
     monkeypatch.setattr(check, "load_dotenv", lambda path: None)
+    monkeypatch.setattr(check.providers, "model_problem", lambda *args: "")
 
 
 def test_a_good_setup_is_ready_and_sends_nothing(ready, capsys):
@@ -88,3 +89,14 @@ def test_what_demo_visitors_left_is_deleted_and_nothing_else(service):
         assert [row[0] for row in connection.execute("SELECT digest FROM registrations")] == ["waiting"]  # Names and addresses go when the link does.
         assert {row[0] for row in connection.execute("SELECT id FROM campaigns")} == {kept, "new", "mine"}
         assert connection.execute("SELECT COUNT(*) FROM usage WHERE visitor='scrambled'").fetchone()[0] == 0
+
+
+def test_a_dead_key_is_found_before_customers_do(ready, monkeypatch, capsys):
+    for name, value in {"OPENAI_API_KEY": "sk-secret", "SIGNALOPS_MONTHLY_BUDGET": "100"}.items():
+        monkeypatch.setenv(name, value)
+    assert check.main([]) == 0
+    assert "accepts OPENAI_API_KEY" in capsys.readouterr().out
+    monkeypatch.setattr(check.providers, "model_problem", lambda base, key, model: "Model provider refused this server's key.")
+    assert check.main([]) == 1
+    text = capsys.readouterr().out
+    assert "refused this server's key" in text and "sk-secret" not in text

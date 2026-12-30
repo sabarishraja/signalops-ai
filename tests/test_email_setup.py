@@ -57,6 +57,22 @@ def test_a_failed_save_is_said(steps, capsys):
     assert "not saved" in capsys.readouterr().out
 
 
+def test_gmail_sends_as_the_account_itself(steps, monkeypatch):
+    monkeypatch.setattr(email_setup.getpass, "getpass", lambda _: "abcd efgh ijkl mnop")
+    assert email_setup.main(["me@example.com", "--gmail", "signalops.pilot@gmail.com", "--save", "signalops"]) == 0
+    mailer = steps["sent"][0][0]
+    assert (mailer.host, mailer.user, mailer.password, mailer.sender) == (
+        "smtp.gmail.com", "signalops.pilot@gmail.com", "abcdefghijklmnop", "SignalOps <signalops.pilot@gmail.com>")
+    assert "SIGNALOPS_SMTP_PASSWORD=abcdefghijklmnop" in steps["fly"][0][1].splitlines()
+
+
+@pytest.mark.parametrize("password", ["", "my own password", "abcdefghijklmno1"])
+def test_only_an_app_password_is_taken_for_gmail(steps, monkeypatch, password):
+    monkeypatch.setattr(email_setup.getpass, "getpass", lambda _: password)
+    assert email_setup.main(["me@example.com", "--gmail", "signalops.pilot@gmail.com"]) == 1
+    assert steps["sent"] == []
+
+
 @pytest.mark.parametrize("key", ["", "sk-wrong", "re_two\nlines"])
 def test_a_wrong_key_stops_early(steps, monkeypatch, key):
     monkeypatch.setattr(email_setup.getpass, "getpass", lambda _: key)

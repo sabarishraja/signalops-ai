@@ -25,6 +25,9 @@ def no_provider_keys(monkeypatch):
     """No test may reach a paid provider, a real CRM or the real backups with the values in .env. Empty ones are not refilled."""
     for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY", *OUTSIDE, *CHOICES):
         monkeypatch.setenv(key, "")
+    from signalops import providers
+
+    monkeypatch.setattr(providers, "OUTCOMES", {})  # One test's failures are not another's.
 
 
 @pytest.fixture

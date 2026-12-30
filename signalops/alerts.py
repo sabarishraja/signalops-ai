@@ -15,7 +15,7 @@ from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import costs, health
+from . import costs, health, providers
 from .accounts import AccountsConfig, moment
 from .providers import ProviderError, post_public
 from .store import SERVICE, Store
@@ -28,6 +28,7 @@ AWAKE = timedelta(minutes=30)  # A server that slept makes its copy when it wake
 REMIND = timedelta(days=1)
 RETRY = timedelta(minutes=10)  # After a message that nobody accepted.
 FAILED_EMAILS = 3
+FAILED_CALLS = 3
 TIMEOUT = 5.0
 # What was last remembered, by database. It keeps a full disk, which cannot be written to, from repeating its alert every minute.
 MEMORY: dict[str, dict[str, Any]] = {}
@@ -132,6 +133,15 @@ def _email(people: AccountsConfig) -> Reading:
     return (False, "Email is being sent again.") if outcomes.sent_any else (None, "")
 
 
+def _provider(service: str) -> Reading:
+    outcomes = providers.OUTCOMES.get(service)
+    if outcomes is None:
+        return None, ""
+    if outcomes.failed_in_a_row >= FAILED_CALLS:
+        return True, f"{outcomes.failed_in_a_row} calls in a row failed, so live research is worse or stopped. {outcomes.problem}"
+    return (False, f"{service} answers again.") if outcomes.worked_once and not outcomes.failed_in_a_row else (None, "")
+
+
 def _disk(store: Store, is_open: bool) -> Reading:
     free = health.free_mb(store.path.parent)
     if free >= health.MIN_FREE_MB * (1.2 if is_open else 1):  # Room above the limit, or a disk that hovers there would send all day.
@@ -222,6 +232,7 @@ def tick(store: Store, people: AccountsConfig, daily_limit: int | None, time: da
         "disk": lambda: _disk(store, "disk" in state["open"]), "backup": lambda: _backup(store, state, time),
         "runs": lambda: _runs(store, daily_limit, "runs" in state["open"], time), "email": lambda: _email(people),
         "budget": lambda: _budget(store, budget, "budget" in state["open"], time),
+        "model": lambda: _provider("Model provider"), "search": lambda: _provider("Search provider"),
     }
     for name, check in checks.items():
         try:

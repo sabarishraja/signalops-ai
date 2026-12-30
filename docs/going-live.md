@@ -10,6 +10,15 @@ Staging must exist and run the commit you want to switch to. See [Releases](#rel
 
 Decide these too: your terms, your price and an address customers can write to. Read `/privacy` and `/security` once more and make sure you agree with every line.
 
+## Set up email with Gmail, for a pilot
+
+This needs no domain and changes no DNS. Gmail allows about 500 emails a day. Customers see a Gmail address, so move to a provider with your own domain before the service grows.
+
+1. Make a new Google account only for SignalOps. If its password leaks, your own mail is not affected.
+2. Turn on 2-Step Verification for it. Then make an app password at <https://myaccount.google.com/apppasswords>.
+3. In your own terminal, run `python tools/email_setup.py you@example.com --gmail new.account@gmail.com --save signalops`.
+4. Replies arrive in that inbox, so it can also be `SIGNALOPS_SUPPORT_EMAIL`.
+
 ## Set up email with Resend
 
 The free plan sends 100 emails a day and 3,000 a month (checked December 30, 2026).
@@ -72,7 +81,7 @@ fly ssh console --app signalops -C "python -m signalops.check --send-test"
 
 The script backs up the live database, downloads the copy to `data/backups/` and checks it before it changes anything. It ends by printing the command that goes back.
 
-The check must end with **Ready** and the test email must arrive, not in spam. This setup keeps one machine running all the time, which costs more than the demo's sleeping one: a machine that stops when nobody browses would cut off research.
+The check also asks the AI provider whether it accepts the key, which is free. It must end with **Ready** and the test email must arrive, not in spam. This setup keeps one machine running all the time, which costs more than the demo's sleeping one: a machine that stops when nobody browses would cut off research.
 
 From now on, choose `fly.service.toml` at every release. Choosing `fly.toml` brings the demo back.
 

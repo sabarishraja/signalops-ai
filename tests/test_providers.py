@@ -204,3 +204,65 @@ def test_one_malformed_classification_keeps_the_rest(monkeypatch):
     )
     classifier = providers.OpenAIClassifier("https://provider.example", "demo-key", "model")
     assert len(classifier.classify([evidence], ["ai_launch"])) == 1
+
+
+# ---- A provider that fails -----------------------------------------------------------------------
+
+REAL_CLIENT = httpx.Client
+
+
+def answering(monkeypatch, status, body=None):
+    monkeypatch.setattr(providers.httpx, "Client", lambda **options: REAL_CLIENT(transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body or {}))))
+
+
+class Picker:
+    """A model that finds these companies, or fails."""
+
+    def __init__(self, result):
+        self.result = result
+
+    def extract_companies(self, hits, campaign, seller=None):
+        if isinstance(self.result, Exception):
+            raise self.result
+        return self.result
+
+
+@pytest.mark.parametrize("result,says", [(providers.ProviderError("The key was refused."), "The key was refused."), ([], "no company that fits")])
+def test_a_model_that_picks_nothing_is_not_replaced_by_a_guess(monkeypatch, result, says):
+    live = providers.LiveResearch(tavily_key="k", model=Picker(result))
+    monkeypatch.setattr(live, "search_hits", lambda *args, **kwargs: hits())
+    with pytest.raises(providers.ProviderError, match=says):
+        live.discover(Campaign(name="Live", id="live", created_at="2026-12-07", mode="live", industry="Health"))
+
+
+def test_without_a_model_the_hosts_are_still_offered(monkeypatch):
+    live = providers.LiveResearch(tavily_key="k")
+    monkeypatch.setattr(live, "search_hits", lambda *args, **kwargs: hits())
+    found = live.discover(Campaign(name="Live", id="live", created_at="2026-12-07", mode="live", industry="Health"))
+    assert [item.domain for item in found] == ["acmehealth.example"] and "Verify" in found[0].reason
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_key_is_named(monkeypatch, status):
+    answering(monkeypatch, status, {"error": {"message": "sk-secret has expired"}})
+    with pytest.raises(providers.ProviderError, match="refused this server's key") as raised:
+        providers._provider_post("https://x.example", "sk-secret", {"model": "m"}, "Model provider")
+    assert "sk-secret" not in str(raised.value)
+
+
+def test_failures_in_a_row_are_counted_for_each_provider(monkeypatch):
+    answering(monkeypatch, 401)
+    for _ in range(3):
+        with pytest.raises(providers.ProviderError):
+            providers._provider_post("https://x.example", "k", {"model": "m"}, "Model provider")
+    assert providers.OUTCOMES["Model provider"].failed_in_a_row == 3 and "Search provider" not in providers.OUTCOMES
+    answering(monkeypatch, 200)
+    providers._provider_post("https://x.example", "k", {"model": "m"}, "Model provider")
+    assert providers.OUTCOMES["Model provider"].failed_in_a_row == 0
+
+
+@pytest.mark.parametrize("status,says", [(200, ""), (401, "refused this server's key"), (404, "does not offer the model m"), (500, "HTTP 500")])
+def test_a_key_can_be_checked_for_free(monkeypatch, status, says):
+    answering(monkeypatch, status)
+    found = providers.model_problem("https://x.example/v1", "k", "m")
+    assert says in found and bool(found) == bool(says)

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-from . import alerts, costs, health
+from . import alerts, costs, health, providers
 from .accounts import AccountsConfig
 from .integrations import Vault
 from .mailer import Mailer
@@ -80,6 +80,15 @@ def money() -> list[Finding]:
     return found
 
 
+def model() -> list[Finding]:
+    """Whether the AI provider accepts the key. Asking is free."""
+    if not (key := os.getenv("OPENAI_API_KEY", "").strip()):
+        return []
+    base, name = os.getenv("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1", os.getenv("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
+    problem = providers.model_problem(base, key, name)
+    return [("problem", problem) if problem else ("ok", f"The provider accepts OPENAI_API_KEY and offers {name}.")]
+
+
 def database(path: Path) -> list[Finding]:
     folder = path.resolve().parent
     if not folder.is_dir() or not os.access(folder, os.W_OK):
@@ -141,6 +150,7 @@ def main(arguments: list[str] | None = None) -> int:
     found += database(Path(os.getenv("SIGNALOPS_DB", "").strip() or ROOT / "data" / "signalops.sqlite3"))
     if people and people.mailer:
         found += mail(people.mailer, people.owner_email, options.send_test and bool(people.owner_email))
+    found += model()
     found += watching(people, options.send_test)
     for kind, text in found:
         print(f"{kind.upper():8}{text}")
