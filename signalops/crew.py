@@ -73,6 +73,7 @@ def _ask(model: providers.OpenAIClassifier, system: str, user: dict) -> str:
         f"{model.base_url}/chat/completions", model.api_key,
         {
             "model": model.model,
+            "max_tokens": providers.LONGEST_ANSWER,
             "response_format": {"type": "json_object"},
             "temperature": 0.2,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(user)}],

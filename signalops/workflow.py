@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from . import agents, crew, monitor, providers, scouts, style
+from . import agents, costs, crew, monitor, providers, scouts, style
 from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, Verdict, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import SERVICE, Store, identifier
@@ -54,6 +54,14 @@ class ServiceFull(Exception):
     def __init__(self) -> None:
         super().__init__("Live research is paused for today. This did not use any of your live runs. Try again after 00:00 UTC, "
                          "or contact SignalOps. Scheduled checks try again by themselves.")
+
+
+class MoneySpent(ServiceFull):
+    """The month's money for live research is spent or promised. Says nothing about how much."""
+
+    def __init__(self) -> None:
+        Exception.__init__(self, "Live research is paused for the rest of this month. This did not use any of your live runs. "
+                                 "Contact SignalOps if you need it sooner. Scheduled checks try again by themselves.")
 
 
 class SiteBusy(WorkflowConflict):
@@ -103,6 +111,7 @@ class Workflow:
         self.queueing = False  # With companies: a run over the limit waits for its turn instead of being refused.
         self.stopping = False  # The server is shutting down: leave what is queued for the next start.
         self.daily_limit: int | None = None  # With companies: live runs a UTC day for the whole server.
+        self.budget: int | None = None  # Millionths of a dollar that live research may cost in a UTC month, on the whole server.
         self.sellers = sellers
         self.live = live
         self.model = model
@@ -173,7 +182,16 @@ class Workflow:
             if self.store.usage(connection, day, SERVICE) >= self.daily_limit:
                 raise ServiceFull()
             self.store.add_usage(connection, day, SERVICE)
+        if self.budget is not None:
+            promised = (self.store.active_live_runs(connection) + 1) * costs.RESERVE
+            if self.store.spent(connection, day[:7]) + promised > self.budget:
+                raise MoneySpent()
         return day
+
+    def add_spending(self, connection: sqlite3.Connection, workspace_id: str) -> None:
+        """Write down what this thread's provider calls cost since the meter started."""
+        if (spent := providers.read_spent()) != costs.Spent():
+            self.store.add_spending(connection, now()[:10], self.store.company_of(connection, workspace_id) or workspace_id, spent)
 
     def cancel(self, run_id: str) -> Run:
         with self.store.connect(write=True) as connection:
@@ -325,6 +343,7 @@ class Workflow:
                 if result.alerts:
                     self.store.write_alerts(connection, result.alerts)
                 self.store.write_step(connection, run_id, step)
+                self.add_spending(connection, campaign.workspace_id)
             return True
         except Exception as exc:
             if isinstance(exc, ProviderError):
@@ -345,6 +364,7 @@ class Workflow:
                         account.research_notes = [step.error]
                         self.store.write_account(connection, account)
                 self.store.write_step(connection, run_id, step)
+                self.add_spending(connection, campaign.workspace_id)  # Paid for, although it failed.
             return False
 
     @staticmethod

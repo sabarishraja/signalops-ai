@@ -8,6 +8,7 @@ drafts, feedback, workspace names or tokens.
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .access import current, person
+from .costs import MICROS
 from .models import Company, CompanyChange, CompanyDetail, ServiceUse, now
 from .store import SERVICE
 from .workflow import Workflow
@@ -17,9 +18,12 @@ router = APIRouter(prefix="/api/operator")
 
 @router.get("/service")
 def service(workflow: Workflow = Depends(current)) -> ServiceUse:
-    """Live runs today, all workspaces together, and the most there may be."""
+    """Live runs today and money this month, all companies together, with the most there may be."""
     with workflow.store.connect() as connection:
-        return ServiceUse(runs_today=workflow.store.usage(connection, now()[:10], SERVICE), daily_limit=workflow.daily_limit or 0)
+        return ServiceUse(
+            runs_today=workflow.store.usage(connection, now()[:10], SERVICE), daily_limit=workflow.daily_limit or 0,
+            month_cost=workflow.store.spent(connection, now()[:7]) / MICROS,
+            month_budget=None if workflow.budget is None else workflow.budget / MICROS)
 
 
 @router.get("/companies")

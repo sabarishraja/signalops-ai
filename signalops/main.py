@@ -27,7 +27,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, offsite, operator_routes, profiles, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, contact_routes, costs, crew, crm, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
     style_routes, update_routes, updates,
 )
 from .access import (
@@ -110,7 +110,9 @@ async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
     people = AccountsConfig.from_env()
+    costs.check_settings()
     workflow = load_workflow(config.max_concurrent, keep_queued=people.companies)
+    workflow.budget = costs.monthly_budget()
     app.state.public = config
     app.state.workflow = workflow
     app.state.accounts = Accounts(workflow.store, people)
@@ -170,7 +172,7 @@ def upkeep(accounts: Accounts) -> None:
 
 def service_upkeep(workflow: Workflow, accounts: Accounts) -> None:
     """What every server needs, with accounts on or off. Nothing here may raise."""
-    operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit)
+    operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit, budget=workflow.budget)
     offsite.tick(workflow.store)  # Last: an upload can take minutes.
 
 
@@ -481,6 +483,7 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
     scope = scope_of(request)
     with paid_action(request, workflow) as charge:
+        providers.start_meter()
         try:
             profile = profiles.generate_profile(payload.website, workflow.model)
         except profiles.NoProducts:
@@ -489,6 +492,9 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         except profiles.ModelUnavailable as exc:
             charge.keep = not workflow.store.count_once_more("model-failed:" + account_key(workflow, scope.workspace_id), FREE_FAILURES)
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
+        finally:
+            with workflow.store.connect(write=True) as connection:
+                workflow.add_spending(connection, scope.workspace_id)
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     record(request, "profile.created", profile.id, profile.name)
     return profile

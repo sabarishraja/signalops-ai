@@ -768,6 +768,7 @@ class Company(Record):
     registered_by: str  # An email address, or "" once that person deleted their account.
     run_limit: int
     runs_used: int  # Live runs this calendar month, in all its workspaces.
+    month_cost: float = 0  # Estimated dollars this calendar month.
     people: int
     workspaces: int
     campaigns: int
@@ -781,6 +782,8 @@ class ServiceUse(Record):
 
     runs_today: int  # This UTC day.
     daily_limit: int
+    month_cost: float = 0  # Estimated dollars this UTC month.
+    month_budget: float | None = None  # None when there is no limit.
 
 
 class CompanyMember(Record):

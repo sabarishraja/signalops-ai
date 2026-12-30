@@ -91,7 +91,7 @@ def test_a_cap_of_zero_pauses_live_research(monkeypatch, tmp_path):
         ana = ready()
         refused = run(ana, made(ana))
         assert refused.status_code == 429 and "paused" in refused.json()["detail"]
-        assert sign_in(OWNER).get("/api/operator/service").json() == {"runs_today": 0, "daily_limit": 0}
+        assert sign_in(OWNER).get("/api/operator/service").json() == {"runs_today": 0, "daily_limit": 0, "month_cost": 0, "month_budget": None}
 
 
 def test_a_failed_action_returns_both_runs(service, flow, monkeypatch):
@@ -126,7 +126,7 @@ def test_only_the_operator_sees_the_servers_use(service, flow):
     run(ana, made(ana))
     assert ana.get("/api/operator/service").status_code == 403
     assert person().get("/api/operator/service").status_code == 401
-    assert sign_in(OWNER).get("/api/operator/service").json() == {"runs_today": 1, "daily_limit": 100}
+    assert sign_in(OWNER).get("/api/operator/service").json() == {"runs_today": 1, "daily_limit": 20, "month_cost": 0, "month_budget": None}
 
 
 def test_other_modes_have_no_daily_cap(team):
@@ -411,6 +411,7 @@ def test_older_databases_gain_the_new_column(tmp_path):
     with sqlite3.connect(path) as connection:
         connection.execute("ALTER TABLE runs DROP COLUMN charged_on")
         connection.execute("DROP TABLE closed_allowances")
+        connection.execute("PRAGMA user_version=0")  # From before versions had numbers.
     Store(path).initialize()
     Store(path).initialize()
     with sqlite3.connect(path) as connection:

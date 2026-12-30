@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from .costs import MICROS, Spent
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyDetails, CompanyMember,
     Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, WritingRules, now,
@@ -324,6 +325,18 @@ class Store:
         cls._migrate_workspaces(connection)
         # The release just before numbering can use this database. Older ones cannot read some rows, and never look here.
         connection.execute("INSERT OR IGNORE INTO service_state VALUES (?, '0')", (OLDEST_READER,))
+
+    @staticmethod
+    def _add_service_tables(connection: sqlite3.Connection) -> None:
+        """Version 2: what research cost, how the service is doing, and who accepted which terms. New tables only.
+
+        `spending.owner` has no foreign key: closing a company must not lower what the month has cost."""
+        connection.execute("CREATE TABLE IF NOT EXISTS spending (day TEXT NOT NULL, owner TEXT NOT NULL, micros INTEGER NOT NULL, "
+                           "model_calls INTEGER NOT NULL, searches INTEGER NOT NULL, PRIMARY KEY(day, owner))")
+        connection.execute("CREATE TABLE IF NOT EXISTS measures (day TEXT NOT NULL, name TEXT NOT NULL, bucket INTEGER NOT NULL, count INTEGER NOT NULL, "
+                           "PRIMARY KEY(day, name, bucket))")
+        connection.execute("CREATE TABLE IF NOT EXISTS terms_accepted (company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, "
+                           "version TEXT NOT NULL, accepted_at TEXT NOT NULL, person_id TEXT NOT NULL)")
 
     @staticmethod
     def _migrate_workspaces(connection: sqlite3.Connection) -> None:
@@ -743,6 +756,7 @@ class Store:
                    SELECT companies.id, companies.name, website, status, run_limit, companies.created_at,
                      COALESCE(users.email, '') AS registered_by,
                      COALESCE((SELECT count FROM company_usage WHERE company_id=companies.id AND month=?), 0) AS runs_used,
+                     COALESCE((SELECT SUM(micros) FROM spending WHERE owner=companies.id AND substr(day, 1, 7)=?), 0) / ? AS month_cost,
                      (SELECT COUNT(DISTINCT user_id) FROM memberships JOIN spaces ON spaces.id=workspace_id WHERE company_id=companies.id) AS people,
                      (SELECT COUNT(*) FROM spaces WHERE company_id=companies.id) AS workspaces,
                      (SELECT COUNT(*) FROM campaigns JOIN spaces ON spaces.id=workspace_id WHERE company_id=companies.id) AS campaigns,
@@ -756,7 +770,7 @@ class Store:
                         WHERE company_id=companies.id AND actor_kind != 'operator'), companies.created_at) AS active_at
                    FROM companies LEFT JOIN users ON users.id=created_by
                    WHERE ? IS NULL OR companies.id=? ORDER BY companies.created_at DESC, companies.rowid DESC""",
-                (month(), company_id, company_id)).fetchall()
+                (month(), month(), float(MICROS), company_id, company_id)).fetchall()
         return [Company(**dict(row)) for row in rows]
 
     def company_detail(self, company_id: str) -> CompanyDetail | None:
@@ -1338,6 +1352,23 @@ class Store:
     @staticmethod
     def active_run_count(connection: sqlite3.Connection) -> int:
         return connection.execute("SELECT COUNT(*) FROM runs WHERE status IN ('queued', 'running')").fetchone()[0]
+
+    @staticmethod
+    def active_live_runs(connection: sqlite3.Connection) -> int:
+        return connection.execute("SELECT COUNT(*) FROM runs JOIN campaigns ON campaigns.id=campaign_id "
+                                  "WHERE mode='live' AND runs.status IN ('queued', 'running')").fetchone()[0]
+
+    @staticmethod
+    def spent(connection: sqlite3.Connection, month: str) -> int:
+        """Millionths of a dollar that live research cost in a UTC month, for every company together."""
+        return connection.execute("SELECT COALESCE(SUM(micros), 0) FROM spending WHERE substr(day, 1, 7)=?", (month,)).fetchone()[0]
+
+    @staticmethod
+    def add_spending(connection: sqlite3.Connection, day: str, owner: str, spent: Spent) -> None:
+        connection.execute(
+            "INSERT INTO spending VALUES (?, ?, ?, ?, ?) ON CONFLICT(day, owner) DO UPDATE SET micros=micros+excluded.micros, "
+            "model_calls=model_calls+excluded.model_calls, searches=searches+excluded.searches",
+            (day, owner, spent.micros, spent.model_calls, spent.searches))
 
     @staticmethod
     def running_count(connection: sqlite3.Connection) -> int:
@@ -1964,5 +1995,6 @@ class Store:
 # version that still works, and those releases then refuse to start instead of failing on some rows.
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, Store._create_tables),
+    (2, Store._add_service_tables),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
