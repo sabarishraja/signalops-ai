@@ -1,0 +1,53 @@
+name: Promote to live
+
+# Puts staging's exact image on live. Only a person starts it, from the Actions tab. The FLY_LIVE_TOKEN secret belongs in
+# the "live" environment, limited to the main branch. See "Releases" in docs/going-live.md.
+# The database copy this makes is checked and then goes away with the runner: it is customer data, so it is never kept as
+# an artifact. The copy on live's own volume stays.
+on:
+  workflow_dispatch:
+    inputs:
+      config:
+        description: What live becomes. fly.toml is the public demo, fly.service.toml is the service for companies.
+        type: choice
+        required: true
+        options:
+          - choose one
+          - fly.toml
+          - fly.service.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live
+  cancel-in-progress: false
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    environment: live
+    timeout-minutes: 30
+    steps:
+      - name: Look for the live token
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_LIVE_TOKEN }}
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::No FLY_LIVE_TOKEN secret in the live environment, so nothing is promoted."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        with:
+          version: "0.5.38"  # The version whose output tools/release.py was written against.
+      - name: Back up live, promote and check
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_LIVE_TOKEN }}
+          CONFIG: ${{ inputs.config }}
+        run: python tools/release.py live --config "$CONFIG"
