@@ -345,7 +345,10 @@ def test_alerts_run_without_accounts_and_a_slow_webhook_delays_nothing(store, sl
 
     async def watch():
         task = asyncio.create_task(main.watch_loop(workflow, SimpleNamespace(config=QUIET)))
-        while len(executed) < 5:
+        while not calls:  # The webhook hangs from here on.
+            await asyncio.sleep(0.01)
+        before = len(executed)
+        while len(executed) < before + 5:
             await asyncio.sleep(0.01)
         release.set()
         task.cancel()

@@ -122,14 +122,73 @@ def test_call_budget_never_exceeds_four(monkeypatch):
     assert len(fake.prompts) <= 4
 
 
-def test_long_model_draft_is_flagged(monkeypatch):
+def test_a_draft_that_still_has_an_unsourced_line_becomes_the_template(monkeypatch):
+    account, _ = fixture_account()
+    bad = written(account, INVENTED)
+    bad["drafts"]["email"]["body"] += " How is that going today?"  # A clean draft stays the model's own.
+    monkeypatch.setattr(providers, "_provider_post", FakeProvider([bad, all_supported(), bad, all_supported()]))
+    drafts, trace = crew.run_crew(account, crew.ModelWriter(model()), crew.ModelChecker(model()))
+    found = {draft.channel: draft for draft in drafts}
+    assert found["linkedin"].body == crew.TemplateWriter().write(account, {})["linkedin"][0]
+    assert found["email"].body.endswith("How is that going today?")
+    assert all(line.kind != "unsupported" for draft in drafts for line in draft.review.lines)
+    assert all(draft.review.rounds == 2 for draft in drafts)
+    assert trace[-1].agent == "Fact-checker" and trace[-1].action == "replaced" and "linkedin" in trace[-1].detail and "email" not in trace[-1].detail
+
+
+def test_a_line_the_model_checker_refuses_also_leads_to_the_template(monkeypatch):
+    account, _ = fixture_account()
+    draft = written(account)
+    draft["drafts"]["linkedin"]["body"] = "Hi, I saw Aster Relay's work on AI product launch. Open to connecting?"
+    refused = {"lines": [{"index": f"1.{line}", "supported": False, "reason": "Not in the source."} for line in range(3)]}
+    monkeypatch.setattr(providers, "_provider_post", FakeProvider([draft, refused, draft, refused]))
+    drafts, _ = crew.run_crew(account, crew.ModelWriter(model()), crew.ModelChecker(model()))
+    assert drafts[1].body == crew.TemplateWriter().write(account, {})["linkedin"][0]
+
+
+def test_the_writer_gets_the_sellers_own_sentences(monkeypatch):
+    account, _ = fixture_account()
+    fake = FakeProvider([written(account)])
+    monkeypatch.setattr(providers, "_provider_post", fake)
+    crew.ModelWriter(model()).write(account, {})
+    sent, first = json.loads(fake.prompts[0])["recommendation"], account.recommendations[0]
+    assert sent["pitch"] == [first.problem, f"{first.product} may help with that.", first.value]
+    assert "problem" not in sent and "value" not in sent
+
+
+def test_the_model_does_not_judge_the_sellers_own_sentences_but_does_judge_a_rewording(monkeypatch):
+    account, _ = fixture_account()
+    first = account.recommendations[0]
+    reworded = f"{first.product} helps teams lose control."
+    copy = crew.TemplateWriter().write(account, {})
+    copy["cold_call"] = (" ".join([*crew.pitch(first), reworded]), copy["cold_call"][1])
+    fake = FakeProvider([all_supported()])
+    monkeypatch.setattr(providers, "_provider_post", fake)
+    drafts = crew.agents.build_drafts(account, copy)
+    crew.ModelChecker(model()).check(drafts, account)
+    asked = [item["line"] for item in json.loads(fake.prompts[0])["lines"] if item["index"].startswith("2.")]
+    assert asked == [reworded]
+    assert all(line.kind == "seller" for line in drafts[2].review.lines)
+
+
+def test_the_writer_knows_what_each_channel_is(monkeypatch):
+    account, _ = fixture_account()
+    fake = FakeProvider([written(account)])
+    monkeypatch.setattr(providers, "_provider_post", fake)
+    crew.ModelWriter(model()).write(account, {})
+    channels = json.loads(fake.prompts[0])["channels"]
+    assert set(channels) == set(CHANNELS) and all(item["purpose"] for item in channels.values())
+    assert "colleague" in channels["handoff"]["purpose"]
+
+
+def test_long_model_draft_is_replaced(monkeypatch):
     account, _ = fixture_account()
     response = written(account)
     response["drafts"]["linkedin"]["body"] = "Hi. " + "word " * 80
     monkeypatch.setattr(providers, "_provider_post", FakeProvider([response, all_supported(), response, all_supported()]))
     drafts, _ = crew.run_crew(account, crew.ModelWriter(model()), crew.ModelChecker(model()))
     linkedin = next(draft for draft in drafts if draft.channel == "linkedin")
-    assert any("length" in issue for issue in linkedin.review.issues)
+    assert linkedin.review.issues == [] and "word word" not in linkedin.body
 
 
 @pytest.mark.parametrize("bad", [{"lines": [{"index": "9.9", "supported": False, "reason": "x"}]}])
@@ -192,7 +251,7 @@ def test_live_campaign_uses_model_crew(client, monkeypatch):
         system = payload["messages"][0]["content"]
         user = json.loads(payload["messages"][1]["content"])
         if system.startswith("You write"):
-            body = {channel: ("Subject: AI agents\n\n" if channel in ("email", "follow_up") else "")
+            body = {channel: ("Subject: AI product launch\n\n" if channel in ("email", "follow_up") else "")
                     + "I saw your AI product launch. Open to a short conversation?" for channel in user["channels"]}
             content = {"drafts": {channel: {"body": text, "evidence_ids": ["E1"]} for channel, text in body.items()}}
         elif "fact-checker" in system:

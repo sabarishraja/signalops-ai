@@ -26,7 +26,7 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **Question or framing:** the line makes no claim.
    - **No source:** nothing backs the line.
 
-   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
+   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. It copies your own sentences about the product instead of rewording them. If a draft still has an unsourced line after its revision, the template for that channel is used. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
 6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
    - **Editing:** the Studio edits each line in place. An edited line loses its label until you save it and the checker reads it again.
    - **A line with no source:** remove it, reword it from a stored quote, or confirm it. A draft with an unsourced line can only be approved after you confirm that exact line, and the draft records what you confirmed.
