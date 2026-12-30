@@ -55,7 +55,7 @@ function accountTable(state, accounts) {
     accounts.map(account => {
       const [tone, note, review] = draftNote(state,account);
       const name = '<span class="sr-only"> ' + html(account.name) + '</span>';
-      return '<tr data-testid="account-row"><td class="cell-name"><a href="' + path('account',account.id) + '">' + html(account.name) + '</a><small>' + html(account.industry || 'Industry unknown') + '</small></td>' +
+      return '<tr data-testid="account-row"><td class="cell-name"><a href="' + path('account',account.id) + '">' + html(account.name) + '</a><small>' + html(account.industry && account.industry !== 'Unknown' ? account.industry : account.domain) + '</small></td>' +
         '<td class="cell-signal">' + html(account.strongest_signal || 'None found') + '</td><td class="cell-fit"><strong>' + html(account.score) + '</strong><span> fit</span></td>' +
         '<td class="cell-drafts"><span class="status ' + tone + '">' + note + '</span></td><td class="cell-action">' +
         (review ? '<button type="button" class="button text" data-action="review-account" data-value="' + html(account.id) + '">Review' + name + '</button>' : '<a class="link" href="' + path('account',account.id) + '">Open' + name + '</a>') + '</td></tr>';

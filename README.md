@@ -4,7 +4,9 @@
 
 **Know what backs every line before you send it.**
 
-**Live demo:** <https://signalops.sabarishraja.com>. The front page explains the idea; the working app is at [/app](https://signalops.sabarishraja.com/app).
+**Site:** <https://signalops.sabarishraja.com>. Company registration is built but not open there yet. A sample workspace with fictional companies is at [/app](https://signalops.sabarishraja.com/app).
+
+**Try it as a company on your own computer:** `python tools/company_trial.py` starts the full service, from registration to approved drafts. Emails appear in the terminal, and it uses no paid provider unless you add `--with-keys`.
 
 SignalOps researches target accounts from public sources, finds buying signals and drafts outreach. Every claim in a draft links back to the page it came from. Nothing is sent automatically: a person reviews, edits and approves each draft.
 
