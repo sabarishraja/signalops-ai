@@ -74,6 +74,30 @@ def test_the_sheet_follows_the_step_being_read_and_rewinds(page, width, height, 
         expect(page.locator("#stage")).to_be_in_viewport(ratio=0.9)
 
 
+@pytest.mark.parametrize("width", [320, 360, 390, 1280])
+def test_nothing_on_the_sheet_is_cut_off_or_covered(page, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    page.emulate_media(reduced_motion="reduce")
+    page.goto("/")
+    for number in range(1, 6):
+        page.evaluate("step => document.getElementById('stage').dataset.step = step", number)
+        page.wait_for_timeout(60)
+        clash = page.evaluate("""() => {
+          const sheet = document.querySelector('.sheet').getBoundingClientRect();
+          const seen = [...document.querySelectorAll('.other, .key, .score, .mail li, .press')].filter(item => {
+            for (let at = item; at.id !== 'stage'; at = at.parentElement) if (getComputedStyle(at).opacity === '0') return false;
+            return true;
+          }).map(item => { const range = document.createRange(); range.selectNodeContents(item); return [item.className || item.textContent.trim(), item.matches('.press') ? item.getBoundingClientRect() : range.getBoundingClientRect()]; });
+          const cut = seen.filter(([, box]) => box.bottom > sheet.bottom || box.right > sheet.right + 1).map(([name]) => 'cut off: ' + name);
+          for (let a = 0; a < seen.length; a++) for (let b = a + 1; b < seen.length; b++) {
+            const one = seen[a][1], two = seen[b][1];
+            if (Math.min(one.bottom, two.bottom) - Math.max(one.top, two.top) > 1) cut.push('overlap: ' + seen[a][0] + ' / ' + seen[b][0]);
+          }
+          return cut;
+        }""")
+        assert clash == [], (width, number, clash)
+
+
 def test_with_reduced_motion_everything_is_there_at_once(page):
     page.emulate_media(reduced_motion="reduce")
     page.goto("/")

@@ -24,6 +24,7 @@ LOG = logging.getLogger("signalops.alerts")
 STATE = "alerts.state"
 BACKUP_SETTINGS = ("BUCKET_NAME", "AWS_ENDPOINT_URL_S3", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "SIGNALOPS_BACKUP_KEY")
 BACKUP_LATE = timedelta(hours=26)
+AWAKE = timedelta(minutes=30)  # A server that slept makes its copy when it wakes. Judge it only after that.
 REMIND = timedelta(days=1)
 RETRY = timedelta(minutes=10)  # After a message that nobody accepted.
 FAILED_EMAILS = 3
@@ -91,6 +92,8 @@ def _backup(store: Store, state: dict[str, Any], time: datetime) -> Reading:
     last = _time(store.state("offsite.last_success"))
     if time - max(since, last or since) <= BACKUP_LATE:
         return False, f"An off-site backup succeeded at {_shown(last)}." if last else "Off-site backups were set up again."
+    if time - (_time(state.get("woke")) or time) < AWAKE:
+        return None, ""
     ago = _shown(last) if last else f"backups were set up on {_shown(since)}"
     return True, f"no off-site backup has succeeded since {ago}. One is due every day. Look for \"offsite\" in the server's log."
 
@@ -127,7 +130,7 @@ def _disk(store: Store, is_open: bool) -> Reading:
 
 # ---- What was said ----------------------------------------------------------------------------------
 
-def _recall(store: Store) -> dict[str, Any]:
+def _recall(store: Store, time: datetime) -> dict[str, Any]:
     key = str(store.path)
     if key not in MEMORY:
         state: Any = None
@@ -136,7 +139,7 @@ def _recall(store: Store) -> dict[str, Any]:
         except (sqlite3.Error, ValueError) as exc:
             LOG.warning("What the alerts last said could not be read (%s).", type(exc).__name__)
         good = isinstance(state, dict) and isinstance(state.get("open", {}), dict)
-        MEMORY[key] = {"backups_since": state.get("backups_since") if good else None, "open": state.get("open", {}) if good else {}}
+        MEMORY[key] = {"woke": time.isoformat(), "backups_since": state.get("backups_since") if good else None, "open": state.get("open", {}) if good else {}}
     return MEMORY[key]
 
 
@@ -193,7 +196,7 @@ def tick(store: Store, people: AccountsConfig, daily_limit: int | None, time: da
     """Look at each condition and say what is due. Never raises: trouble with one never stops the others or the server."""
     try:
         time = time or moment()
-        state = _recall(store)
+        state = _recall(store, time)
         backups = all(os.getenv(name, "").strip() for name in BACKUP_SETTINGS)
         if backups != bool(_time(state["backups_since"])):  # The first copy is due 26 hours after backups are first seen here.
             state["backups_since"] = time.isoformat() if backups else None

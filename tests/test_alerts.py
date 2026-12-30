@@ -194,6 +194,17 @@ def test_a_first_backup_has_26_hours_from_when_backups_were_first_seen(store, sl
                            "Look for \"offsite\" in the server's log."]
 
 
+def test_a_server_that_slept_gets_to_make_its_copy_first(store, slack, monkeypatch):
+    backups_on(monkeypatch)
+    alerts.tick(store, QUIET, None, NOW - 90 * HOUR)
+    store.set_state("offsite.last_success", (NOW - 40 * HOUR).isoformat())
+    alerts.MEMORY.clear()  # It stopped, and somebody's visit starts it.
+    alerts.tick(store, QUIET, None, NOW)
+    assert slack.texts == []
+    alerts.tick(store, QUIET, None, NOW + HOUR)  # Awake for an hour, and still no copy.
+    assert len(slack.texts) == 1
+
+
 def test_backups_that_are_off_or_turned_on_again_do_not_alert(store, slack, monkeypatch):
     store.set_state("offsite.last_success", (NOW - 900 * HOUR).isoformat())
     alerts.tick(store, QUIET, None, NOW)

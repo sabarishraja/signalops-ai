@@ -199,9 +199,10 @@ section:has(> .prose) { padding: 44px 0; }
   .other, .key, .score, .mail, .sign { left: 18px; right: 18px; }
   .sheet .line { font-size: 16px; line-height: 1.4; }
   .o1 { top: 56px; } .key { top: 146px; } .o2 { top: 288px; }
-  .score { top: 184px; gap: 5px; } .mail { top: 140px; } .sign { bottom: 14px; }
+  .score { top: 184px; gap: 5px; } .mail { top: 52px; } .sign { bottom: 14px; }
   .mail li { padding: 6px 0; }
   .sign { gap: 12px; }
+  .stage:is([data-step="4"], [data-step="5"]) .key { opacity: 0; }  /* No room for both: the draft takes the sentence's place. */
   .stage:is([data-step="3"], [data-step="4"], [data-step="5"]) .key { transform: translateY(-92px); }
   .score p { grid-template-columns: 158px minmax(0, 1fr) 40px; }
   .js .steps > li { min-height: 52vh; }
@@ -209,6 +210,10 @@ section:has(> .prose) { padding: 44px 0; }
 @media (max-width: 560px) {
   .wrap { padding: 0 16px; }
   .stage { margin: 0 -16px; padding: 10px 16px; }
+  .sheet .line { font-size: 15px; }
+  .key { top: 150px; } .o2 { top: 300px; }
+  .stage:is([data-step="3"], [data-step="4"], [data-step="5"]) .key { transform: translateY(-96px); }
+  .score p { grid-template-columns: 146px minmax(0, 1fr) 40px; gap: 8px; }
   .draft { padding: 16px 18px 20px; }
   .nav .wrap { padding-top: 8px; }
   .nav nav { gap: 0 18px; }

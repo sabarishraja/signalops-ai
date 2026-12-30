@@ -71,7 +71,7 @@ A merge to `main` goes to staging. A person then promotes that same image to liv
 
 `live` refuses unless staging is ready and runs the latest commit on `main`, and your checkout is that commit. It then wakes live, backs up its database, downloads and checks the copy, deploys, and waits until live is healthy on the new image. The first failure stops the rest. You must always say which mode live gets, because the wrong one would replace the service with the demo.
 
-If the release goes wrong, run the command it printed. It puts back the previous image and mode, not the database. Do it soon: Fly may delete an image that no machine uses. For the same reason, never destroy the `signalops-staging` app while live runs an image built there.
+If the release goes wrong, run the command it printed. It puts back the previous image and mode, not the database. Go back one release only: an older one may not start with today's data. To go further, restore the copy made before that release (`docs/backups.md`). Do it soon: Fly may delete an image that no machine uses. For the same reason, never destroy the `signalops-staging` app while live runs an image built there.
 
 ## Create staging, once
 

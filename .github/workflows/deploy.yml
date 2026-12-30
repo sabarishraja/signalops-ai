@@ -39,7 +39,7 @@ jobs:
         if: steps.token.outputs.present == 'true'
         with:
           python-version: "3.11"
-      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa  # A fixed commit: the next steps hold a token.
         if: steps.token.outputs.present == 'true'
         with:
           version: "0.5.38"  # The version whose output tools/release.py was written against.

@@ -322,7 +322,7 @@ class Store:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         connection.execute("CREATE INDEX IF NOT EXISTS workspaces_by_company ON workspaces(company_id)")
         cls._migrate_workspaces(connection)
-        # Releases from before numbering, version 0, can use this database too.
+        # The release just before numbering can use this database. Older ones cannot read some rows, and never look here.
         connection.execute("INSERT OR IGNORE INTO service_state VALUES (?, '0')", (OLDEST_READER,))
 
     @staticmethod
