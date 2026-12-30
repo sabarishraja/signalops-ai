@@ -358,7 +358,15 @@ Before you share the link, check that `/api/health` returns `ok` and that one li
 
 **To run the service for companies instead of the demo,** follow [docs/going-live.md](docs/going-live.md). It uses `fly.service.toml`, which keeps the machine on so that research is not cut off.
 
-**Deploy on merge (optional):** `.github/workflows/deploy.yml` deploys after CI passes on `main` and then checks `/api/health`. It does nothing until you add a repository secret named `FLY_API_TOKEN`, which you can create with `fly tokens create deploy --app signalops`.
+**Releases:** a merge to `main` deploys to a staging app once CI passes, and a person promotes that same image to live. GitHub Actions and people use the same script:
+
+```bash
+python tools/release.py staging                     # deploy this commit to staging and wait until it is ready
+python tools/release.py live --config fly.toml      # back up live, then promote staging's image as the public demo
+python tools/release.py status                      # what runs where
+```
+
+`--config` has no default: `fly.toml` is the demo and `fly.service.toml` is the service for companies. The workflows need the secrets `FLY_STAGING_TOKEN` and `FLY_LIVE_TOKEN`. [docs/going-live.md](docs/going-live.md#releases) has the one-time setup and how to go back.
 
 ## Back up the database
 
