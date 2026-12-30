@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS company_usage (
     company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, month TEXT NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY(company_id, month)
 );
+CREATE TABLE IF NOT EXISTS service_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS company_details (
     company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, updated_at TEXT NOT NULL, payload TEXT NOT NULL
 );
@@ -236,6 +237,16 @@ class Store:
             result = copy.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
             raise sqlite3.DatabaseError(f"integrity check failed: {result}")
+
+    def state(self, key: str) -> str | None:
+        """What the service remembers about itself between restarts, such as when it last copied a backup elsewhere."""
+        with self.connect() as connection:
+            row = connection.execute("SELECT value FROM service_state WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_state(self, key: str, value: str) -> None:
+        with self.connect(write=True) as connection:
+            connection.execute("INSERT INTO service_state VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
 
     def initialize(self, keep_queued: bool = False) -> None:
         """Create or upgrade the tables, and mark interrupted runs as failed. A server whose runs queue keeps the queue."""
