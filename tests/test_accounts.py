@@ -57,7 +57,7 @@ def test_everything_needs_a_session_on_a_private_server(team):
     assert team.get("/api/health").status_code == 200
     session = team.get("/api/session").json()
     assert session == {"accounts": True, "hosted": False, "signups": "invite", "user": None, "invitations": [],
-                       "operator": False, "suspended": [], "support": ""}
+                       "operator": False, "suspended": [], "support": "", "terms": ""}
 
 
 def test_owner_signs_in_and_owns_the_default_workspace(team):
