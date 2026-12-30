@@ -5,6 +5,7 @@ import os
 import re
 import smtplib
 import ssl
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -12,6 +13,20 @@ from email.message import EmailMessage
 from email.policy import SMTP
 
 LOG = logging.getLogger("signalops.mail")
+
+
+class Outcomes:
+    """How sending goes since the server started, for the operator's alerts. No address and no text."""
+
+    def __init__(self) -> None:
+        self.failed_in_a_row = 0
+        self.sent_any = False
+        self._lock = threading.Lock()
+
+    def note(self, sent: bool) -> None:
+        with self._lock:
+            self.failed_in_a_row = 0 if sent else self.failed_in_a_row + 1
+            self.sent_any = self.sent_any or sent
 
 
 @dataclass(frozen=True)
@@ -22,6 +37,7 @@ class Mailer:
     sender: str
     password: str = field(repr=False, default="")
     console: bool = False  # Localhost only: print the message instead of sending it.
+    outcomes: Outcomes = field(default_factory=Outcomes, repr=False, compare=False)
 
     @classmethod
     def from_env(cls, local: bool) -> "Mailer":
@@ -70,7 +86,9 @@ class Mailer:
                 server.send_message(message)
         except (OSError, smtplib.SMTPException) as exc:
             LOG.error("An email could not be sent (%s).", type(exc).__name__)
+            self.outcomes.note(False)
             return False
+        self.outcomes.note(True)
         return True
 
 

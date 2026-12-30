@@ -1,0 +1,45 @@
+name: Uptime
+
+# Asks the servers from outside whether they answer. A failed job makes GitHub email whoever last changed the schedule.
+# Staging is skipped until the repository variable UPTIME_STAGING is 1.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Ask each server for about two minutes
+        env:
+          UPTIME_STAGING: ${{ vars.UPTIME_STAGING }}
+        run: |
+          # Live is asked for /api/health: the public demo stops when idle, and has to start first.
+          waiting="https://signalops.sabarishraja.com/api/health"
+          if [ "$UPTIME_STAGING" = "1" ]; then
+            waiting="$waiting https://signalops-staging.fly.dev/api/ready"
+          else
+            echo "Staging is skipped: the repository variable UPTIME_STAGING is not 1."
+          fi
+          for attempt in 1 2 3 4 5 6 7; do
+            failed=""
+            for url in $waiting; do
+              # Only 200 counts. A redirect is not an answer from the app.
+              status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$url") || true
+              echo "Attempt $attempt: $url answered ${status:-nothing}"
+              if [ "$status" != "200" ]; then failed="$failed $url"; fi
+            done
+            waiting="$failed"
+            if [ -z "$waiting" ]; then exit 0; fi
+            if [ "$attempt" != "7" ]; then sleep 15; fi
+          done
+          echo "::error::Down for about two minutes:$waiting"
+          exit 1
