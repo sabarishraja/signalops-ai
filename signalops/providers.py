@@ -23,6 +23,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 from pydantic import Field, ValidationError
 
+from . import costs
 from .models import Account, Campaign, CampaignInput, Candidate, Evidence, Record, Scout, SourceKind, SourceVisit, now
 from .store import identifier
 
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 HERE = Path(__file__).resolve().parent
 DEMO_DATE = date(2026, 12, 7)
 MAX_BYTES = 1_500_000
+LONGEST_ANSWER = 4000  # Tokens. Every model call says how long its answer may be, because a long one costs money.
 HTTP_TIMEOUT = 6
 MAX_SOURCES = 3
 MAX_REDIRECTS = 4
@@ -583,10 +585,20 @@ _meter = threading.local()
 def start_meter() -> None:
     """Count this thread's provider calls from here. A stage runs in one thread, so the count is that stage's."""
     _meter.counts = {}
+    _meter.spent = costs.Spent()
 
 
 def read_meter() -> dict[str, int]:
     return dict(getattr(_meter, "counts", {}))
+
+
+def read_spent() -> costs.Spent:
+    """What this thread's calls cost since `start_meter`, for the operator only."""
+    return getattr(_meter, "spent", costs.Spent())
+
+
+def _add_spent(spent: costs.Spent) -> None:
+    _meter.spent = read_spent() + spent
 
 
 def _count(name: str, amount: int = 1) -> None:
@@ -596,12 +608,21 @@ def _count(name: str, amount: int = 1) -> None:
 
 
 def _provider_post(url: str, key: str, payload: dict, service: str, timeout: float = HTTP_TIMEOUT) -> dict:
-    _count("model_calls" if service == "Model provider" else "searches")
+    asks_model = service == "Model provider"
+    _count("model_calls" if asks_model else "searches")
     result = _post_once_more(url, key, payload, service, timeout)
-    used = result.get("usage")
-    tokens = used.get("total_tokens") if isinstance(used, dict) else None
+    found = result.get("usage")
+    used: dict = found if isinstance(found, dict) else {}
+    tokens = used.get("total_tokens")
     if isinstance(tokens, int) and tokens > 0:
         _count("tokens", tokens)
+    if asks_model:
+        sent, received = used.get("prompt_tokens"), used.get("completion_tokens")
+        if not (isinstance(sent, int) and isinstance(received, int) and min(sent, received) >= 0):  # Not said, so assume the most.
+            sent, received = len(json.dumps(payload)) // 3, payload.get("max_tokens", LONGEST_ANSWER)
+        _add_spent(costs.Spent(costs.model_micros(str(payload.get("model", "")), sent, received), model_calls=1))
+    else:
+        _add_spent(costs.Spent(costs.search_micros(), searches=1))
     return result
 
 
@@ -1214,6 +1235,7 @@ class OpenAIClassifier:
             f"{self.base_url}/chat/completions", self.api_key,
             {
                 "model": self.model,
+                "max_tokens": 3000,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": (

@@ -13,11 +13,11 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-from . import alerts, health
+from . import alerts, costs, health
 from .accounts import AccountsConfig
 from .integrations import Vault
 from .mailer import Mailer
-from .public import PublicConfig, allowed_hosts
+from .public import PublicConfig, _flag, allowed_hosts
 
 ROOT = Path(__file__).resolve().parents[1]
 Finding = tuple[str, str]  # "ok", "note" or "problem", and what to say.
@@ -31,6 +31,7 @@ def settings() -> tuple[AccountsConfig | None, list[Finding]]:
     """What the settings alone show."""
     try:
         public, people = PublicConfig.from_env(), AccountsConfig.from_env()
+        costs.check_settings()
     except (RuntimeError, ValueError) as exc:
         return None, [("problem", f"The server will not start: {exc}")]
     if not people.enabled:
@@ -54,10 +55,29 @@ def settings() -> tuple[AccountsConfig | None, list[Finding]]:
                       f"Customers are told to write to {people.support_email}." if people.support_email else
                       "SIGNALOPS_SUPPORT_EMAIL is not set, so customers see no address to write to."))
         found.append(("ok" if people.service_daily else "note", f"All companies together can start {people.service_daily} live runs a day."))
+        found.append(("ok", f"Companies accept version {people.terms.version} of the terms when they register.") if people.terms else
+                     ("note", "SIGNALOPS_TERMS_FILE is not set, so companies register without accepting any terms."))
+        found.append(("note", "Hunter is on. Its terms need written consent for a service like this one.") if _flag("SIGNALOPS_HUNTER") else ("ok", "Hunter is off."))
+    if _set("TAVILY_API_KEY") or _set("OPENAI_API_KEY"):
+        found += money()
     for name, missing in (("TAVILY_API_KEY", "Search is off, so customers must paste page links."),
                           ("OPENAI_API_KEY", "No AI model is set. Drafts use the built-in templates.")):
         found.append(("ok", f"{name} is set. Check that the provider has a spending limit.") if _set(name) else ("note", missing))
     return people, found
+
+
+def money() -> list[Finding]:
+    """Whether the limit in dollars can do its work."""
+    budget, model = costs.monthly_budget(), os.getenv("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
+    if budget is None:
+        found: list[Finding] = [("problem", "SIGNALOPS_MONTHLY_BUDGET is not set, so nothing here limits what search and the model cost.")]
+    elif budget < costs.RESERVE:
+        found = [("problem", f"SIGNALOPS_MONTHLY_BUDGET is under {costs.shown(costs.RESERVE)}, which one live run may cost, so none can start.")]
+    else:
+        found = [("ok", f"Live research stops near {costs.shown(budget)} a month, by our own estimate.")]
+    if _set("OPENAI_API_KEY") and costs.is_guess(model):
+        found.append(("note", f"The price of {model} is not known, so a high one is assumed. Set SIGNALOPS_PRICE_INPUT and SIGNALOPS_PRICE_OUTPUT to dollars for a million tokens."))
+    return found
 
 
 def database(path: Path) -> list[Finding]:

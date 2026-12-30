@@ -93,8 +93,9 @@ class Integrations:
     """Resolves the webhook, HubSpot and Hunter client for a workspace. Clients are cached per saved value, so delivery
     status survives between requests and a change takes effect at once."""
 
-    def __init__(self, store: Store, public: bool) -> None:
+    def __init__(self, store: Store, public: bool, hunter: bool = True) -> None:
         self.store = store
+        self.hunter_allowed = hunter
         self.public = public
         self.vault = None if public else Vault.from_env()
         self.env = {} if public else {
@@ -143,6 +144,8 @@ class Integrations:
             check_public_webhook(url)  # Before the lock: it may resolve DNS.
         if not re.fullmatch(r"[\x21-\x7e]*", (changes.get("hunter_key") or "").strip()):
             raise ValueError("The Hunter key has characters a key cannot have. Copy it again from Hunter.")
+        if (changes.get("hunter_key") or "").strip() and not self.hunter_allowed:
+            raise ValueError("Hunter is not available on this server.")
         with self._save_lock:
             values = self.saved(workspace_id)
             for key in FIELDS:
@@ -166,6 +169,8 @@ class Integrations:
             for key in FIELDS:
                 if key not in result and self.env.get(key):
                     result[key] = (self.env[key], "environment")
+        if not self.hunter_allowed:
+            result.pop("hunter_key", None)  # Saved, and not used.
         return result
 
     # ---- Clients ---------------------------------------------------------------------------
@@ -235,5 +240,5 @@ class Integrations:
                 **({k: v for k, v in hubspot.status().items() if k != "configured"} if hubspot else
                    {"last_status": None, "last_at": None, "last_error": None}),
             },
-            "hunter": {"configured": "hunter_key" in values, "source": values["hunter_key"][1] if "hunter_key" in values else None},
+            "hunter": {"allowed": self.hunter_allowed and not self.public, "configured": "hunter_key" in values, "source": values["hunter_key"][1] if "hunter_key" in values else None},
         }

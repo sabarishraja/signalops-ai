@@ -12,6 +12,8 @@ primary_region = "iad"
   SIGNALOPS_BASE_URL = "https://signalops.sabarishraja.com"
   SIGNALOPS_TRUST_PROXY = "1"
   SIGNALOPS_MAX_CONCURRENT_RUNS = "3"
+  SIGNALOPS_SERVICE_DAILY_RUNS = "20"
+  SIGNALOPS_MONTHLY_BUDGET = "100"  # Dollars for search and AI, by our own estimate. Set limits at the providers too.
   SIGNALOPS_ALLOWED_HOSTS = "signalops.sabarishraja.com,signalops.fly.dev,localhost,127.0.0.1"
   PORT = "8080"
 

@@ -62,6 +62,25 @@ def test_a_new_database_has_the_latest_version(tmp_path):
     assert store.state("schema.oldest_reader") == "0"  # The release from before numbering can use it.
 
 
+def test_a_version_1_database_gains_the_service_tables_and_keeps_its_rows(tmp_path, monkeypatch):
+    path = tmp_path / "live.sqlite3"
+    with monkeypatch.context() as patch:  # The release that is live before this one.
+        patch.setattr(module, "MIGRATIONS", module.MIGRATIONS[:1])
+        patch.setattr(module, "SCHEMA_VERSION", 1)
+        Store(path).initialize()
+        Store(path).create_campaign(CampaignInput(name="Kept"))
+        before = rows(path)
+        assert version(path) == 1 and "spending" not in before
+    Store(path).initialize()
+    after = rows(path)
+    assert version(path) == 2 and {table: after[table] for table in before} == before
+    with monkeypatch.context() as patch:  # And back again.
+        patch.setattr(module, "MIGRATIONS", module.MIGRATIONS[:1])
+        patch.setattr(module, "SCHEMA_VERSION", 1)
+        Store(path).initialize()
+        assert [item.name for item in Store(path).campaigns()] == ["Kept"]
+
+
 @pytest.mark.parametrize("early", [False, True])
 def test_a_database_from_before_numbering_keeps_its_rows(tmp_path, early):
     path = before_numbering(tmp_path / "old.sqlite3", early)
@@ -96,10 +115,11 @@ def test_steps_run_once_and_in_order(tmp_path, monkeypatch):
     store = Store(tmp_path / "live.sqlite3")
     store.initialize()
     ran = []
-    numbered(monkeypatch, (2, lambda connection: ran.append(2)), (3, lambda connection: ran.append(3)))
+    first, second = SCHEMA_VERSION + 1, SCHEMA_VERSION + 2
+    numbered(monkeypatch, (first, lambda connection: ran.append(first)), (second, lambda connection: ran.append(second)))
     store.initialize()
     store.initialize()
-    assert ran == [2, 3] and version(store.path) == 3
+    assert ran == [first, second] and version(store.path) == second
 
 
 def test_a_failed_step_leaves_version_and_data_as_they_were(tmp_path, monkeypatch):
@@ -113,7 +133,7 @@ def test_a_failed_step_leaves_version_and_data_as_they_were(tmp_path, monkeypatc
         raise sqlite3.OperationalError("disk full")
 
     with monkeypatch.context() as patch:
-        numbered(patch, (2, broken))
+        numbered(patch, (SCHEMA_VERSION + 1, broken))
         with pytest.raises(sqlite3.OperationalError):
             Store(path).initialize()
     assert dump(path) == before

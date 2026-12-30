@@ -72,7 +72,8 @@ export const companySizes = ['1-10', '11-50', '51-200', '201-1000', '1001+'].map
 export function companyFacts(details) {
   const rows = [['Industry', details.industry], ['Size', details.size && details.size + ' people'], ['Country', details.country],
     ['Responsible person', details.name || 'Nobody named'], ['Job title', details.job_title],
-    ['Registration confirmed', details.confirmed_at ? when(details.confirmed_at) : 'Not asked at the time']];
+    ['Registration confirmed', details.confirmed_at ? when(details.confirmed_at) : 'Not asked at the time'],
+    ['Terms accepted', details.terms_version && 'Version ' + details.terms_version + ', ' + when(details.terms_accepted_at)]];
   return '<dl class="facts-grid">' + rows.filter(([, value]) => value).map(([name, value]) => '<dt>' + name + '</dt><dd>' + html(value) + '</dd>').join('') + '</dl>';
 }
 

@@ -121,7 +121,7 @@ def test_a_workspace_downloads_whole(client):
     assert "signalops-my-workspace-data.json" in data.headers["content-disposition"]
     body = data.json()
     assert set(body) == {"workspace", "exported_at", "members", "campaigns", "accounts", "runs", "seller_profiles", "watches", "alerts", "feedback", "audit",
-                         "agents", "signal_marks", "contacts", "do_not_contact", "writing_rules", "company_details"}
+                         "agents", "signal_marks", "contacts", "do_not_contact", "writing_rules", "company_details", "terms_accepted"}
     assert body["accounts"][0]["drafts"] and body["runs"][0]["steps"]
 
 

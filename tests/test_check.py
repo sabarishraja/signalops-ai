@@ -46,6 +46,21 @@ def test_each_problem_is_named(ready, monkeypatch, capsys, name, value, says):
     assert says in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("values,code,says", [
+    ({"OPENAI_API_KEY": "k"}, 1, "SIGNALOPS_MONTHLY_BUDGET is not set"),
+    ({"TAVILY_API_KEY": "k", "SIGNALOPS_MONTHLY_BUDGET": "0.5"}, 1, "none can start"),
+    ({"OPENAI_API_KEY": "k", "SIGNALOPS_MONTHLY_BUDGET": "100"}, 0, "stops near $100.00"),
+    ({"OPENAI_API_KEY": "k", "SIGNALOPS_MONTHLY_BUDGET": "100", "OPENAI_MODEL": "new-model"}, 0, "price of new-model is not known"),
+    ({"SIGNALOPS_MONTHLY_BUDGET": "lots"}, 1, "will not start"), ({"SIGNALOPS_HUNTER": "1"}, 0, "written consent"),
+    ({}, 0, "without accepting any terms"), ({"SIGNALOPS_TERMS_FILE": "/no/such/terms.txt"}, 1, "will not start"),
+])
+def test_money_and_terms_are_checked(ready, monkeypatch, capsys, values, code, says):
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    assert check.main([]) == code
+    assert says in capsys.readouterr().out
+
+
 def test_a_refused_login_is_a_problem(ready, monkeypatch, capsys):
     def refuse(self, user, password):
         raise smtplib.SMTPAuthenticationError(535, b"hunter2-secret is wrong")

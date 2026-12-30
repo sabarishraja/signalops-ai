@@ -339,9 +339,9 @@ def test_alerts_run_without_accounts_and_a_slow_webhook_delays_nothing(store, sl
     release, calls, ticks, executed = threading.Event(), [], [], []
     monkeypatch.setattr(monitor, "tick_seconds", lambda: 0.01)
     monkeypatch.setattr(monitor, "tick", lambda workflow: [f"run-{len(ticks)}"] if not ticks.append(1) else [])
-    monkeypatch.setattr(alerts, "tick", lambda *arguments: (calls.append(arguments), release.wait(10)))
+    monkeypatch.setattr(alerts, "tick", lambda *arguments, budget: (calls.append((*arguments, budget)), release.wait(10)))
     monkeypatch.setattr(main, "upkeep", lambda accounts: pytest.fail("accounts are off"))
-    workflow = SimpleNamespace(store=store, daily_limit=7, execute=executed.append)
+    workflow = SimpleNamespace(store=store, daily_limit=7, budget=None, execute=executed.append)
 
     async def watch():
         task = asyncio.create_task(main.watch_loop(workflow, SimpleNamespace(config=QUIET)))
@@ -351,4 +351,4 @@ def test_alerts_run_without_accounts_and_a_slow_webhook_delays_nothing(store, sl
         task.cancel()
 
     asyncio.run(asyncio.wait_for(watch(), 8))
-    assert calls == [(store, QUIET, 7)]
+    assert calls == [(store, QUIET, 7, None)]

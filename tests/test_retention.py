@@ -319,7 +319,7 @@ def test_an_older_database_gains_the_setting(tmp_path):
     Store(path).initialize()
     with sqlite3.connect(path) as connection:
         connection.executescript("ALTER TABLE workspaces DROP COLUMN keep_days; ALTER TABLE workspaces DROP COLUMN retention_at;"
-                                 "DROP TABLE digests; DROP TABLE unsubscribe_links; DROP TABLE first_runs;")
+                                 "DROP TABLE digests; DROP TABLE unsubscribe_links; DROP TABLE first_runs; PRAGMA user_version=0;")
     upgraded = Store(path)
     upgraded.initialize()
     assert upgraded.workspaces()[0].keep_days is None and upgraded.due_digests(datetime.now(UTC).isoformat()) == []

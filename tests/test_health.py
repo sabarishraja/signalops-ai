@@ -137,9 +137,9 @@ def test_the_service_loop_makes_the_off_site_copy_too(monkeypatch):
     from signalops import main
 
     calls = []
-    monkeypatch.setattr(main.operator_alerts, "tick", lambda *values: calls.append("alerts"))
+    monkeypatch.setattr(main.operator_alerts, "tick", lambda *values, **_: calls.append("alerts"))
     monkeypatch.setattr(main.offsite, "tick", lambda store: calls.append("offsite"))
-    main.service_upkeep(SimpleNamespace(store=None, daily_limit=None), SimpleNamespace(config=None))
+    main.service_upkeep(SimpleNamespace(store=None, daily_limit=None, budget=None), SimpleNamespace(config=None))
     assert calls == ["alerts", "offsite"]
 
 

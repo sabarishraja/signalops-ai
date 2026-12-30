@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -27,7 +28,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, offsite, operator_routes, profiles, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
     style_routes, update_routes, updates,
 )
 from .access import (
@@ -110,7 +111,9 @@ async def lifespan(app: FastAPI):
     load_dotenv(ROOT / ".env")
     config = PublicConfig.from_env()
     people = AccountsConfig.from_env()
+    costs.check_settings()
     workflow = load_workflow(config.max_concurrent, keep_queued=people.companies)
+    workflow.budget = costs.monthly_budget()
     app.state.public = config
     app.state.workflow = workflow
     app.state.accounts = Accounts(workflow.store, people)
@@ -119,7 +122,8 @@ async def lifespan(app: FastAPI):
         workflow.max_concurrent = public._number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3)
         workflow.daily_limit = people.service_daily
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
-    integrations = Integrations(workflow.store, config.enabled)
+    # Hunter's terms need its written consent for a service like this one, so companies get it only once the operator says so.
+    integrations = Integrations(workflow.store, config.enabled, hunter=not people.companies or public._flag("SIGNALOPS_HUNTER"))
     app.state.integrations = integrations
     app.state.deliveries = CapacityLimiter(DELIVERIES)
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
@@ -170,7 +174,11 @@ def upkeep(accounts: Accounts) -> None:
 
 def service_upkeep(workflow: Workflow, accounts: Accounts) -> None:
     """What every server needs, with accounts on or off. Nothing here may raise."""
-    operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit)
+    try:
+        measure.flush(workflow.store)
+    except Exception as exc:  # Kept for the next tick. A full disk must not stop the alert about it.
+        logging.getLogger("signalops.measure").error("The measurements could not be saved (%s).", type(exc).__name__)
+    operator_alerts.tick(workflow.store, accounts.config, workflow.daily_limit, budget=workflow.budget)
     offsite.tick(workflow.store)  # Last: an upload can take minutes.
 
 
@@ -255,7 +263,17 @@ async def browser_boundary(request: Request, call_next):
         site = request.headers.get("sec-fetch-site")
         if site == "cross-site" or (origin and urlsplit(origin).netloc.casefold() != expected):
             return JSONResponse({"detail": "Use this application from its own address to change data."}, status_code=403)
-    response = await call_next(request)
+    path, started = request.url.path, time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        measure.count("error")
+        raise
+    if response.status_code >= 500 and path != "/api/ready":  # That one answers 503 to say what the watcher asked.
+        measure.count("error")
+    if request.method == "GET" and not path.startswith("/static/") and path not in ("/api/health", "/api/ready"):
+        busy = request.app.state.workflow.busy
+        measure.observe("page_busy" if busy else "page", (time.perf_counter() - started) * 1000)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Frame-Options"] = "DENY"
@@ -481,6 +499,7 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         raise HTTPException(503, "Building a profile from a website needs a model. Set OPENAI_API_KEY and restart.")
     scope = scope_of(request)
     with paid_action(request, workflow) as charge:
+        providers.start_meter()
         try:
             profile = profiles.generate_profile(payload.website, workflow.model)
         except profiles.NoProducts:
@@ -489,6 +508,9 @@ def generate_seller(payload: SellerRequest, request: Request, workflow: Workflow
         except profiles.ModelUnavailable as exc:
             charge.keep = not workflow.store.count_once_more("model-failed:" + account_key(workflow, scope.workspace_id), FREE_FAILURES)
             raise HTTPException(502, f"The model could not draft a profile ({exc}). Try again in a minute.") from exc
+        finally:
+            with workflow.store.connect(write=True) as connection:
+                workflow.add_spending(connection, scope.workspace_id)
         workflow.store.save_seller_profile(profile, scope.visitor, scope.workspace_id)
     record(request, "profile.created", profile.id, profile.name)
     return profile
@@ -1072,12 +1094,23 @@ def fixture_evidence(evidence_id: str, request: Request, workflow: Workflow = De
     raise HTTPException(404, "Simulated source was not found.")
 
 
+def page(name: str, request: Request, **values: str) -> HTMLResponse:
+    """A public page. Blocks between <!--x--> and <!--/x--> stay where x holds, and are cut elsewhere. `values` are HTML."""
+    people = accounts_config(request)
+    holds = {"service": people.companies, "demo": not people.companies, "private": bool(people.support_email), "public": not people.support_email,
+             "terms": people.terms is not None}
+    text = (WEB / name).read_text(encoding="utf-8")
+    for block, kept in holds.items():
+        text = re.sub(rf"<!--/?{block}-->", "", text) if kept else re.sub(rf"[ \t]*<!--{block}-->.*?<!--/{block}-->\n?", "", text, flags=re.S)
+    for key, value in {"support": escape(people.support_email), **values}.items():
+        text = text.replace("{" + key + "}", value)
+    return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/", include_in_schema=False)
 def home(request: Request) -> HTMLResponse:
     """One page, two offers: registering where companies can, the demo elsewhere. The other one's blocks are cut."""
-    other = "demo" if accounts_config(request).companies else "service"
-    page = (WEB / "home.html").read_text(encoding="utf-8")
-    return HTMLResponse(re.sub(rf"[ \t]*<!--{other}-->.*?<!--/{other}-->\n?", "", page, flags=re.S), headers={"Cache-Control": "no-cache"})
+    return page("home.html", request)
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -1086,13 +1119,21 @@ def favicon() -> FileResponse:
 
 
 @app.get("/security", include_in_schema=False)
-def security_page() -> FileResponse:
-    return FileResponse(WEB / "security.html", headers={"Cache-Control": "no-cache"})
+def security_page(request: Request) -> HTMLResponse:
+    return page("security.html", request)
 
 
 @app.get("/privacy", include_in_schema=False)
-def privacy_page() -> FileResponse:
-    return FileResponse(WEB / "privacy.html", headers={"Cache-Control": "no-cache"})
+def privacy_page(request: Request) -> HTMLResponse:
+    return page("privacy.html", request)
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_page(request: Request) -> HTMLResponse:
+    terms = accounts_config(request).terms
+    if terms is None:
+        raise HTTPException(404, "This site has no terms for companies.")
+    return page("terms.html", request, version=escape(terms.version), terms=terms.body())
 
 
 @app.get("/signin", include_in_schema=False)

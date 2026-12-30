@@ -47,7 +47,7 @@ def session(request: Request, workflow: Workflow = Depends(current)) -> dict:
     return {
         "accounts": config.enabled, "hosted": config_of(request).enabled,  # Integrations and live watches are off.
         "signups": "company" if config.companies else "open" if config.open_signups else "invite",
-        "operator": is_operator(request), "suspended": suspended, "support": config.support_email if who else "", "user": who.user if who else None,
+        "operator": is_operator(request), "suspended": suspended, "terms": config.terms.version if config.terms else "", "support": config.support_email if who else "", "user": who.user if who else None,
         "invitations": [{key: getattr(item, key) for key in ("id", "workspace_name", "role")} for item in waiting],
     }
 
@@ -67,12 +67,13 @@ def register(payload: RegisterInput, request: Request, background_tasks: Backgro
     service = accounts_of(request)
     if not service.config.companies:
         raise HTTPException(404, "Companies cannot register on this server.")
-    if problem := accounts.missing_details(payload):
+    if problem := accounts.missing_details(payload, service.config.terms):
         raise HTTPException(422, problem)
     website = f"https://{normalize_domain(payload.website)}/"
     parse_public_url(website)  # Refuses IP addresses and internal names. Nothing is fetched.
     service.limit_requests(payload.email, visitor_hash(request, config_of(request)))
-    background_tasks.add_task(service.send_registration, payload.model_copy(update={"website": website, "company": " ".join(payload.company.split())}))
+    background_tasks.add_task(service.send_registration, payload.model_copy(update={
+        "website": website, "company": " ".join(payload.company.split()), "terms": payload.terms if service.config.terms else ""}))
     return {"requested": True}
 
 
@@ -260,9 +261,10 @@ def company_details(workspace_id: str, request: Request, workflow: Workflow = De
     with workflow.store.connect() as connection:
         found = workflow.store.company_details(connection, company_id) or CompanyDetails()
         main = workflow.store.main_workspace(connection, company_id)
+        accepted = workflow.store.terms(connection, company_id)
     if who is None or main not in who.roles:  # A side workspace may have the company's own customers in it.
         raise HTTPException(403, "Only people in your company's first workspace can read these details.")
-    return CompanyDetailsAnswer(**found.model_dump(), editable=main == workspace_id and who.roles[workspace_id] == "owner")
+    return CompanyDetailsAnswer(**found.model_dump(), **accepted.model_dump(), editable=main == workspace_id and who.roles[workspace_id] == "owner")
 
 
 @router.put("/api/workspaces/{workspace_id}/company")
@@ -283,7 +285,8 @@ def save_company_details(workspace_id: str, payload: CompanyDetailsInput, reques
         if changed:
             store.write_company_details(connection, company_id, after)
             store.write_event(connection, workspace_id, actor, "workspace.company_changed", workspace_id, ", ".join(changed).capitalize())
-    return CompanyDetailsAnswer(**after.model_dump(), editable=True)
+        accepted = store.terms(connection, company_id)
+    return CompanyDetailsAnswer(**after.model_dump(), **accepted.model_dump(), editable=True)
 
 
 # ---- Feedback on drafts ------------------------------------------------------------------------------
@@ -350,6 +353,7 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
         never = store.suppressions(connection, workspace_id)
         company_id = store.company_of(connection, workspace_id)
         details = store.company_details(connection, company_id) if company_id and store.main_workspace(connection, company_id) == workspace_id else None
+        accepted = store.terms(connection, company_id) if company_id and details else None
     parts = {
         "members": store.members(workspace_id), "campaigns": store.campaigns(workspace_id), "accounts": found,
         "runs": store.runs(within=ids), "seller_profiles": store.seller_profiles(workspace_id),
@@ -357,7 +361,7 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
         "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
         "writing_rules": [store.writing_rules(workspace_id)], "agents": store.scouts(workspace_id), "signal_marks": store.verdicts_in(ids),
         "contacts": [item for account in found for item in store.contacts(account.id)], "do_not_contact": never,
-        "company_details": [details] if details else [],
+        "company_details": [details] if details else [], "terms_accepted": [accepted] if accepted and accepted.terms_version else [],
         "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
     }
     body = {"workspace": workspace.model_dump(), "exported_at": now()} | {

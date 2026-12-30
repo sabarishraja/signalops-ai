@@ -135,7 +135,7 @@ def test_a_registration_keeps_the_company_details(service):
     found = ana.get(details_url(ana)).json()
     assert found.pop("confirmed_at")[:2] == "20"
     assert found == {"industry": "Freight software", "size": "11-50", "country": "Portugal", "name": "Ana Silva", "job_title": "Managing Director",
-                     "person_id": me(ana), "editable": True}
+                     "person_id": me(ana), "editable": True, "terms_version": "", "terms_accepted_at": None}
 
 
 @pytest.mark.parametrize(("change", "says"), [
@@ -169,7 +169,7 @@ def test_a_registration_from_before_the_details_still_completes(service):
     assert ana.post("/api/auth/verify", json={"token": token_in(mail_to(ANA)[-1])}).status_code == 200
     assert home(ana)["name"] == "Acme" and raw_details() == []
     blank = {"industry": "", "size": "", "country": "", "name": "", "job_title": "", "person_id": "", "confirmed_at": None}
-    assert ana.get(details_url(ana)).json() == blank | {"editable": True}
+    assert ana.get(details_url(ana)).json() == blank | {"editable": True, "terms_version": "", "terms_accepted_at": None}
     operator = sign_in(OWNER)
     assert operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["details"] is None
     assert ana.get(f"/api/workspaces/{home(ana)['id']}/download").json()["company_details"] == []

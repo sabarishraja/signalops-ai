@@ -729,6 +729,7 @@ class RegisterInput(EmailInput):
     size: CompanySize | Literal[""] = ""
     country: OneLine = Field(default="", max_length=60)
     job_title: OneLine = Field(default="", max_length=80)
+    terms: OneLine = Field(default="", max_length=40)  # The version they accepted.
     confirmed: bool = False  # "I am allowed to register this company and am responsible for its account."
 
 
@@ -744,7 +745,12 @@ class CompanyDetails(Record):
     confirmed_at: str | None = None  # When the person who registered confirmed that they may.
 
 
-class CompanyDetailsAnswer(CompanyDetails):
+class TermsAccepted(Record):
+    terms_version: str = ""  # "" when the site had no terms at the time.
+    terms_accepted_at: str | None = None
+
+
+class CompanyDetailsAnswer(CompanyDetails, TermsAccepted):
     editable: bool
 
 
@@ -768,6 +774,7 @@ class Company(Record):
     registered_by: str  # An email address, or "" once that person deleted their account.
     run_limit: int
     runs_used: int  # Live runs this calendar month, in all its workspaces.
+    month_cost: float = 0  # Estimated dollars this calendar month.
     people: int
     workspaces: int
     campaigns: int
@@ -781,6 +788,16 @@ class ServiceUse(Record):
 
     runs_today: int  # This UTC day.
     daily_limit: int
+    month_cost: float = 0  # Estimated dollars this UTC month.
+    month_budget: float | None = None  # None when there is no limit.
+
+
+class Measure(Record):
+    """One thing measured over the last seven days. See `signalops/measure.py`."""
+
+    name: str
+    count: int
+    most_within_ms: int | None = None  # 95% took this long or less. None for plain counts, and beyond an hour.
 
 
 class CompanyMember(Record):
@@ -790,7 +807,7 @@ class CompanyMember(Record):
     seen_at: str | None
 
 
-class CompanyDetail(Company):
+class CompanyDetail(Company, TermsAccepted):
     members: list[CompanyMember]
     history: list[AuditEvent]
     domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.

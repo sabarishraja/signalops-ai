@@ -377,6 +377,7 @@
   .check-group {padding:0; border:0; min-width:0}
   .console-total {margin-bottom:16px; color:var(--mute)}
   .console-total strong {color:var(--ink)}
+  .below {margin-top:40px}
   .companies td {height:60px}
   .companies td:first-child a:first-child {font-weight:600}
   .companies small {display:block; color:var(--mute)}
@@ -511,6 +512,8 @@
     .audit td:nth-child(3) {order:3; grid-column:1/-1}
     .people li,.feedback li {flex-wrap:wrap}
     .companies thead {display:none}
+    .facts-grid.health {grid-template-columns:1fr; gap:2px}
+    .facts-grid.health dd {margin-bottom:12px}
     .companies,.companies tbody {display:block}
     .companies tr {display:grid; grid-template-columns:1fr auto; gap:2px 16px; padding:14px 0; border-bottom:1px solid var(--line)}
     .companies td {display:block; height:auto; padding:0; border:0}

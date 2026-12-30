@@ -15,7 +15,8 @@ ANA = "ana@acme.example"
 
 
 def service_settings(base_url):
-    return settings(public=False)(base_url) | {"SIGNALOPS_SIGNUPS": "company", "SIGNALOPS_SUPPORT_EMAIL": "help@signalops.example"}
+    return settings(public=False)(base_url) | {"SIGNALOPS_SIGNUPS": "company", "SIGNALOPS_SUPPORT_EMAIL": "help@signalops.example",
+                                                   "SIGNALOPS_TERMS_FILE": str(Path(__file__).with_name("terms.txt")), "SIGNALOPS_MONTHLY_BUDGET": "100"}
 
 
 @pytest.fixture(scope="module")
@@ -37,6 +38,7 @@ def fill_in(page, email, company, website):
         page.get_by_label(label).fill(value)
     page.get_by_label("Company size").select_option("11-50")
     page.get_by_label("I am allowed to register this company").check()
+    page.get_by_label("I accept the terms").check()
 
 
 def full(page, name):
@@ -123,8 +125,16 @@ def test_the_form_asks_for_everything_and_gives_it_back(page):
     send.click()
     expect(page.get_by_role("alert")).to_have_text("Fill in your industry.")
     page.get_by_label("Industry").fill(FORM["Industry"])
+    terms = page.get_by_label("I accept the terms")
+    terms.uncheck()
+    send.click()
+    expect(terms).to_be_focused()
+    terms.check()
     full(page, "register-form")
     box.focus()
+    for place in (terms, page.get_by_role("link", name="terms", exact=True)):  # The box, then the link in its label.
+        page.keyboard.press("Tab")
+        expect(place).to_be_focused()
     page.keyboard.press("Tab")
     expect(send).to_be_focused()
     page.keyboard.press("Enter")
@@ -195,7 +205,10 @@ def test_the_operator_opens_on_the_companies_and_can_suspend_one(page, site):
     expect(page.get_by_role("heading", name="Companies", exact=True)).to_be_visible()
     row = page.get_by_test_id("company-row").filter(has_text="Acme")
     expect(row).to_contain_text("Researching")
-    expect(page.get_by_test_id("service-use")).to_contain_text("of 100 live runs")
+    expect(page.get_by_test_id("service-use")).to_contain_text("of 20 live runs")
+    expect(page.get_by_test_id("service-cost")).to_contain_text("$0.00 of $100.00")
+    expect(page.get_by_test_id("service-health")).to_contain_text("95% within")
+    full(page, "companies-health")
     screenshot(page, "operator-companies.png")
     page.set_viewport_size({"width": 390, "height": 844})
     no_overflow(page)

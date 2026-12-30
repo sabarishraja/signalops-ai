@@ -15,7 +15,7 @@ from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import health
+from . import costs, health
 from .accounts import AccountsConfig, moment
 from .providers import ProviderError, post_public
 from .store import SERVICE, Store
@@ -110,6 +110,17 @@ def _runs(store: Store, limit: int | None, is_open: bool, time: datetime) -> Rea
                   "SIGNALOPS_SERVICE_DAILY_RUNS sets the limit.")
 
 
+def _budget(store: Store, budget: int | None, is_open: bool, time: datetime) -> Reading:
+    if not budget:
+        return OFF, ""
+    with store.connect() as connection:
+        spent = store.spent(connection, f"{time:%Y-%m}")
+    words = f"live research has cost about {costs.shown(spent)} of {costs.shown(budget)} this month"
+    if spent * 100 < budget * 80:
+        return False, f"{words[0].upper()}{words[1:]}."
+    return True, f"{words}. At the limit it pauses until next month. SIGNALOPS_MONTHLY_BUDGET sets the limit."
+
+
 def _email(people: AccountsConfig) -> Reading:
     if people.mailer is None:
         return OFF, ""
@@ -192,7 +203,7 @@ def _report(store: Store, state: dict[str, Any], name: str, reading: Reading, ch
     _remember(store, state)
 
 
-def tick(store: Store, people: AccountsConfig, daily_limit: int | None, time: datetime | None = None) -> None:
+def tick(store: Store, people: AccountsConfig, daily_limit: int | None, time: datetime | None = None, budget: int | None = None) -> None:
     """Look at each condition and say what is due. Never raises: trouble with one never stops the others or the server."""
     try:
         time = time or moment()
@@ -210,6 +221,7 @@ def tick(store: Store, people: AccountsConfig, daily_limit: int | None, time: da
     checks: dict[str, Callable[[], Reading]] = {
         "disk": lambda: _disk(store, "disk" in state["open"]), "backup": lambda: _backup(store, state, time),
         "runs": lambda: _runs(store, daily_limit, "runs" in state["open"], time), "email": lambda: _email(people),
+        "budget": lambda: _budget(store, budget, "budget" in state["open"], time),
     }
     for name, check in checks.items():
         try:
