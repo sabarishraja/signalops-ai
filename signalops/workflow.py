@@ -434,6 +434,8 @@ class Workflow:
                         kept.visits = account.visits
                         self.store.write_account(connection, kept)
                 raise
+            if account.name == account.domain and campaign.mode == "live":
+                account.name = providers.company_name(account.domain, account.evidence)
             account.findings = []
             account.near_misses = []
             unchanged = before == evidence_fingerprint(account)

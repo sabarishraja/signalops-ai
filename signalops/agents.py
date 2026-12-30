@@ -38,7 +38,7 @@ RULES = {
                                      "developer platform work", "A developer platform can create a place to standardize service onboarding."),
     "microservices": SignalRule("Microservices migration", r"\b(?:migrat\w+|mov\w+|transition\w+)\b.{0,90}\bmicroservices\b", 9,
                                 "microservices migration", "More independent services may increase the complexity of connectivity and policy."),
-    "kubernetes": SignalRule("Kubernetes adoption", r"\b(?:adopt\w+|piloting|roll\w+ out|deploy\w+)\b.{0,55}\bKubernetes\b", 7,
+    "kubernetes": SignalRule("Kubernetes adoption", r"\b(?:adopt\w+|piloting|roll\w+ out|deploy\w+)\b.{0,55}\bKubernetes\b|\b(?:(?:migrated|moved)\b.{0,70}|(?:migrating|moving) (?:our|its|their|all)\b.{0,60})\bto Kubernetes\b", 7,
                              "Kubernetes adoption", "Cluster adoption may change how teams manage service identity and traffic."),
     "multi_cloud": SignalRule("Multi-cloud expansion", r"\b(?:across|support\w+|expand\w+)\b.{0,90}\b(?:multiple cloud providers|multi-cloud)\b", 9,
                               "multi-cloud infrastructure work", "Consistent policies may become harder to enforce across environments."),
@@ -82,6 +82,9 @@ def sentences(text: str) -> list[str]:
 UNDECIDED = re.compile(r"\bmay\b|\b(?i:consider|would(?! like to (?:announce|introduce|share|welcome)\b)|plan(?:s|ned|ning)? (?:to|for)|hop(?:e|es|ing) to|aim(?:s|ing)? to|intend(?:s|ing)? to)\b")
 
 
+YEARS = re.compile(r"(?<![\w$€£.,-])((?:19|20)\d\d)(?![\w,%]|\.\d)")
+
+
 def objection(sentence: str, timing: bool) -> str:
     """Why a sentence that matches a signal still does not count. Empty when it does."""
     hedge = AMBIGUOUS.search(sentence) or UNDECIDED.search(sentence)
@@ -89,6 +92,9 @@ def objection(sentence: str, timing: bool) -> str:
         return f"“{hedge.group()}” makes it a plan, a forecast or something that stopped."
     if timing and ADDRESSED.search(sentence):
         return "It speaks to the reader or about customers, not about the company itself."
+    years = [int(year) for year in YEARS.findall(sentence)] if timing else []
+    if years and max(years) < datetime.now(UTC).year - 1:
+        return f"It is about {max(years)}, too long ago to be a reason to write now."
     return ""
 
 
