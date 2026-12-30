@@ -8,7 +8,7 @@ import { companiesFromCsv } from './csv.js';
 import { bodyOf, chip, needsSource, partsOf, unsourced, withoutPart } from './lines.js';
 import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
-import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, readScout, scoutPage, scoutProblem, trialResult } from './agents.js';
+import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, markResult, readScout, scoutPage, scoutProblem, trialResult } from './agents.js';
 import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
@@ -1192,9 +1192,9 @@ document.addEventListener('submit',event => {
     if (error.textContent) return;
     void mutation(async () => {
       if (event.submitter?.value === 'try') {
-        const trial = await post('/api/scouts/try',scout);
+        const [trial,check] = await Promise.all([post('/api/scouts/try',scout),id ? post(scoutUrl(id) + '/check',scout) : null]);
         const target = document.getElementById('scout-trial');
-        if (target) { target.innerHTML = trialResult(trial); target.scrollIntoView({block:'nearest'}); }
+        if (target) { target.innerHTML = (check ? markResult(check) : '') + trialResult(trial); target.scrollIntoView({block:'nearest'}); }
         return;
       }
       const saved = await api(id ? scoutUrl(id) : '/api/scouts',{method:id ? 'PUT' : 'POST',body:scout});

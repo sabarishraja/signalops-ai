@@ -50,6 +50,8 @@ The **Agents** page shows who works on a campaign: the eight built-in agents, wh
 
 **Marks.** On an account, mark a signal **Right** or **Wrong**. From the next run a wrong signal is left out, until it has a source it had not cited. A mark also has the drafts written again on that run. Marks are counted for the agent that found the signal. They show whether your team agrees with an agent. They are not a measured accuracy, and the evals below don't cover agents you make.
 
+**Check an edit against your marks.** When you edit an agent you made, **Try it on stored pages** also shows what the new phrases do to the signals your team marked: how many right ones they still find, how many wrong ones they leave out, and the same for the saved version. Each mark keeps the sentence it judged, so this works after the page has changed. It is free, checks only the phrases, and doesn't show how the agent does on new pages.
+
 ## Writing rules
 
 The Fact-checker says whether a line is true. Writing rules say whether your company would write it. Each workspace has its own set in **Settings → Writing rules**:

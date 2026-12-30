@@ -338,3 +338,41 @@ def test_a_demo_visitor_reviews_a_copy_of_their_own(public_page):
     expect(page.get_by_text("Every visitor sees this sample")).to_have_count(0)
     page.get_by_role("button", name="Approve and next").click()
     expect(page.get_by_text(re.compile("^Approved: "))).to_be_visible()
+
+
+def test_an_edit_shows_what_it_does_to_past_marks(page):
+    http = page.request
+    made = http.post("/api/scouts", data={"name": "Request routing", "looks_for": "Work on routing model requests.", "topic": "model routing work",
+                                          "phrases": ["routing model requests"], "why_it_matters": "Routing needs a gateway."}).json()
+    campaign, _ = researched(page)
+    http.put(f"/api/campaigns/{campaign['id']}/agents", data={"agents": [made["id"]]})
+    page.goto(f"/app#agents/{made['id']}?edit=1")
+    page.get_by_role("button", name="Try it on stored pages").click()
+    expect(page.get_by_text("Nobody has marked a sentence this agent found.")).to_be_visible()
+
+    run = http.post(f"/api/campaigns/{campaign['id']}/run").json()
+    account = signal = None
+    for _ in range(100):
+        if next(item for item in http.get("/api/runs").json() if item["id"] == run["id"])["status"] not in ("queued", "running"):
+            break
+        page.wait_for_timeout(200)
+    for item in http.get(f"/api/accounts?campaign_id={campaign['id']}").json():
+        account = http.get(f"/api/accounts/{item['id']}").json()
+        signal = next((found for found in account["signals"] if found["agent_id"] == made["id"]), None)
+        if signal:
+            break
+    http.put(f"/api/accounts/{account['id']}/signals/{signal['id']}/verdict", data={"verdict": "right"})
+
+    page.get_by_role("button", name="Try it on stored pages").click()
+    expect(page.get_by_test_id("mark-score")).to_contain_text("it finds 1 of 1 marked right.")
+    expect(page.get_by_test_id("mark-problem")).to_have_count(0)
+    page.get_by_label("Phrases").fill("zeppelin")
+    page.get_by_role("button", name="Try it on stored pages").click()
+    expect(page.get_by_test_id("mark-score")).to_contain_text("it finds 0 of 1 marked right. The saved version finds 1 of 1 marked right.")
+    expect(page.get_by_test_id("mark-problem")).to_contain_text("No phrase matches it. The saved version finds it.")
+    screenshot(page, "agent-marks.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(200)
+    fits(page)
+    page.get_by_test_id("mark-score").scroll_into_view_if_needed()
+    screenshot(page, "agent-marks-phone.png")

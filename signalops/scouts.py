@@ -6,12 +6,12 @@ and every quote, whoever proposed it, must stand word for word in the source.
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from pydantic import Field, ValidationError
 
 from . import agents, providers
-from .models import Evidence, Finding, Record, Scout, ScoutInput
+from .models import Account, Evidence, Finding, JudgedSentence, MarkCheck, MarkResult, Record, Scout, ScoutInput, Signal, Verdict
 from .sources import kind_of
 
 MAX_SCOUTS = 20  # In one workspace.
@@ -143,3 +143,52 @@ def look(scout: Scout, evidence: Sequence[Evidence], model: providers.OpenAIClas
                 found_by="phrase and model" if item.id in phrases and item.id in quotes else "phrase" if item.id in phrases else "model")
         for item in pages if item.id in phrases or item.id in quotes
     ], problem
+
+
+def judged_sentences(account: Account, signal: Signal) -> list[JudgedSentence]:
+    """The sentences a scout's signal rests on, to keep with a person's mark. Empty for built-in signals."""
+    if not signal.agent_id:
+        return []
+    sources = {item.id: item for item in account.evidence}
+    found_by = {item.evidence_id: item.found_by for item in account.findings if item.agent_id == signal.agent_id}
+    return [
+        JudgedSentence(kind=kind_of(source), title=source.title, url=source.url, by_phrase=found_by.get(source.id) != "model",
+                       text=agents.fair_sentence(ground.quote, source.excerpt, signal.timing) or ground.quote)
+        for ground in signal.grounds if (source := sources.get(ground.evidence_id))
+    ]
+
+
+def _missed(scout: ScoutInput, sentence: JudgedSentence) -> str:
+    """Why the scout's phrases do not find a sentence. Empty when they do."""
+    if sentence.kind not in scout.sources:
+        return {"company": "It is on a company page", "news": "It is in the news", "jobs": "It is in a job post"}[sentence.kind] + ", which this agent does not read."
+    accepted, refused = agents.judge(pattern_of(scout.phrases), scout.timing, sentence.text)
+    if accepted:
+        return ""
+    if refused:
+        return refused[0][1]
+    return "No phrase matches it." if sentence.by_phrase else "Only a model found it. No phrase matches it."
+
+
+def check_marks(edited: ScoutInput, saved: Scout, marks: Sequence[Verdict], accounts: Mapping[str, tuple[str, str]]) -> MarkCheck:
+    """What `edited` does with the signals people marked for the saved scout. `accounts`: id to name and domain."""
+    results: list[MarkResult] = []
+    unchecked = 0
+    seen: set[tuple[str, str, tuple[str, ...]]] = set()  # Two campaigns can hold the same page of the same company.
+    for mark in marks:
+        if mark.agent_id != saved.id or mark.account_id not in accounts:
+            continue
+        if not mark.sentences:
+            unchecked += 1
+            continue
+        name, domain = accounts[mark.account_id]
+        key = (domain, mark.verdict, tuple(sorted(item.text for item in mark.sentences)))
+        if key in seen:
+            continue
+        seen.add(key)
+        reasons = [(_missed(edited, item), item) for item in mark.sentences]
+        reason, shown = next((pair for pair in reasons if not pair[0]), reasons[0])  # One found sentence is enough.
+        results.append(MarkResult(
+            account_id=mark.account_id, account=name, verdict=mark.verdict, title=shown.title, url=shown.url, quote=shown.text,
+            finds=not reason, found_before=any(not _missed(saved, item) for item in mark.sentences), reason=reason))
+    return MarkCheck(results=results, unchecked=unchecked)
