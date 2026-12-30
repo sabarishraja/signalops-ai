@@ -147,12 +147,16 @@ def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Ca
 
 
 def upkeep(accounts: Accounts) -> None:
-    """What demo visitors left, data retention, then email updates. The last two handle their own failures."""
+    """What demo visitors left, expired links and registrations, data retention, then email updates."""
     if not accounts.config.public:  # The public demo cleans up by itself, and restores its sample.
         try:
             accounts.store.delete_left_visitors(*public.visitor_cutoffs())
         except Exception as exc:  # Tried again on the next tick.
             logging.getLogger("signalops.public").error("Cleanup failed (%s).", type(exc).__name__)
+    try:
+        accounts.forget_expired()
+    except Exception as exc:  # Tried again on the next tick.
+        logging.getLogger("signalops.accounts").error("Cleanup failed (%s).", type(exc).__name__)
     retention.tick(accounts.store)
     updates.tick(accounts)
 

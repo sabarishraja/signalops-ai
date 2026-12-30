@@ -123,6 +123,11 @@ class Accounts:
             for key, _ in limits:
                 self.store.add_usage(connection, hour, key)
 
+    def forget_expired(self) -> None:
+        """Delete expired links, sessions and unfinished registrations, with the names and addresses in them."""
+        with self.store.connect(write=True) as connection:
+            self.store.purge_expired(connection, moment().isoformat())
+
     def send_link(self, email: str) -> None:
         """Email a sign-in link, if this address may sign in. Runs after the response, so timing reveals nothing."""
         with self.store.connect(write=True) as connection:

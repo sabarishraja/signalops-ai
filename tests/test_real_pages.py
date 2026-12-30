@@ -24,9 +24,15 @@ def test_an_event_from_years_ago_is_no_reason_to_write_now():
 @pytest.mark.parametrize("text", [
     f"Tidewell acquired Fernlight in {YEAR}.", f"Tidewell acquired Fernlight in {YEAR - 1}.",
     f"Founded in 2011, Tidewell acquired Fernlight in {YEAR}.", "Tidewell acquired Fernlight.",
+    "Founded in 2011, Tidewell acquired Fernlight.", "Tidewell, a payments company with 2000 employees, acquired Fernlight.",
+    f"Tidewell, which entered the market in 2015, acquired Fernlight, its {YEAR} priority.", "Tidewell acquired Fernlight in 2000 cities.",
 ])
 def test_a_recent_or_undated_event_still_counts(text):
     assert kinds(text) == ["Acquisition"]
+
+
+def test_a_standard_named_after_its_year_is_not_an_old_event():
+    assert kinds("Tidewell achieved ISO 27001:2022 certification.") == ["Compliance program"]
 
 
 @pytest.mark.parametrize("text", [
@@ -43,6 +49,8 @@ def test_a_finished_or_running_move_to_kubernetes_is_adoption(text):
     "Migrating to Kubernetes is hard for most teams.",
     "Tidewell moved from Kubernetes to plain virtual machines.",
     "Tidewell might have moved its services to Kubernetes.",
+    "She moved from sales to Kubernetes consulting.",
+    "We moved our talk about networking to Kubernetes Day.",
 ])
 def test_advice_and_moves_away_are_not(text):
     assert kinds(text) == []

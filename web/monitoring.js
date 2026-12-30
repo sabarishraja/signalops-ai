@@ -1,5 +1,5 @@
 import { badge, button, count, empty, html, pageHead, panel, shortDay, textButton, when } from './ui.js';
-import { quoteBlock } from './lines.js';
+import { groundOf, quoteBlock } from './lines.js';
 
 const intervalName = hours => ({1:'Hourly',24:'Daily',168:'Weekly'})[hours] ?? 'Every ' + hours + ' hours';
 
@@ -27,7 +27,7 @@ export function alertEntry(alert, state, { full = false } = {}) {
   const records = account ? account.evidence.filter(item => alert.evidence_ids.map(String).includes(String(item.id))) : [];
   return '<article class="change" data-testid="alert"><header><h3><a href="#account/' + encodeURIComponent(alert.account_id) + '">' + html(alert.account_name) + '</a> · ' + html(alert.category) + '</h3>' +
     (full ? '<span class="cluster">' + (alert.read ? '' : badge('review','Unread')) + badge('running',alert.kind === 'new_signal' ? 'New signal' : 'New source') + '</span>' : '') + '</header>' +
-    (records.length ? records.map(item => quoteBlock(account, item)).join('') : '<p>' + html(alert.explanation) + '</p>') +
+    (records.length ? records.map(item => quoteBlock(account, item, { ground: groundOf(account, item, alert.category) })).join('') : '<p>' + html(alert.explanation) + '</p>') +
     (full ? '<p class="fine muted">Found ' + when(alert.created_at) + '</p>' : '') + '</article>';
 }
 

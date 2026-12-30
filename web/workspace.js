@@ -277,7 +277,7 @@ export function signalResults(state) {
   return '<table class="signals" aria-label="Buying signals"><thead><tr><th scope="col">Published</th><th scope="col">Signal</th><th scope="col">What the source says</th><th scope="col">What it may mean</th></tr></thead><tbody>' +
     rows.map(({account,signal,record}) => '<tr data-testid="signal-row"><td><strong>' + shortDay(record.published_at) + '</strong>' + (fresh.has(String(record.id)) ? '<small class="new">New</small>' : '') + '</td>' +
       '<td><strong>' + html(signal.category) + '</strong><br><a class="link plain" href="' + path('account',account.id) + '">' + html(account.name) + '</a></td>' +
-      '<td>“' + quoted(account,record,signal.grounds?.find(item => item.evidence_id === record.id)?.quote) + '”<div class="signal-source">' + sourceButton(account,record) + ' · ' + origin(record,account).replace(' source','') + '</div></td><td>' + html(signal.implication || signal.explanation) + '</td></tr>').join('') + '</tbody></table>';
+      '<td>“' + quoted(record,signal.grounds?.find(item => item.evidence_id === record.id)?.quote) + '”<div class="signal-source">' + sourceButton(account,record) + ' · ' + origin(record,account).replace(' source','') + '</div></td><td>' + html(signal.implication || signal.explanation) + '</td></tr>').join('') + '</tbody></table>';
 }
 
 export function signalsPage(state) {

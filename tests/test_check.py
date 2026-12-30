@@ -67,7 +67,9 @@ def test_what_demo_visitors_left_is_deleted_and_nothing_else(service):
         for item, workspace, at in (("old", "v-gone", "2026-01-01T00:00:00+00:00"), ("new", "v-gone", "2999-01-01T00:00:00+00:00"), ("mine", "default", "2026-01-01T00:00:00+00:00")):
             connection.execute("INSERT INTO campaigns(id, created_at, mode, payload, workspace_id) SELECT ?, ?, mode, payload, ? FROM campaigns WHERE id=?", (item, at, workspace, kept))
         connection.execute("INSERT INTO usage(day, visitor, count) VALUES ('2026-01-01', 'scrambled', 1)")
+        connection.execute("INSERT INTO registrations VALUES ('late', '{}', '2026-01-01T00:00:00+00:00'), ('waiting', '{}', '2999-01-01T00:00:00+00:00')")
     upkeep(app.state.accounts)
     with store.connect() as connection:
+        assert [row[0] for row in connection.execute("SELECT digest FROM registrations")] == ["waiting"]  # Names and addresses go when the link does.
         assert {row[0] for row in connection.execute("SELECT id FROM campaigns")} == {kept, "new", "mine"}
         assert connection.execute("SELECT COUNT(*) FROM usage WHERE visitor='scrambled'").fetchone()[0] == 0
