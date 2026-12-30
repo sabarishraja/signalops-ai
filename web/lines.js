@@ -90,11 +90,24 @@ export function sourceButton(account, record) {
   return '<button type="button" class="source-title" data-action="show-evidence" data-value="' + html(account.id + '~' + record.id) + '">' + html(record.title || 'Source') + '</button>';
 }
 
+const LONG = 360;
+const cutEnd = (text, most) => text.length <= most ? text : text.slice(0, most).replace(/\s+\S*$/, '') + '…';
+const cutStart = (text, most) => text.length <= most ? text : '…' + text.slice(-most).replace(/^\S*\s+/, '');
+
+/** A source's words with the sentence that counts marked. A long page is cut to that sentence; its title opens the whole text. */
+export function quoted(account, record, ground = null) {
+  const text = record.excerpt;
+  const words = ground ?? (account.signals ?? []).flatMap(signal => signal.grounds ?? []).find(item => item.evidence_id === record.id)?.quote;
+  const at = words ? text.indexOf(words) : -1;
+  if (at < 0) return html(cutEnd(text, LONG));
+  const whole = text.length <= LONG;
+  const side = whole ? LONG : Math.max(24, Math.floor((LONG - words.length) / 3));
+  return html(cutStart(text.slice(0, at), side)) + '<mark class="mark-src">' + html(whole ? words : cutEnd(words, LONG)) + '</mark>' + html(cutEnd(text.slice(at + words.length), side));
+}
+
 /** A quote with where it came from. */
 export function quoteBlock(account, record, { fresh = false, ground = null, note = '' } = {}) {
-  const at = ground ? record.excerpt.indexOf(ground) : -1;  // Mark the sentence a signal rests on.
-  const words = at < 0 ? html(record.excerpt) : html(record.excerpt.slice(0, at)) + '<mark class="mark-src">' + html(ground) + '</mark>' + html(record.excerpt.slice(at + ground.length));
-  return '<div class="quote"><p>“' + words + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
+  return '<div class="quote"><p>“' + quoted(account, record, ground) + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
     (fresh ? ' · <strong>New</strong>' : '') + '</span></p>' + (note ? '<p class="quote-source">' + html(note) + '</p>' : '') + '</div>';
 }
 
@@ -111,7 +124,7 @@ function backing(part, kind, { account, seen, confirmed, editing }) {
   if (!record) return say('Source', part.line.note ?? '');
   if (seen.has(record.id)) return sourceButton(account, record) + '<span>Same source as above</span>';
   seen.add(record.id);
-  return '<p class="line-quote">“' + html(record.excerpt) + '”</p>' + sourceButton(account, record) + '<span>' + published(record) + ' · ' + origin(record, account) + '</span>';
+  return '<p class="line-quote">“' + quoted(account, record) + '”</p>' + sourceButton(account, record) + '<span>' + published(record) + ' · ' + origin(record, account) + '</span>';
 }
 
 /** The draft as a table: label, line, and what backs it. `fix` returns the controls for a line with no source. */
