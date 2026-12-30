@@ -1,41 +1,50 @@
-name: Deploy
+name: Deploy to staging
 
-# Deploys the public demo to Fly.io after CI passes on main. It does nothing until the repository has a
-# FLY_API_TOKEN secret (create one with `fly tokens create deploy --app signalops`).
+# After CI passes on main, puts that commit on staging. Live is only ever changed by hand, with the Promote workflow.
+# It does nothing until the repository has a FLY_STAGING_TOKEN secret. See "Releases" in docs/going-live.md.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: deploy
+  group: staging
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  staging:
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
     runs-on: ubuntu-latest
-    env:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    timeout-minutes: 30
     steps:
-      - name: Skip without a Fly token
-        if: env.FLY_API_TOKEN == ''
-        run: echo "No FLY_API_TOKEN secret, so nothing is deployed."
+      - name: Look for the staging token
+        id: token
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_TOKEN }}
+        run: |
+          if [ -n "$FLY_API_TOKEN" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No FLY_STAGING_TOKEN secret, so nothing is deployed."
+          fi
       - uses: actions/checkout@v4
-        if: env.FLY_API_TOKEN != ''
+        if: steps.token.outputs.present == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
-      - uses: superfly/flyctl-actions/setup-flyctl@master
-        if: env.FLY_API_TOKEN != ''
-      - name: Deploy
-        if: env.FLY_API_TOKEN != ''
-        run: flyctl deploy --remote-only
-      - name: Check health
-        if: env.FLY_API_TOKEN != ''
-        run: |
-          for attempt in 1 2 3 4 5 6; do
-            if curl -fsS https://signalops.sabarishraja.com/api/health; then exit 0; fi
-            sleep 10
-          done
-          exit 1
+      - uses: actions/setup-python@v5
+        if: steps.token.outputs.present == 'true'
+        with:
+          python-version: "3.11"
+      - uses: superfly/flyctl-actions/setup-flyctl@bbcd1a56a152a17ba6a0f72011ea586b7364cbaa  # A fixed commit: the next steps hold a token.
+        if: steps.token.outputs.present == 'true'
+        with:
+          version: "0.5.38"  # The version whose output tools/release.py was written against.
+      - name: Deploy and wait until ready
+        if: steps.token.outputs.present == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_TOKEN }}
+        run: python tools/release.py staging

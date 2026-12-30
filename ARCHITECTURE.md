@@ -204,6 +204,10 @@ The process uses short SQLite writes. Each campaign has at most one queued or ru
 - `web/lines.js` is the one place that turns a draft into labelled lines. `partsOf` splits the saved text at its checked lines and keeps the text between them, so `bodyOf` puts an unedited draft back exactly. The Studio edits those parts, and the server labels every line again on save.
 - `GET /api/campaigns/{id}/report` renders `signalops/report.py`: server-side HTML with every stored or model-written value escaped, and links only for real `http(s)` sources. The agency name and logo are added in the browser by `web/report.js` and kept in its local storage. It sits under `/api/` so it is never cached and accepts `?workspace=`.
 - `GET /api/export?format=sequencer` pivots approved drafts to one row per account. Contact fields come from the chosen contact, checked against the do-not-contact list again, and are otherwise empty.
+- **Schema versions:** `store.MIGRATIONS` are numbered steps, each in one transaction, and `PRAGMA user_version` says how far a database got. A release opens a newer database only when that database says it may (`schema.oldest_reader`).
+- **Off-site copies:** `signalops/offsite.py` sends a compressed, encrypted copy to S3-style storage once a day and keeps 30 days. See `docs/backups.md`.
+- **Watching itself:** `/api/health` says the process runs. `/api/ready` also tries the database, the disk and the scheduler. `signalops/alerts.py` tells the operator about a late backup, nearly used up daily runs, failing email and a full disk. `.github/workflows/uptime.yml` asks from outside.
+- **Releases:** `tools/release.py` deploys staging, then promotes that same image to live after a checked backup.
 - `signalops/backup.py` uses SQLite's online backup through `Store.backup`, runs an integrity check, and only then prunes older copies.
 
 ## Contacts

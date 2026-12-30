@@ -12,10 +12,14 @@ def pytest_collection_modifyitems(items):
         items[:] = items[part - 1::parts]
 
 
+# Where backups and alerts go.
+OUTSIDE = ("BUCKET_NAME", "AWS_ENDPOINT_URL_S3", "AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "SIGNALOPS_BACKUP_KEY", "SIGNALOPS_ALERT_WEBHOOK")
+
+
 @pytest.fixture(autouse=True)
 def no_provider_keys(monkeypatch):
-    """No test may reach a paid provider or a real CRM with the developer's keys from .env. Empty values are not refilled."""
-    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY"):
+    """No test may reach a paid provider, a real CRM or the real backups with the values in .env. Empty ones are not refilled."""
+    for key in ("OPENAI_API_KEY", "OPENAI_MODEL", "TAVILY_API_KEY", "HUBSPOT_TOKEN", "HUNTER_API_KEY", *OUTSIDE):
         monkeypatch.setenv(key, "")
 
 
