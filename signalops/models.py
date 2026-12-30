@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Mode = Literal["demo", "live"]
 Channel = Literal["email", "linkedin", "cold_call", "follow_up", "objections", "handoff"]
@@ -354,6 +354,31 @@ class QualityReview(Record):
     suggestions: list[str]
     lines: list[LineCheck] = Field(default_factory=list)
     rounds: int = 1
+
+
+MAX_PHRASES = 40
+
+
+class WritingRules(Record):
+    """How a company wants its messages to read. Empty means no rules."""
+
+    avoid: list[Annotated[str, Field(max_length=60)]] = Field(default_factory=list, max_length=MAX_PHRASES)
+    email_words: int | None = Field(default=None, ge=30, le=125)  # The most words in an email or follow-up.
+    no_exclamation: bool = False
+
+    @field_validator("avoid")
+    @classmethod
+    def once(cls, value: list[str]) -> list[str]:
+        kept: dict[str, str] = {}
+        for phrase in (" ".join(item.split()) for item in value):
+            if phrase:
+                kept.setdefault(phrase.casefold(), phrase)
+        return list(kept.values())
+
+
+class WritingRulesSaved(Record):
+    rules: WritingRules
+    held: int  # Waiting drafts that break a rule now.
 
 
 class AgentMessage(Record):

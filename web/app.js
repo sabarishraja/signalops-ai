@@ -10,6 +10,7 @@ import { currentReview, reviewPage } from './review.js';
 import { activeWorkspace, currentWorkspace, setActiveWorkspace, storeWorkspace, storedWorkspace, workspaceRound, workspaceSwitch, workspacesDialog } from './workspaces.js';
 import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, readScout, scoutPage, scoutProblem, trialResult } from './agents.js';
 import { keepsList } from './contacts.js';
+import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -35,7 +36,7 @@ const state = {
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
   companies: [], companyDetail: null, service: null,  // The operator's console.
   sso: null,  // The company's single sign-on, for an owner.
-  agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null,
+  agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
 
@@ -365,9 +366,9 @@ async function refreshPage() {
       else if (current.id) state.templates = first;
       else [state.agents,state.sources] = [first,second];
     } else if (current.page === 'settings') {
-      const [sso,doNotContact] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null]);
+      const [sso,doNotContact,writingRules] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null,api('/api/writing-rules')]);
       if (token !== navigationVersion) return;
-      Object.assign(state,{ sso, doNotContact });
+      Object.assign(state,{ sso, doNotContact, writingRules });
     } else if (current.page === 'campaigns') {
       const [metrics,agents] = await Promise.all([campaignMetrics(),api('/api/agents')]);
       if (token !== navigationVersion) return;
@@ -1218,6 +1219,14 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify(known ? added.value + ' was already on the list.' : 'Added to do not contact.');
     },event.submitter,document.getElementById('suppress-error'));
+  } else if (form.id === 'writing-rules-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      const { held } = await api('/api/writing-rules',{method:'PUT',body:readWritingRules(form)});
+      await fetchBase();
+      await refreshPage();
+      notify(savedRules(held));
+    },event.submitter,document.getElementById('writing-rules-error'));
   } else if (form.id === 'feedback-form') {
     event.preventDefault();
     const id = form.dataset.draftId;

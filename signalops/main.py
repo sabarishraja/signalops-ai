@@ -26,7 +26,7 @@ from typing_extensions import TypedDict
 
 from . import (
     account_routes, agent_routes, agents, contact_routes, crew, crm, monitor, notify, operator_routes, profiles, public, report, retention, sso_routes,
-    update_routes, updates,
+    style_routes, update_routes, updates,
 )
 from .access import (
     accounts_config, accounts_of, actor_of, allowance, config_of, current, gate, identity, may_create_workspace, paid_action, person, record,
@@ -193,6 +193,7 @@ app.include_router(agent_routes.router)
 app.include_router(update_routes.router)
 app.include_router(sso_routes.router)
 app.include_router(contact_routes.router)
+app.include_router(style_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):
@@ -753,7 +754,9 @@ def revise_draft_in(connection: sqlite3.Connection, draft_id: str, workflow: Wor
         draft.evidence_ids = updated.evidence_ids
     elif operation == "edit" or (operation == "unapprove" and draft.status != "approved"):
         return draft
-    crew.recheck(draft, account)
+    campaign = store.read_campaign(connection, account.campaign_id)
+    repeated = operation == "approve" and draft.status == "approved"  # Approving again asks nothing new of the text.
+    crew.recheck(draft, account, store.read_writing_rules(connection, campaign.workspace_id) if campaign and not repeated else None)
     if operation == "approve":
         if account.research_status != "researched" or draft.review.status != "pass":
             raise HTTPException(409, "Resolve verification issues and complete research before approval. " + " ".join(draft.review.issues))
@@ -777,7 +780,6 @@ def revise_draft_in(connection: sqlite3.Connection, draft_id: str, workflow: Wor
             draft.version += 1
     draft.updated_at = now()
     store.write_draft(connection, draft)
-    campaign = store.read_campaign(connection, account.campaign_id)
     if actor and campaign:  # In the same transaction: an approval is never saved without its record.
         confirmed = len(draft.confirmed_lines)
         store.write_event(

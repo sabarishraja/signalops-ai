@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from . import agents, crew, monitor, providers, scouts
+from . import agents, crew, monitor, providers, scouts, style
 from .models import Account, AgentMessage, Alert, Campaign, Candidate, Run, RunStatus, Scout, SellerProfile, Step, Verdict, now
 from .providers import WORKERS, DemoResearch, LiveResearch, OpenAIClassifier, ProviderError, ResearchProvider
 from .store import SERVICE, Store, identifier
@@ -493,12 +493,13 @@ class Workflow:
             account.personas = agents.recommend_personas(account, self.seller(campaign).products)
             return StageResult(f"{len(account.personas)} role suggestion(s).", {"personas": len(account.personas)}, account)
         if stage == OUTREACH:
+            rules = self.store.writing_rules(campaign.workspace_id)
             writer: crew.Writer = crew.TemplateWriter()
             checker: crew.Checker = crew.RuleChecker()
             # Model agents only where research is real and found something to say; demos stay free, and an
             # account without a recommendation gets the template's "research first" note at no cost.
             if campaign.mode == "live" and self.model and account.recommendations:
-                writer, checker = crew.ModelWriter(self.model), crew.ModelChecker(self.model)
+                writer, checker = crew.ModelWriter(self.model, rules), crew.ModelChecker(self.model)
             basis = drafts_basis(account, self.store.verdicts(account.id))
             if account.drafts and account.drafts_basis in (basis, SAME_SOURCES):
                 account.drafts_basis = basis
@@ -508,7 +509,7 @@ class Workflow:
                     f"Inputs unchanged; kept {len(account.drafts)} reviewed draft(s).",
                     {"drafts": len(account.drafts), "kept": len(account.drafts)}, account, trace=[note],
                 )
-            account.drafts, trace = crew.run_crew(account, writer, checker)
+            account.drafts, trace = crew.run_crew(account, writer, checker, rules=rules)
             account.drafts_basis = basis
             traced, claims = self.coverage(account)
             rounds = max(draft.review.rounds for draft in account.drafts)
@@ -520,13 +521,16 @@ class Workflow:
                 account, trace=trace,
             )
         if stage == QUALITY:
+            rules = self.store.writing_rules(campaign.workspace_id)
             for draft in account.drafts:
-                crew.recheck(draft, account)
+                # A person approved that text under the rules of the time, so a new writing rule does not undo it.
+                crew.recheck(draft, account, None if draft.status == "approved" else rules)
                 # A kept draft can lose its support, for example when a signal is no longer found. Its approval goes with it.
                 loose = {line.text for line in draft.review.lines if line.kind == "unsupported"} - set(draft.confirmed_lines)
                 if draft.status == "approved" and (loose or draft.review.status != "pass"):
                     draft.status, draft.approved_at, draft.approved_by, draft.confirmed_lines = "pending", None, None, []
                     draft.updated_at = now()
+                    style.apply(draft, rules)
             passed = sum(draft.review.status == "pass" for draft in account.drafts)
             traced, claims = self.coverage(account)
             note = AgentMessage(

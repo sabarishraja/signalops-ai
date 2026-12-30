@@ -31,6 +31,8 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **Undo:** an approval can be undone while no webhook or HubSpot is connected. After that it has already left.
    - **No reason to write:** an account with no signal is held as one stop that asks for a better source.
 
+   - **Writing rules:** in **Settings**, list phrases to avoid, set the most words in an email, or turn off exclamation marks. A draft that breaks a rule is held and says why. See [Writing rules](#writing-rules).
+
    There is no bulk approve, on purpose. Then export approved drafts, or print a client report.
 
 Every stage is recorded in an activity timeline. Failed stages can be retried without redoing the ones that finished.
@@ -47,6 +49,16 @@ The **Agents** page shows who works on a campaign: the eight built-in agents, wh
 - **Put it to work.** Choose up to five agents on a campaign. What they find counts towards the score and can be used in drafts, with its source.
 
 **Marks.** On an account, mark a signal **Right** or **Wrong**. From the next run a wrong signal is left out, until it has a source it had not cited. A mark also has the drafts written again on that run. Marks are counted for the agent that found the signal. They show whether your team agrees with an agent. They are not a measured accuracy, and the evals below don't cover agents you make.
+
+## Writing rules
+
+The Fact-checker says whether a line is true. Writing rules say whether your company would write it. Each workspace has its own set in **Settings → Writing rules**:
+
+- **Phrases to avoid,** up to 40. A phrase matches whole words, in any letter case.
+- **Most words in an email or follow-up,** from 30 to 125.
+- **No exclamation marks.**
+
+Rules are checked by code, so the result is the same every time and costs nothing. Saving them checks every waiting draft at once and says how many are held. Reword the line in the Studio to release a draft. Approved drafts stay approved. The AE handoff is an internal note, so it is not checked. With a model connected, the Writer is given the rules and gets its one revision to fix what broke them. A revision that follows the rules but loses a source is not kept.
 
 ## Contacts
 
