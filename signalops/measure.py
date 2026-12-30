@@ -75,9 +75,13 @@ def _most_within(buckets: dict[int, int], total: int) -> int | None:
 
 
 def report(store: "Store", time: datetime | None = None) -> list[Measure]:
-    """The last seven days, today included."""
+    """The last seven days, today included, with what is not saved yet."""
     time = time or datetime.now(UTC)
     found = store.measures(f"{time - timedelta(days=DAYS - 1):%Y-%m-%d}")
+    with _lock:
+        for (name, bucket), number in _waiting.items():
+            buckets = found.setdefault(name, {})
+            buckets[bucket] = buckets.get(bucket, 0) + number
     result = []
     for name in (*TIMED, *COUNTED):
         buckets = found.get(name, {})

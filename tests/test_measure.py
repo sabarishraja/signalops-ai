@@ -61,6 +61,13 @@ def test_seven_days_are_shown_and_old_rows_go(store):
         assert connection.execute("SELECT COUNT(*) FROM measures WHERE name='error'").fetchone()[0] == 3
 
 
+def test_what_is_not_saved_yet_is_shown_too(store):
+    measure.count("error")
+    measure.flush(store, TODAY)
+    measure.count("error")
+    assert shown(store)["error"].count == 2
+
+
 def test_a_failed_save_keeps_the_counts(store, tmp_path):
     measure.count("error")
     with pytest.raises(sqlite3.Error):
@@ -106,7 +113,6 @@ def test_a_write_that_waits_is_measured(store):
     with store.connect(write=True):
         pass
     holder.join()
-    measure.flush(store, TODAY)
     assert shown(store)["write_wait"].count == 2 and shown(store)["write_wait"].most_within_ms >= 250
 
 
@@ -158,7 +164,6 @@ def test_a_run_and_its_wait_are_measured(service, flow):  # noqa: F811
 def test_only_the_operator_sees_it(service, flow):  # noqa: F811
     ana = ready()
     ana.get("/app")
-    measure.flush(flow.store)
     assert ana.get("/api/operator/health").status_code == 403
     assert person().get("/api/operator/health").status_code == 401
     answer = sign_in(OWNER).get("/api/operator/health").json()

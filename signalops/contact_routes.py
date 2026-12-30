@@ -64,6 +64,8 @@ def obstacle(request: Request, account: Account, hunter: Hunter | None) -> tuple
             return 409, "Simulated contacts are only for the sample companies."
     elif is_public(request):
         return 403, "Finding real contacts is off in the public demo. Sample companies have simulated contacts."
+    elif not request.app.state.integrations.hunter_allowed:
+        return 404, "Finding people is not available on this server. Use the LinkedIn searches below."
     elif hunter is None:
         return 404, "Hunter is not connected for this workspace. An owner can add a key in Settings."
     elif account.domain.endswith(".invalid"):

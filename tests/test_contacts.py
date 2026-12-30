@@ -485,10 +485,10 @@ def test_the_key_belongs_to_one_workspace(hunter, client):
     other = make_workspace(client)["id"]
     assert resolve.hunter("default").key == KEY and resolve.hunter(other) is None
     url = f"/api/workspaces/{other}/integrations"
-    assert ok(client.get(url))["hunter"] == {"configured": False, "source": None}
-    assert ok(client.put(url, json={"hunter_key": " theirs "}))["hunter"] == {"configured": True, "source": "workspace"}
+    assert ok(client.get(url))["hunter"] == {"allowed": True, "configured": False, "source": None}
+    assert ok(client.put(url, json={"hunter_key": " theirs "}))["hunter"] == {"allowed": True, "configured": True, "source": "workspace"}
     assert resolve.hunter(other).key == "theirs" and resolve.hunter(other) is resolve.hunter(other)
-    assert resolve.status("default")["hunter"] == {"configured": True, "source": "environment"}
+    assert resolve.status("default")["hunter"] == {"allowed": True, "configured": True, "source": "environment"}
     assert client.put(url, json={"hunter_key": "bad key\u00e9"}).status_code == 422
     assert ok(client.put(url, json={"hunter_key": ""}))["hunter"]["configured"] is False and resolve.hunter(other) is None
     assert [item.summary for item in client.app.state.workflow.store.events(other, area="integrations")] == ["Removed Hunter key", "Saved Hunter key"]

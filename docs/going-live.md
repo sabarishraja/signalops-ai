@@ -28,6 +28,17 @@ fly secrets set --stage --app signalops \
 
 `SIGNALOPS_OWNER_EMAIL` is the operator. Only that address opens the **Companies** console.
 
+### Your terms
+
+Have a lawyer approve them, and name the business that signs. Save them as a text file whose first line is a version, such as `Version: 2027-01`. Lines that start with `# ` become headings and those with `- ` a list. Put the file on the server's volume and name it:
+
+```bash
+MSYS_NO_PATHCONV=1 fly ssh sftp put terms.txt /data/terms.txt --app signalops
+fly secrets set --stage --app signalops SIGNALOPS_TERMS_FILE=/data/terms.txt
+```
+
+The server does not start if it cannot read the file. Companies accept that version when they register. When the text changes, change the version too, and restart.
+
 ## 2. Switch
 
 On an up-to-date `main` with nothing uncommitted:
@@ -52,7 +63,11 @@ From now on, choose `fly.service.toml` at every release. Choosing `fly.toml` bri
 
 ## 4. Add search and a model, when you are ready
 
-Set a spending limit at each provider first. Then set `TAVILY_API_KEY`, and `OPENAI_API_KEY` with `OPENAI_MODEL`. Start with a low `SIGNALOPS_SERVICE_DAILY_RUNS`, such as 20, which caps all companies together.
+Set a spending limit at each provider first. Then set `TAVILY_API_KEY`, and `OPENAI_API_KEY` with `OPENAI_MODEL`.
+
+`fly.service.toml` lets all companies together start 20 live runs a day and spend about $100 a month. Change `SIGNALOPS_SERVICE_DAILY_RUNS` and `SIGNALOPS_MONTHLY_BUDGET` there. For a model other than `gpt-4o-mini`, also set `SIGNALOPS_PRICE_INPUT` and `SIGNALOPS_PRICE_OUTPUT`, or a high price is assumed. After a few days, compare the estimate on **Companies** with the providers' own bills.
+
+Hunter stays off until it agrees in writing. Then set `SIGNALOPS_HUNTER=1`.
 
 ## Going back
 

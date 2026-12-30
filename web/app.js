@@ -354,9 +354,9 @@ async function refreshPage() {
       Object.assign(state,{ sessions, digest });
     } else if (current.page === 'companies') {
       const found = await api('/api/operator/companies' + (current.id ? '/' + encodeURIComponent(current.id) : '')).catch(error => { if (current.id) return null; throw error; });
-      const service = current.id ? state.service : await api('/api/operator/service');
+      const [service,health] = current.id ? [state.service,state.health] : await Promise.all([api('/api/operator/service'),api('/api/operator/health')]);
       if (token !== navigationVersion) return;
-      state.service = service;
+      Object.assign(state,{ service, health });
       if (current.id) state.companyDetail = found; else state.companies = found;
     } else if (current.page === 'agents') {
       const known = current.id && current.id !== 'new';

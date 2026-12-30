@@ -122,7 +122,8 @@ async def lifespan(app: FastAPI):
         workflow.max_concurrent = public._number("SIGNALOPS_MAX_CONCURRENT_RUNS", 3)
         workflow.daily_limit = people.service_daily
     # Visitors must not be able to post into the operator's Slack or CRM, so public mode has no integrations.
-    integrations = Integrations(workflow.store, config.enabled)
+    # Hunter's terms need its written consent for a service like this one, so companies get it only once the operator says so.
+    integrations = Integrations(workflow.store, config.enabled, hunter=not people.companies or public._flag("SIGNALOPS_HUNTER"))
     app.state.integrations = integrations
     app.state.deliveries = CapacityLimiter(DELIVERIES)
     app.state.webhook = integrations.env_webhook  # The environment's defaults, used by the default workspace.
@@ -1093,12 +1094,23 @@ def fixture_evidence(evidence_id: str, request: Request, workflow: Workflow = De
     raise HTTPException(404, "Simulated source was not found.")
 
 
+def page(name: str, request: Request, **values: str) -> HTMLResponse:
+    """A public page. Blocks between <!--x--> and <!--/x--> stay where x holds, and are cut elsewhere. `values` are HTML."""
+    people = accounts_config(request)
+    holds = {"service": people.companies, "demo": not people.companies, "private": bool(people.support_email), "public": not people.support_email,
+             "terms": people.terms is not None}
+    text = (WEB / name).read_text(encoding="utf-8")
+    for block, kept in holds.items():
+        text = re.sub(rf"<!--/?{block}-->", "", text) if kept else re.sub(rf"[ \t]*<!--{block}-->.*?<!--/{block}-->\n?", "", text, flags=re.S)
+    for key, value in {"support": escape(people.support_email), **values}.items():
+        text = text.replace("{" + key + "}", value)
+    return HTMLResponse(text, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/", include_in_schema=False)
 def home(request: Request) -> HTMLResponse:
     """One page, two offers: registering where companies can, the demo elsewhere. The other one's blocks are cut."""
-    other = "demo" if accounts_config(request).companies else "service"
-    page = (WEB / "home.html").read_text(encoding="utf-8")
-    return HTMLResponse(re.sub(rf"[ \t]*<!--{other}-->.*?<!--/{other}-->\n?", "", page, flags=re.S), headers={"Cache-Control": "no-cache"})
+    return page("home.html", request)
 
 
 @app.get("/favicon.ico", include_in_schema=False)
@@ -1107,13 +1119,21 @@ def favicon() -> FileResponse:
 
 
 @app.get("/security", include_in_schema=False)
-def security_page() -> FileResponse:
-    return FileResponse(WEB / "security.html", headers={"Cache-Control": "no-cache"})
+def security_page(request: Request) -> HTMLResponse:
+    return page("security.html", request)
 
 
 @app.get("/privacy", include_in_schema=False)
-def privacy_page() -> FileResponse:
-    return FileResponse(WEB / "privacy.html", headers={"Cache-Control": "no-cache"})
+def privacy_page(request: Request) -> HTMLResponse:
+    return page("privacy.html", request)
+
+
+@app.get("/terms", include_in_schema=False)
+def terms_page(request: Request) -> HTMLResponse:
+    terms = accounts_config(request).terms
+    if terms is None:
+        raise HTTPException(404, "This site has no terms for companies.")
+    return page("terms.html", request, version=escape(terms.version), terms=terms.body())
 
 
 @app.get("/signin", include_in_schema=False)

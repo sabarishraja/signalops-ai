@@ -205,10 +205,14 @@ Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a servi
 
 - **Company details:** owners of the company's first workspace change them in **Settings**, and hand the responsible role to another owner there. Everyone else in that workspace can read them. People invited only to another workspace can't. Deleting the responsible person's account removes their name and job title. Companies that registered before these were asked for can add them.
 - **Limits:** a new company gets `SIGNALOPS_COMPANY_RUNS` live runs a month (25), shared by its workspaces. Closing an account and registering again in the same month with the same website or address does not start a new allowance.
-- **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (100), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
+- **Daily cap:** the whole server starts at most `SIGNALOPS_SERVICE_DAILY_RUNS` live runs each UTC day (20), and `0` pauses live research. The operator sees today's use on **Companies**. A customer who is refused is not charged, and scheduled checks try again within the hour.
+- **Limit in dollars:** each search and model call adds its estimated cost to the month. A live run starts only while the month's total, with $1 kept for every run under way, stays within `SIGNALOPS_MONTHLY_BUDGET`. **Companies** shows the estimate for the server and for each company. It is an estimate, so also set a limit at each provider.
+- **How the service is doing:** **Companies** shows, for the last seven days, how long pages, runs and database writes took, and how many requests or runs failed on our side. Only counts are kept.
+- **Terms:** put your own text in `SIGNALOPS_TERMS_FILE`. It is shown at `/terms`, and a company has to accept that version to register. Its details and the console show which version, and when.
+- **Hunter** is off for companies unless `SIGNALOPS_HUNTER=1`, because its terms ask for written consent first.
 - **Queue:** runs wait for a free slot instead of being refused. A company can have three waiting or running. Waiting runs survive a server restart. Suspending a company cancels its waiting runs and returns them, and its running ones stop at the next stage.
 - **Live research needs sources.** Without `TAVILY_API_KEY`, customers should paste page links: a bare domain finds little.
-- **Not included yet:** billing and terms.
+- **Not included yet:** billing, and asking registered companies to accept new terms.
 
 ### Single sign-on
 
@@ -271,6 +275,9 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `OPENAI_API_KEY` | OpenAI-compatible key for company extraction and signal classification |
 | `OPENAI_MODEL` | Model ID, `gpt-4o-mini` by default when a key is set |
 | `OPENAI_BASE_URL` | OpenAI-compatible base URL, `https://api.openai.com/v1` by default |
+| `SIGNALOPS_MONTHLY_BUDGET` | The most live research may cost in a UTC month, in dollars, by SignalOps's own estimate. No limit by default |
+| `SIGNALOPS_PRICE_INPUT`, `SIGNALOPS_PRICE_OUTPUT` | Your model's price for a million tokens, in dollars. Known for `gpt-4o-mini`, assumed high for others |
+| `SIGNALOPS_PRICE_SEARCH` | Dollars for one search credit, 0.008 by default |
 | `SIGNALOPS_DB` | SQLite file location |
 | `SIGNALOPS_SELLER_DIR` | Folder of extra seller profiles |
 | `SIGNALOPS_WEBHOOK_URL` | HTTPS endpoint that receives approved drafts |
@@ -285,15 +292,17 @@ Copy `.env.example` to `.env`. Every setting is optional.
 | `SIGNALOPS_OWNER_EMAIL` | The first owner. Required unless sign-ups are open |
 | `SIGNALOPS_SIGNUPS` | `invite` (default), `open`, or `company` to [run it as a service](#run-it-as-a-service-for-companies) |
 | `SIGNALOPS_COMPANY_RUNS` | Live runs a month for a new company, 25 by default |
-| `SIGNALOPS_SERVICE_DAILY_RUNS` | Live runs a UTC day for the whole server when companies register, 100 by default. `0` pauses live research |
-| `SIGNALOPS_SUPPORT_EMAIL` | Shown to customers who need more runs, or whose access is suspended |
+| `SIGNALOPS_SERVICE_DAILY_RUNS` | Live runs a UTC day for the whole server when companies register, 20 by default. `0` pauses live research |
+| `SIGNALOPS_SUPPORT_EMAIL` | Where customers write. Shown on `/privacy` and `/security` too, also without accounts. Without it they name GitHub issues |
+| `SIGNALOPS_TERMS_FILE` | With `company`: a text file with the terms to accept. Its first line names the version, such as `Version: 2027-01`; `# ` starts a heading and `- ` a list entry |
+| `SIGNALOPS_HUNTER` | With `company`: set to `1` to let companies connect Hunter |
 | `SIGNALOPS_SMTP_HOST`, `_PORT`, `_USER`, `_PASSWORD`, `_FROM` | Any SMTP service. The port is 587 by default, always with TLS. Host and From are required |
 | `SIGNALOPS_EMAIL_CONSOLE` | Set to `1` on localhost to print emails instead of sending them |
 | `SIGNALOPS_ACCOUNT_DAILY_RUNS` | Live runs a day for each customer when accounts and public mode are both on, 10 by default |
 
 ### Limit what live research spends
 
-**Settings → Live research** shows how many live runs the open workspace has used this month, and lets an owner set the most it may use. A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too, and are skipped once the limit is reached. `0` pauses live research, and sample data is always free. The limit counts runs, not money, so also set a spending limit with each provider.
+**Settings → Live research** shows how many live runs the open workspace has used this month, and lets an owner set the most it may use. A live run is one campaign run, retry, import or profile built from a website. Scheduled checks count too, and are skipped once the limit is reached. `0` pauses live research, and sample data is always free. This limit counts runs, not money. `SIGNALOPS_MONTHLY_BUDGET` limits the money for the whole server. Also set a spending limit with each provider.
 
 ### Send approved drafts to your stack
 

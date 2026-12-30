@@ -99,16 +99,20 @@ function askToRegister(session) {
     field('Job title','name="job_title" required maxlength="80" autocomplete="organization-title"') +
     field('Work email','name="email" type="email" required maxlength="254" autocomplete="email" inputmode="email"') + '</fieldset>' +
     '<label class="confirm"><input type="checkbox" name="confirmed" required> I am allowed to register this company and am responsible for its account.</label>' +
+    (session.terms ? '<label class="confirm"><input type="checkbox" name="terms" required> <span>I accept the <a href="/terms" target="_blank" rel="noopener">terms</a> on behalf of my company.</span></label>' : '') +
     '<p class="form-error" role="alert"></p>' + button('Register', { type: 'submit', style: 'primary' }) + '</form>' +
     '<p class="signin-other">Already registered? <a href="/signin">Sign in</a>. Read how we handle <a href="/privacy">your data</a>.</p>';
   handle(main.querySelector('form'), async fields => {
-    const details = { ...Object.fromEntries([...fields].map(([key, value]) => [key, String(value).trim()])), confirmed: fields.has('confirmed') };
+    const details = { ...Object.fromEntries([...fields].map(([key, value]) => [key, String(value).trim()])), confirmed: fields.has('confirmed'), terms: fields.has('terms') ? session.terms : '' };
     await send('/api/auth/register', details);
     main.innerHTML = '<h1>Check your email</h1><p>We sent a link to <strong>' + html(details.email) + '</strong>. Open it to finish registering. It works once, for 24 hours.</p>' +
       '<p>Nothing after a few minutes? Look in spam, or try again.</p><div>' + button('Change the details') + '</div>';
     main.querySelector('button').addEventListener('click', () => {
       askToRegister(session);
-      for (const [key, value] of Object.entries(details)) main.querySelector('[name="' + key + '"]')[key === 'confirmed' ? 'checked' : 'value'] = value;
+      for (const [key, value] of Object.entries(details)) {
+        const input = main.querySelector('[name="' + key + '"]');
+        if (input?.type === 'checkbox') input.checked = Boolean(value); else if (input) input.value = value;
+      }
     });
     main.focus();
   });

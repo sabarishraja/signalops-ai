@@ -16,7 +16,7 @@ from . import measure
 from .costs import MICROS, Spent
 from .models import (
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyDetails, CompanyMember,
-    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, WritingRules, now,
+    Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, TermsAccepted, User, Watch, Workspace, WritingRules, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -692,7 +692,7 @@ class Store:
     @staticmethod
     def add_registration(connection: sqlite3.Connection, digest: str, payload: RegisterInput, expires_at: str) -> None:
         """Kept beside the sign-in link with the same hash until the link is used."""
-        connection.execute("INSERT INTO registrations VALUES (?, ?, ?)", (digest, payload.model_dump_json(), expires_at))
+        connection.execute("INSERT INTO registrations VALUES (?, ?, ?)", (digest, payload.model_dump_json(exclude=None if payload.terms else {"terms"}), expires_at))
 
     @staticmethod
     def take_registration(connection: sqlite3.Connection, digest: str) -> RegisterInput | None:
@@ -717,6 +717,15 @@ class Store:
         """None for a company that registered before we asked and has not added them."""
         row = connection.execute("SELECT payload FROM company_details WHERE company_id=?", (company_id,)).fetchone()
         return CompanyDetails.model_validate_json(row[0]) if row else None
+
+    @staticmethod
+    def terms(connection: sqlite3.Connection, company_id: str) -> TermsAccepted:
+        row = connection.execute("SELECT version, accepted_at FROM terms_accepted WHERE company_id=?", (company_id,)).fetchone()
+        return TermsAccepted(terms_version=row[0], terms_accepted_at=row[1]) if row else TermsAccepted()
+
+    @staticmethod
+    def write_terms(connection: sqlite3.Connection, company_id: str, version: str, time: str, person_id: str) -> None:
+        connection.execute("INSERT INTO terms_accepted VALUES (?, ?, ?, ?)", (company_id, version, time, person_id))
 
     @staticmethod
     def write_company_details(connection: sqlite3.Connection, company_id: str, details: CompanyDetails) -> None:
@@ -793,8 +802,8 @@ class Store:
                    FROM memberships JOIN users ON users.id=user_id JOIN workspaces ON workspaces.id=workspace_id
                    WHERE company_id=? GROUP BY users.id ORDER BY MIN(memberships.created_at)""", (company_id,)).fetchall()
             first = connection.execute("SELECT id FROM workspaces WHERE company_id=? ORDER BY created_at, rowid LIMIT 1", (company_id,)).fetchone()
-            details = self.company_details(connection, company_id)
-        return CompanyDetail(**found[0].model_dump(), details=details, members=[CompanyMember(**dict(row)) for row in members],
+            details, accepted = self.company_details(connection, company_id), self.terms(connection, company_id)
+        return CompanyDetail(**found[0].model_dump(), **accepted.model_dump(), details=details, members=[CompanyMember(**dict(row)) for row in members],
                              history=self.events(first[0], 50, area="company") if first else [], **self._sso_facts(company_id))
 
     def change_company(self, company_id: str, change: CompanyChange, user_id: str) -> bool:

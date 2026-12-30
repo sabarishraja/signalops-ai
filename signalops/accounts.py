@@ -17,6 +17,7 @@ from .mailer import Mailer, safe_name
 from .models import ApiKeyInput, CompanyDetails, Invitation, NewApiKey, RegisterInput, Role, User, normal_email
 from .public import LimitExceeded, _flag, _number
 from .store import DEFAULT_WORKSPACE, Store
+from .terms import Terms
 
 LINK_LIFETIME = timedelta(minutes=15)
 INVITATION_LIFETIME = timedelta(days=7)
@@ -38,14 +39,16 @@ def digest(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
 
 
-def missing_details(payload: RegisterInput) -> str:
+def missing_details(payload: RegisterInput, terms: Terms | None = None) -> str:
     """What a new registration still has to say, in words for the person. "" when it is complete."""
     asked = (("industry", payload.industry), ("company size", payload.size), ("country", payload.country), ("full name", payload.name),
              ("job title", payload.job_title))
     missing = [name for name, value in asked if not value]
     if missing:
         return f"Fill in your {' and '.join(filter(None, (', '.join(missing[:-1]), missing[-1])))}."
-    return "" if payload.confirmed else "Confirm that you are allowed to register this company and are responsible for its account."
+    if not payload.confirmed:
+        return "Confirm that you are allowed to register this company and are responsible for its account."
+    return "Read and accept the terms. If they changed while you were here, load the page again." if terms and payload.terms != terms.version else ""
 
 
 class Refused(Exception):
@@ -61,7 +64,8 @@ class AccountsConfig:
     companies: bool = False  # Companies register, and owner_email is the operator who runs the service.
     company_runs: int = 25  # Live runs a month a new company starts with.
     service_daily: int = 20  # Live runs a UTC day for all of them together. 0 pauses live research.
-    support_email: str = ""  # Shown to signed-in customers.
+    support_email: str = ""  # Shown to customers, and on the public pages.
+    terms: Terms | None = None  # What a company accepts when it registers.
     daily_runs: int = 10
     public: bool = False
     mailer: Mailer | None = field(default=None, repr=False)
@@ -72,8 +76,13 @@ class AccountsConfig:
 
     @classmethod
     def from_env(cls) -> "AccountsConfig":
+        support = os.getenv("SIGNALOPS_SUPPORT_EMAIL", "").strip()
+        try:
+            support = support and normal_email(support)
+        except ValueError as exc:
+            raise RuntimeError("SIGNALOPS_SUPPORT_EMAIL is not an email address.") from exc
         if not _flag("SIGNALOPS_ACCOUNTS"):
-            return cls(enabled=False)
+            return cls(enabled=False, support_email=support)
         base = os.getenv("SIGNALOPS_BASE_URL", "").strip().rstrip("/")
         parts = urlsplit(base)
         if not parts.hostname:
@@ -99,7 +108,7 @@ class AccountsConfig:
         return cls(enabled=True, base_url=base, owner_email=owner, open_signups=signups == "open",
                    companies=signups == "company", company_runs=_number("SIGNALOPS_COMPANY_RUNS", 25),
                    service_daily=_number("SIGNALOPS_SERVICE_DAILY_RUNS", 20),
-                   support_email=os.getenv("SIGNALOPS_SUPPORT_EMAIL", "").strip(),
+                   support_email=support, terms=Terms.from_env() if signups == "company" else None,
                    daily_runs=_number("SIGNALOPS_ACCOUNT_DAILY_RUNS", 10), public=_flag("SIGNALOPS_PUBLIC"),
                    mailer=Mailer.from_env(local))
 
@@ -225,6 +234,8 @@ class Accounts:
             self.store.write_company_details(connection, company_id, CompanyDetails(
                 industry=payload.industry, size=payload.size, country=payload.country, name=payload.name, job_title=payload.job_title,
                 person_id=user.id, confirmed_at=time))
+        if payload.terms:
+            self.store.write_terms(connection, company_id, payload.terms, time, user.id)
         self.store.carry_suspension(connection, company_id, user.email)
         self.store.carry_allowance(connection, company_id, payload.website, user.email, self.config.company_runs)
         self.store.add_workspace(connection, workspace_id, payload.company, time, company_id)

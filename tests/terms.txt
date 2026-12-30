@@ -1,0 +1,6 @@
+Version: Test 1
+# Test terms
+
+These terms exist only in the tests.
+
+- They bind nobody.

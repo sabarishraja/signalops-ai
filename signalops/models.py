@@ -729,6 +729,7 @@ class RegisterInput(EmailInput):
     size: CompanySize | Literal[""] = ""
     country: OneLine = Field(default="", max_length=60)
     job_title: OneLine = Field(default="", max_length=80)
+    terms: OneLine = Field(default="", max_length=40)  # The version they accepted.
     confirmed: bool = False  # "I am allowed to register this company and am responsible for its account."
 
 
@@ -744,7 +745,12 @@ class CompanyDetails(Record):
     confirmed_at: str | None = None  # When the person who registered confirmed that they may.
 
 
-class CompanyDetailsAnswer(CompanyDetails):
+class TermsAccepted(Record):
+    terms_version: str = ""  # "" when the site had no terms at the time.
+    terms_accepted_at: str | None = None
+
+
+class CompanyDetailsAnswer(CompanyDetails, TermsAccepted):
     editable: bool
 
 
@@ -801,7 +807,7 @@ class CompanyMember(Record):
     seen_at: str | None
 
 
-class CompanyDetail(Company):
+class CompanyDetail(Company, TermsAccepted):
     members: list[CompanyMember]
     history: list[AuditEvent]
     domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.
