@@ -713,10 +713,47 @@ class AuditEvent(Record):
 CompanyStatus = Literal["active", "suspended"]
 
 
+CompanySize = Literal["1-10", "11-50", "51-200", "201-1000", "1001+"]
+OneLine = Annotated[str, AfterValidator(lambda value: " ".join(value.split()))]
+
+
 class RegisterInput(EmailInput):
+    """Also what is stored until the emailed link is used. Everything after the website may be missing there, because the
+    registration can be older than the field. The route asks for all of it: see `accounts.missing_details`."""
+
     company: str = Field(min_length=1, max_length=80)
     website: str = Field(min_length=3, max_length=200)
-    name: str = Field(default="", max_length=80)
+    name: OneLine = Field(default="", max_length=80)
+    industry: OneLine = Field(default="", max_length=80)
+    size: CompanySize | Literal[""] = ""
+    country: OneLine = Field(default="", max_length=60)
+    job_title: OneLine = Field(default="", max_length=80)
+    confirmed: bool = False  # "I am allowed to register this company and am responsible for its account."
+
+
+class CompanyDetails(Record):
+    """What a company says about itself and who is responsible for its account. All empty when it registered before we asked."""
+
+    industry: str = ""
+    size: CompanySize | Literal[""] = ""
+    country: str = ""
+    name: str = ""  # The responsible person's, and their title. Both go when their account is deleted.
+    job_title: str = ""
+    person_id: str = ""  # Whose account that is.
+    confirmed_at: str | None = None  # When the person who registered confirmed that they may.
+
+
+class CompanyDetailsAnswer(CompanyDetails):
+    editable: bool
+
+
+class CompanyDetailsInput(Record):
+    industry: OneLine = Field(min_length=1, max_length=80)
+    size: CompanySize
+    country: OneLine = Field(min_length=1, max_length=60)
+    name: OneLine = Field(min_length=1, max_length=80)
+    job_title: OneLine = Field(min_length=1, max_length=80)
+    person_id: str = Field(min_length=1, max_length=60)
 
 
 class Company(Record):
@@ -758,6 +795,7 @@ class CompanyDetail(Company):
     domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.
     sso_issuer: str = ""
     sso_required: bool = False
+    details: CompanyDetails | None = None  # None when it registered before we asked for them.
 
 
 class CompanyChange(Record):

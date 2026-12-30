@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from signalops.providers import LiveResearch
-from tests.people import OWNER, FakeSMTP, ask, invite, mail_to, person, register, service_env, sign_in, token_in
+from tests.people import DETAILS, OWNER, FakeSMTP, ask, invite, join, mail_to, person, register, service_env, sign_in, token_in
 
 ANA, BO = "ana@acme.example", "bo@beta.example"
 PRODUCT = {
@@ -54,7 +54,7 @@ def test_a_company_registers_and_owns_an_empty_workspace(service):
 
 
 def test_nothing_exists_until_the_link_is_used(service):
-    service.post("/api/auth/register", json={"company": "Ghost", "website": "ghost.example", "name": "", "email": ANA})
+    service.post("/api/auth/register", json=DETAILS | {"company": "Ghost", "website": "ghost.example", "email": ANA})
     assert companies(sign_in(OWNER)) == {}
 
 
@@ -81,7 +81,7 @@ def test_someone_invited_elsewhere_can_still_register_their_own(service):
 
 @pytest.mark.parametrize("change", [{"company": " "}, {"website": "localhost"}, {"website": "http://10.0.0.1/"}, {"email": "ana"}])
 def test_bad_registrations_are_refused(service, change):
-    body = {"company": "Acme", "website": "acme.example", "name": "", "email": ANA} | change
+    body = DETAILS | {"company": "Acme", "website": "acme.example", "email": ANA} | change
     assert service.post("/api/auth/register", json=body).status_code == 422
     assert not FakeSMTP.sent
 
@@ -92,12 +92,12 @@ def test_an_unknown_address_cannot_just_sign_in(service):
 
 
 def test_a_company_name_cannot_put_a_link_in_an_email(service):
-    service.post("/api/auth/register", json={"company": "Win at evil.example/prize", "website": "acme.example", "name": "", "email": ANA})
+    service.post("/api/auth/register", json=DETAILS | {"company": "Win at evil.example/prize", "website": "acme.example", "email": ANA})
     assert "evil.example" not in mail_to(ANA)[-1].get_content() + mail_to(ANA)[-1]["Subject"]
 
 
 def test_registration_is_only_for_the_service(team):
-    assert team.post("/api/auth/register", json={"company": "A", "website": "acme.example", "name": "", "email": ANA}).status_code == 404
+    assert team.post("/api/auth/register", json=DETAILS | {"company": "A", "website": "acme.example", "email": ANA}).status_code == 404
 
 
 def test_the_service_and_the_demo_do_not_mix(monkeypatch, tmp_path):
@@ -106,6 +106,243 @@ def test_the_service_and_the_demo_do_not_mix(monkeypatch, tmp_path):
     service_env(monkeypatch, tmp_path, SIGNALOPS_PUBLIC="1", SIGNALOPS_HASH_SALT="x")
     with pytest.raises(RuntimeError, match="SIGNALOPS_PUBLIC"), TestClient(app):
         pass
+
+
+# ---- The company's details and its responsible person ------------------------------------------------
+
+def details_url(client):
+    return f"/api/workspaces/{home(client)['id']}/company"
+
+
+def me(client):
+    return client.get("/api/session").json()["user"]["id"]
+
+
+def edit(client, **change):
+    return {"industry": "Logistics", "size": "51-200", "country": "Spain", "name": "Ana Maria Silva", "job_title": "CEO", "person_id": me(client)} | change
+
+
+def raw_details():
+    """The table as stored, so a test sees what is really left."""
+    from signalops.main import app
+
+    with app.state.workflow.store.connect() as connection:
+        return [row[0] for row in connection.execute("SELECT payload FROM company_details")]
+
+
+def test_a_registration_keeps_the_company_details(service):
+    ana = register(ANA, industry="  Freight \n software ")
+    found = ana.get(details_url(ana)).json()
+    assert found.pop("confirmed_at")[:2] == "20"
+    assert found == {"industry": "Freight software", "size": "11-50", "country": "Portugal", "name": "Ana Silva", "job_title": "Managing Director",
+                     "person_id": me(ana), "editable": True}
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    ({"confirmed": False}, "Confirm that you are allowed"), ({"industry": " "}, "industry"), ({"size": ""}, "company size"),
+    ({"country": ""}, "country"), ({"name": ""}, "full name"), ({"job_title": ""}, "job title")])
+def test_a_registration_without_a_detail_says_what_is_missing(service, change, says):
+    body = DETAILS | {"company": "Acme", "website": "acme.example", "email": ANA}
+    answer = service.post("/api/auth/register", json=body | change)
+    assert answer.status_code == 422 and says in answer.json()["detail"]
+    left_out = {key: value for key, value in body.items() if key not in change}
+    answer = service.post("/api/auth/register", json=left_out)
+    assert answer.status_code == 422 and says in answer.json()["detail"]
+    assert not FakeSMTP.sent
+
+
+@pytest.mark.parametrize("change", [{"size": "12"}, {"industry": "x" * 81}, {"country": "x" * 61}, {"job_title": "x" * 81}, {"phone": "1"}])
+def test_details_that_do_not_fit_are_refused(service, change):
+    body = DETAILS | {"company": "Acme", "website": "acme.example", "email": ANA} | change
+    assert service.post("/api/auth/register", json=body).status_code == 422
+    assert not FakeSMTP.sent
+
+
+def test_a_registration_from_before_the_details_still_completes(service):
+    from signalops.main import app
+
+    service.post("/api/auth/register", json=DETAILS | {"company": "Acme", "website": "acme.example", "email": ANA})
+    with app.state.workflow.store.connect(write=True) as connection:
+        old = '{"email": "ana@acme.example", "company": "Acme", "website": "https://acme.example/", "name": ""}'
+        connection.execute("UPDATE registrations SET payload=?", (old,))
+    ana = person()
+    assert ana.post("/api/auth/verify", json={"token": token_in(mail_to(ANA)[-1])}).status_code == 200
+    assert home(ana)["name"] == "Acme" and raw_details() == []
+    blank = {"industry": "", "size": "", "country": "", "name": "", "job_title": "", "person_id": "", "confirmed_at": None}
+    assert ana.get(details_url(ana)).json() == blank | {"editable": True}
+    operator = sign_in(OWNER)
+    assert operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["details"] is None
+    assert ana.get(f"/api/workspaces/{home(ana)['id']}/download").json()["company_details"] == []
+    # They can add them now. Nobody ticked the box, so there is still no confirmation.
+    assert ana.put(details_url(ana), json=edit(ana)).json()["confirmed_at"] is None
+    assert ana.get(details_url(ana)).json()["industry"] == "Logistics"
+
+
+def test_an_owner_changes_the_details_and_the_log_names_nobody(service):
+    ana = register(ANA)
+    before = ana.get(details_url(ana)).json()
+    saved = ana.put(details_url(ana), json=edit(ana))
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == before | edit(ana)
+    assert ana.get(details_url(ana)).json() == saved.json()
+    event = ana.get("/api/audit").json()[0]
+    assert (event["action"], event["summary"]) == ("workspace.company_changed", "Industry, size, country, responsible person")
+    ana.put(details_url(ana), json=edit(ana))  # The same again is not a change.
+    ana.put(details_url(ana), json=edit(ana, country="France"))
+    log = [(item["action"], item["summary"]) for item in ana.get("/api/audit").json()]
+    assert log[0] == ("workspace.company_changed", "Country") and log[1][1].startswith("Industry")
+    operator = sign_in(OWNER)
+    assert operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["history"] == []  # Not the operator's change.
+
+
+@pytest.mark.parametrize("change", [{"industry": " "}, {"size": ""}, {"size": "many"}, {"country": ""}, {"name": ""}, {"job_title": ""}, {"person_id": "x"},
+                                    {"confirmed_at": "2020-01-01"}])
+def test_bad_detail_changes_are_refused(service, change):
+    ana = register(ANA)
+    before = raw_details()
+    assert ana.put(details_url(ana), json=edit(ana, **change)).status_code == 422
+    assert raw_details() == before
+
+
+def test_the_responsible_person_is_an_owner_with_an_account(service):
+    ana = register(ANA)
+    bo = join(ana, BO, "member", home(ana)["id"])
+    refused = ana.put(details_url(ana), json=edit(ana, name="Bo", person_id=me(bo)))
+    assert refused.status_code == 422 and "owner" in refused.json()["detail"]
+    ana.patch(f"/api/workspaces/{home(ana)['id']}/members/{me(bo)}", json={"role": "owner"})
+    assert ana.put(details_url(ana), json=edit(ana, name="Bo", person_id=me(bo))).json()["name"] == "Bo"
+
+
+def test_colleagues_read_the_details_but_do_not_change_them(service):
+    ana = register(ANA)
+    main = home(ana)["id"]
+    side = ana.post("/api/workspaces", json={"name": "Client one"}).json()["id"]
+    for email, role, place in (("vi@acme.example", "viewer", main), ("mo@acme.example", "member", main), (BO, "owner", side)):
+        client = join(ana, email, role, place)
+        found = client.get(f"/api/workspaces/{place}/company")
+        assert found.status_code == 200 and found.json()["name"] == "Ana Silva" and found.json()["editable"] is False
+        assert client.put(f"/api/workspaces/{place}/company", json=edit(ana)).status_code == 403
+    assert ana.put(f"/api/workspaces/{side}/company", json=edit(ana)).status_code == 403  # The company is run from its first workspace.
+    key = ana.post(f"/api/workspaces/{main}/keys", json={"name": "n8n", "role": "member"}).json()["key"]
+    assert person().put(f"/api/workspaces/{main}/company", json=edit(ana), headers={"Authorization": "Bearer " + key}).status_code == 403
+    assert ana.get(details_url(ana)).json()["industry"] == "Software"
+
+
+def test_another_company_and_a_stranger_get_nothing(service):
+    ana, bo = register(ANA), register(BO, "Beta", "beta.example")
+    for client, status in ((bo, 404), (sign_in(OWNER), 404), (person(), 401)):
+        assert client.get(details_url(ana)).status_code == status
+        assert client.put(details_url(ana), json=edit(ana)).status_code == status
+    assert ana.get(details_url(ana)).json()["industry"] == "Software"
+
+
+def test_details_are_only_for_the_service(team):
+    owner = sign_in(OWNER)
+    body = {"industry": "A", "size": "1-10", "country": "B", "name": "C", "job_title": "D", "person_id": me(owner)}
+    assert owner.get("/api/workspaces/default/company").status_code == owner.put("/api/workspaces/default/company", json=body).status_code == 404
+
+
+def test_the_public_demo_has_no_company_details(make_client):
+    body = {"industry": "A", "size": "1-10", "country": "B", "name": "C", "job_title": "D", "person_id": "x"}
+    http, _ = make_client(public_mode=True)
+    with http:
+        assert http.get("/api/workspaces/default/company").status_code == http.put("/api/workspaces/default/company", json=body).status_code == 403
+
+
+def test_the_operator_sees_the_details(service):
+    register(ANA)
+    operator = sign_in(OWNER)
+    details = operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["details"]
+    assert (details["industry"], details["size"], details["country"], details["name"], details["job_title"]) == \
+        ("Software", "11-50", "Portugal", "Ana Silva", "Managing Director")
+    assert details["confirmed_at"]
+
+
+def test_the_main_workspace_downloads_with_the_details(service):
+    ana = register(ANA)
+    side = ana.post("/api/workspaces", json={"name": "Client one"}).json()["id"]
+    [found] = ana.get(f"/api/workspaces/{home(ana)['id']}/download").json()["company_details"]
+    assert found["industry"] == "Software" and found["name"] == "Ana Silva"
+    assert ana.get(f"/api/workspaces/{side}/download").json()["company_details"] == []
+
+
+# ---- Deleting the responsible person ------------------------------------------------------------------
+
+def delete_account(client, email):
+    assert client.request("DELETE", "/api/me", json={"email": email}).status_code == 204
+
+
+def nobody(client):
+    found = client.get(details_url(client)).json()
+    assert (found["name"], found["job_title"], found["person_id"]) == ("", "", "")
+    assert "Ana" not in "".join(raw_details()) and "Director" not in "".join(raw_details())
+    return found
+
+
+def test_deleting_the_responsible_person_removes_their_name_and_title(service):
+    ana = register(ANA)
+    bo = join(ana, BO, "owner", home(ana)["id"])
+    delete_account(ana, ANA)
+    left = nobody(bo)
+    assert left["industry"] == "Software" and left["confirmed_at"]
+    operator = sign_in(OWNER)
+    assert operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["details"]["name"] == ""
+
+
+def test_someone_who_left_the_company_first_is_removed_too(service):
+    ana = register(ANA)
+    main = home(ana)["id"]
+    bo = join(ana, BO, "owner", main)
+    assert ana.delete(f"/api/workspaces/{main}/members/{me(ana)}").status_code == 204
+    assert bo.get(details_url(bo)).json()["name"] == "Ana Silva"
+    delete_account(ana, ANA)
+    nobody(bo)
+
+
+def test_only_the_named_person_is_removed(service):
+    ana = register(ANA)
+    bo = join(ana, BO, "owner", home(ana)["id"])
+    url = details_url(ana)
+    ana.put(url, json=edit(ana, name="Bo Berg", job_title="COO", person_id=me(bo)))
+    delete_account(ana, ANA)  # She registered the company, but someone else is responsible now.
+    assert bo.get(url).json()["name"] == "Bo Berg"
+
+
+def test_closing_a_company_deletes_its_details(service):
+    ana = register(ANA)
+    ana.post("/api/workspaces", json={"name": "Client one"})
+    register(BO, "Beta", "beta.example", name="Bo Berg")
+    delete_account(ana, ANA)
+    assert ["Bo Berg" in item for item in raw_details()] == [True]
+
+
+def test_deleting_a_side_workspace_keeps_the_details(service):
+    ana = register(ANA)
+    side = ana.post("/api/workspaces", json={"name": "Client one"}).json()["id"]
+    assert ana.delete("/api/workspaces/" + side).status_code == 204
+    assert ana.get(details_url(ana)).json()["name"] == "Ana Silva"
+
+
+def test_a_registration_still_waiting_goes_with_the_account(service):
+    from signalops.main import app
+
+    ana = register(ANA)
+    ana.post("/api/auth/register", json=DETAILS | {"company": "Second", "website": "second.example", "email": ANA})
+    delete_account(ana, ANA)
+    with app.state.workflow.store.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM registrations").fetchone()[0] == 0
+
+
+def test_an_account_deleted_by_the_previous_release_is_cleared_at_startup(service):
+    from signalops.main import app
+
+    store = app.state.workflow.store
+    ana = register(ANA)
+    bo = join(ana, BO, "owner", home(ana)["id"])
+    with store.connect(write=True) as connection:
+        connection.execute("DELETE FROM users WHERE email=?", (ANA,))
+    store.initialize(keep_queued=True)
+    nobody(bo)
 
 
 # ---- Isolation -----------------------------------------------------------------------------------

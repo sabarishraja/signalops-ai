@@ -387,6 +387,14 @@
   .signin main > p {color:var(--mute)}
   .signin main strong {color:var(--ink); overflow-wrap:anywhere}
   .signin form {margin-top:10px}
+  .group {display:grid; gap:14px; align-content:start; border:0; min-width:0}
+  .group legend {float:left; width:100%; padding:0; font-size:18px; font-weight:700}
+  .groups {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px 48px}
+  .groups legend {font-size:15px}
+  .split + .panel {margin-top:40px}
+  .signin .group + .group {margin-top:10px; padding-top:22px; border-top:1px solid var(--line)}
+  .signin .confirm {align-items:flex-start; margin-block:6px; font-size:15px}
+  .signin .confirm input {margin-top:1px}
   .signin .signin-other {margin-top:10px; padding-top:18px; border-top:1px solid var(--line); font-size:15px}
 
   .run-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px}
@@ -534,7 +542,7 @@
     .signals td + td {margin-top:4px}
     .new {display:inline; margin-left:8px}
     .fact-row {grid-template-columns:minmax(0,1fr); gap:10px}
-    .form-grid,.choices > div {grid-template-columns:minmax(0,1fr)}
+    .form-grid,.choices > div,.groups {grid-template-columns:minmax(0,1fr)}
     .field-foot {align-items:flex-start}
     .progress {grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:10px}
     .campaign-actions .button {flex:1 1 auto}

@@ -15,8 +15,8 @@ from .access import (
 from .accounts import Refused
 from .export import csv_value, slug
 from .models import (
-    ApiKey, ApiKeyInput, AuditEvent, Draft, EmailInput, Feedback, Invitation, InvitationInput, Member, NameInput, NewApiKey, RegisterInput, RoleInput,
-    SessionInfo, TokenInput, User, Workspace, now,
+    ApiKey, ApiKeyInput, AuditEvent, CompanyDetails, CompanyDetailsAnswer, CompanyDetailsInput, Draft, EmailInput, Feedback, Invitation, InvitationInput,
+    Member, NameInput, NewApiKey, RegisterInput, Role, RoleInput, SessionInfo, TokenInput, User, Workspace, now,
 )
 from .providers import normalize_domain, parse_public_url
 from .public import visitor_hash
@@ -67,6 +67,8 @@ def register(payload: RegisterInput, request: Request, background_tasks: Backgro
     service = accounts_of(request)
     if not service.config.companies:
         raise HTTPException(404, "Companies cannot register on this server.")
+    if problem := accounts.missing_details(payload):
+        raise HTTPException(422, problem)
     website = f"https://{normalize_domain(payload.website)}/"
     parse_public_url(website)  # Refuses IP addresses and internal names. Nothing is fetched.
     service.limit_requests(payload.email, visitor_hash(request, config_of(request)))
@@ -241,6 +243,47 @@ def revoke_key(workspace_id: str, key_id: str, request: Request, workflow: Workf
     return Response(status_code=204)
 
 
+# ---- The company's details -----------------------------------------------------------------------------
+
+def company_in(request: Request, workspace_id: str, role: Role | None = None) -> str:
+    """The registered company a workspace belongs to, for someone in that workspace."""
+    require_role(request, workspace_id, role)
+    company_id = current(request).store.workspace_company(workspace_id) if accounts_config(request).companies else None
+    if company_id is None:
+        raise HTTPException(404, "This workspace does not belong to a registered company.")
+    return company_id
+
+
+@router.get("/api/workspaces/{workspace_id}/company")
+def company_details(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> CompanyDetailsAnswer:
+    company_id, who = company_in(request, workspace_id), identity(request)
+    with workflow.store.connect() as connection:
+        found = workflow.store.company_details(connection, company_id) or CompanyDetails()
+        main = workflow.store.main_workspace(connection, company_id) == workspace_id
+    return CompanyDetailsAnswer(**found.model_dump(), editable=bool(main and who and who.roles[workspace_id] == "owner"))
+
+
+@router.put("/api/workspaces/{workspace_id}/company")
+def save_company_details(workspace_id: str, payload: CompanyDetailsInput, request: Request, workflow: Workflow = Depends(current)) -> CompanyDetailsAnswer:
+    """Only from the company's first workspace, whose owners own the company. The log says what changed, never the values."""
+    company_id, store, actor = company_in(request, workspace_id, "owner"), workflow.store, actor_of(request)
+    assert actor
+    with store.connect(write=True) as connection:
+        if store.main_workspace(connection, company_id) != workspace_id:
+            raise HTTPException(403, "Only an owner of your company's first workspace can change these details.")
+        if payload.person_id not in {item.user_id for item in store.members(workspace_id, connection) if item.role == "owner"}:
+            raise HTTPException(422, "Choose an owner of this workspace as the responsible person. You can make someone an owner on the Team page.")
+        before = store.company_details(connection, company_id) or CompanyDetails()
+        after = before.model_copy(update=payload.model_dump())
+        changed = [name for name in ("industry", "size", "country") if getattr(before, name) != getattr(after, name)]
+        if (before.person_id, before.name, before.job_title) != (after.person_id, after.name, after.job_title):
+            changed.append("responsible person")
+        if changed:
+            store.write_company_details(connection, company_id, after)
+            store.write_event(connection, workspace_id, actor, "workspace.company_changed", workspace_id, ", ".join(changed).capitalize())
+    return CompanyDetailsAnswer(**after.model_dump(), editable=True)
+
+
 # ---- Feedback on drafts ------------------------------------------------------------------------------
 
 def draft_label(workflow: Workflow, draft: Draft) -> str:
@@ -303,6 +346,8 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
     record(request, "export.downloaded", workspace_id, "All workspace data", workspace_id)
     with store.connect() as connection:
         never = store.suppressions(connection, workspace_id)
+        company_id = store.company_of(connection, workspace_id)
+        details = store.company_details(connection, company_id) if company_id and store.main_workspace(connection, company_id) == workspace_id else None
     parts = {
         "members": store.members(workspace_id), "campaigns": store.campaigns(workspace_id), "accounts": found,
         "runs": store.runs(within=ids), "seller_profiles": store.seller_profiles(workspace_id),
@@ -310,6 +355,7 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
         "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
         "writing_rules": [store.writing_rules(workspace_id)], "agents": store.scouts(workspace_id), "signal_marks": store.verdicts_in(ids),
         "contacts": [item for account in found for item in store.contacts(account.id)], "do_not_contact": never,
+        "company_details": [details] if details else [],
         "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
     }
     body = {"workspace": workspace.model_dump(), "exported_at": now()} | {
