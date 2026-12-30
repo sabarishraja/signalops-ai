@@ -38,7 +38,7 @@ const span = ms => ms < 1000 ? ms + ' ms' : ms < 60000 ? ms / 1000 + ' s' : ms <
 /** The last seven days. The numbers decide when the architecture has to change: see the enterprise plan. */
 function healthPanel(health) {
   if (!health) return '';
-  return panel('How the service is doing','<div class="panel-body" data-testid="service-health"><dl class="facts-grid">' + health.map(item => {
+  return panel('How the service is doing','<div class="panel-body stack" data-testid="service-health"><dl class="facts-grid health">' + health.map(item => {
     const [title,one,many] = measured[item.name];
     const value = !one ? String(item.count) : !item.count ? 'Nothing measured' : (item.most_within_ms === null ? 'More than 5% took over an hour' : '95% within ' + span(item.most_within_ms)) + ', of ' + count(item.count,one,many);
     return '<dt>' + title + '</dt><dd>' + value + '</dd>';
@@ -50,12 +50,12 @@ export function companiesPage(state) {
   const today = service && '<p class="console-total" data-testid="service-use">Today: <strong>' + service.runs_today + ' of ' + service.daily_limit + '</strong> live runs on the whole server. ' +
     (service.daily_limit === 0 ? 'Live research is paused.' : service.runs_today >= service.daily_limit ? 'New ones wait until 00:00 UTC.' : 'Starts again at 00:00 UTC.') + '</p>';
   const head = pageHead('Companies','Everyone who registered for SignalOps. You see their account and use, never their work.') + (today ? today + money(service) : '');
-  if (!companies.length) return head + empty('No company has registered yet','You get an email when the first one does.','<a class="button secondary" href="/register">See the registration page</a>') + healthPanel(state.health);
+  if (!companies.length) return head + empty('No company has registered yet','You get an email when the first one does.','<a class="button secondary" href="/register">See the registration page</a>') + '<div class="below">' + healthPanel(state.health) + '</div>';
   const runs = companies.reduce((total,item) => total + item.runs_used,0);
   return head + '<p class="console-total"><strong>' + count(companies.length,'company','companies') + '</strong> · ' + companies.filter(item => item.stage === 'researching').length + ' researching · ' + count(runs,'live run') + ' this month</p>' +
     '<table class="companies"><thead><tr><th scope="col">Company</th><th scope="col">Progress</th><th scope="col">People</th><th scope="col">Live runs</th><th scope="col">Last active</th><th scope="col">Status</th></tr></thead><tbody>' +
     companies.map(item => '<tr data-testid="company-row"><td><a href="#companies/' + encodeURIComponent(item.id) + '">' + html(item.name) + '</a><small>' + site(item) + '</small></td><td>' + stages[item.stage] + '</td>' +
-      '<td data-label="People">' + item.people + '</td><td data-label="Live runs">' + usage(item) + '</td><td data-label="Last active">' + shortDay(item.active_at) + '</td><td>' + status(item) + '</td></tr>').join('') + '</tbody></table>' + '<div class="section-space">' + healthPanel(state.health) + '</div>';
+      '<td data-label="People">' + item.people + '</td><td data-label="Live runs">' + usage(item) + '</td><td data-label="Last active">' + shortDay(item.active_at) + '</td><td>' + status(item) + '</td></tr>').join('') + '</tbody></table>' + '<div class="below">' + healthPanel(state.health) + '</div>';
 }
 
 const changes = { 'company.suspended': 'Suspended', 'company.reactivated': 'Reactivated', 'company.limit_changed': 'Changed the monthly limit',
