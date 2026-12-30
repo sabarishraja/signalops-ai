@@ -43,7 +43,7 @@ I wrote a labeled eval set of fictional companies, with hard negatives: hedged p
 | --- | --- | --- | --- |
 | Signal precision | 93% | 100% | **81%** |
 | Signal recall | 71% | 86% | **74%** |
-| Line attribution accuracy | 88% | 94% | n/a |
+| Line attribution accuracy | 88% | 95% | n/a |
 
 The holdout is the honest number, and it's lower. Rules catch explicit statements well. They miss sentences that skip the usual verbs ("now runs on Kubernetes"), and they're fooled by a third party's launch or an injected instruction. I published that rather than tuning it away, because it explains the architecture:
 

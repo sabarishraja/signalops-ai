@@ -87,7 +87,7 @@ Offline results (rules only, no model):
 | --- | --- | --- |
 | Signal precision | 100% (86 excerpts) | **81%** (35 excerpts) |
 | Signal recall | 86% | **74%** |
-| Line attribution accuracy | 94% (33 lines) | n/a |
+| Line attribution accuracy | 95% (37 lines) | n/a |
 | Unsupported lines caught | 100% | n/a |
 
 The dev set was used while fixing the rules. The holdout was written afterwards and is never used for tuning, so it's the fairer number.

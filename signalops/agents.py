@@ -433,6 +433,9 @@ makes sense milestone revisiting worth instead already handled timing considered
 looking forward hearing soon best regards cheers
 """.split())
 
+# Words that only say where something was read. They count as nothing beside a name, but alone they still need a source.
+REPORTING = frozenset("work working stored source sources describe describes describing noticed read recent site website news page article explore".split())
+
 
 def split_lines(body: str) -> list[str]:
     """Break a draft into the sentences a reader would check one by one."""
@@ -458,6 +461,12 @@ def _share(words: set[str], text: str) -> float:
     return len(shared) / len(words) if len(shared) >= 2 else 0.0
 
 
+def _only_names(name: str, words: set[str], text: str) -> bool:
+    """Whether a line says little besides this name. A name alone supports nothing that is added to it."""
+    rest = {re.sub("['’]s$", "", word) for word in words} - _words(name) - FRAMING - REPORTING
+    return not rest or len(rest & _words(text)) * 2 > len(rest)
+
+
 def attribute_lines(body: str, account: Account) -> list[LineCheck]:
     """Rule-based attribution of each line. A line with no match is reported, never hidden."""
     sources = {item.id: item for item in account.evidence}
@@ -467,6 +476,7 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         for part in (item.product, item.problem, item.value, *item.questions, *item.disqualifiers)
     )
     names = [item.product for item in account.recommendations] + [item.role for item in account.personas]
+    products = {word for item in account.recommendations for word in _words(item.product)}  # Naming it is not repeating the claim.
     own = _words(account.name) | _words(account.domain.split(".")[0])
     result = []
     for text in split_lines(body):
@@ -475,7 +485,8 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         if text.endswith("?") or not (words - FRAMING):
             result.append(LineCheck(text=text, kind="ask"))
             continue
-        signal = next((item for item in signals if rule_for(item).topic.casefold() in folded), None)
+        signal = next((item for item in signals if rule_for(item).topic.casefold() in folded and _only_names(
+            rule_for(item).topic, words, " ".join(sources[ref].excerpt for ref in item.evidence_ids if ref in sources))), None)
         if signal:
             result.append(LineCheck(text=text, kind="evidence", evidence_id=signal.evidence_ids[0], note=signal.category))
             continue
@@ -483,7 +494,7 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         if best and _share(words, best.excerpt) >= 0.5:
             result.append(LineCheck(text=text, kind="evidence", evidence_id=best.id, note=best.title))
             continue
-        if any(name.casefold() in folded for name in names if name) or _share(words, seller_text) >= 0.5:
+        if any(name.casefold() in folded and _only_names(name, words, seller_text) for name in names if name) or _share(words - products, seller_text) >= 0.5:
             result.append(LineCheck(text=text, kind="seller", note="Seller hypothesis from the product profile."))
             continue
         result.append(LineCheck(text=text, kind="unsupported", note="No stored source or seller claim matches this line."))
