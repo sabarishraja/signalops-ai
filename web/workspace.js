@@ -4,7 +4,7 @@ import { writingRulesPanel } from './writing.js';
 import { budgetPanel, integrationsPanel, scopedUrl, workspacePanel } from './workspaces.js';
 import { alertEntry, freshEvidence, watchLine } from './monitoring.js';
 import { changeAsked } from './feedback.js';
-import { needsSource, origin, sourceButton, tally } from './lines.js';
+import { needsSource, origin, quoted, sourceButton, tally } from './lines.js';
 import { ssoPanel } from './sso.js';
 import { isOwner } from './team.js';
 import { agentLine, agentsField } from './agents.js';
@@ -55,7 +55,7 @@ function accountTable(state, accounts) {
     accounts.map(account => {
       const [tone, note, review] = draftNote(state,account);
       const name = '<span class="sr-only"> ' + html(account.name) + '</span>';
-      return '<tr data-testid="account-row"><td class="cell-name"><a href="' + path('account',account.id) + '">' + html(account.name) + '</a><small>' + html(account.industry || 'Industry unknown') + '</small></td>' +
+      return '<tr data-testid="account-row"><td class="cell-name"><a href="' + path('account',account.id) + '">' + html(account.name) + '</a><small>' + html(account.industry && account.industry !== 'Unknown' ? account.industry : account.domain) + '</small></td>' +
         '<td class="cell-signal">' + html(account.strongest_signal || 'None found') + '</td><td class="cell-fit"><strong>' + html(account.score) + '</strong><span> fit</span></td>' +
         '<td class="cell-drafts"><span class="status ' + tone + '">' + note + '</span></td><td class="cell-action">' +
         (review ? '<button type="button" class="button text" data-action="review-account" data-value="' + html(account.id) + '">Review' + name + '</button>' : '<a class="link" href="' + path('account',account.id) + '">Open' + name + '</a>') + '</td></tr>';
@@ -277,7 +277,7 @@ export function signalResults(state) {
   return '<table class="signals" aria-label="Buying signals"><thead><tr><th scope="col">Published</th><th scope="col">Signal</th><th scope="col">What the source says</th><th scope="col">What it may mean</th></tr></thead><tbody>' +
     rows.map(({account,signal,record}) => '<tr data-testid="signal-row"><td><strong>' + shortDay(record.published_at) + '</strong>' + (fresh.has(String(record.id)) ? '<small class="new">New</small>' : '') + '</td>' +
       '<td><strong>' + html(signal.category) + '</strong><br><a class="link plain" href="' + path('account',account.id) + '">' + html(account.name) + '</a></td>' +
-      '<td>“' + html(record.excerpt) + '”<div class="signal-source">' + sourceButton(account,record) + ' · ' + origin(record,account).replace(' source','') + '</div></td><td>' + html(signal.implication || signal.explanation) + '</td></tr>').join('') + '</tbody></table>';
+      '<td>“' + quoted(record,signal.grounds?.find(item => item.evidence_id === record.id)?.quote) + '”<div class="signal-source">' + sourceButton(account,record) + ' · ' + origin(record,account).replace(' source','') + '</div></td><td>' + html(signal.implication || signal.explanation) + '</td></tr>').join('') + '</tbody></table>';
 }
 
 export function signalsPage(state) {

@@ -90,11 +90,42 @@ export function sourceButton(account, record) {
   return '<button type="button" class="source-title" data-action="show-evidence" data-value="' + html(account.id + '~' + record.id) + '">' + html(record.title || 'Source') + '</button>';
 }
 
+const LONG = 360;
+const cutEnd = (text, most) => text.length <= most ? text : text.slice(0, most).replace(/\s+\S*$/, '') + '…';
+const cutStart = (text, most) => text.length <= most ? text : '…' + text.slice(-most).replace(/^\S*\s+/, '');
+
+/** A source's words. A long page is cut to `ground`, the sentence a signal rests on, or to `near`, one that only resembles
+ *  the line and so is not marked. The source's title opens the whole text. */
+export function quoted(record, ground = null, near = '') {
+  const text = record.excerpt;
+  const words = ground || near;
+  const at = words ? text.indexOf(words) : -1;
+  if (at < 0) return html(cutEnd(text, LONG));
+  const whole = text.length <= LONG;
+  const side = whole ? LONG : Math.max(24, Math.floor((LONG - words.length) / 3));
+  return html(cutStart(text.slice(0, at), side)) + (ground ? '<mark class="mark-src">' : '') + html(whole ? words : cutEnd(words, LONG)) + (ground ? '</mark>' : '') +
+    html(cutEnd(text.slice(at + words.length), side));
+}
+
+/** The sentence a signal of this kind rests on in a source, or null. */
+export const groundOf = (account, record, category) => (account.signals ?? []).filter(signal => signal.category === category)
+  .flatMap(signal => signal.grounds ?? []).find(ground => String(ground.evidence_id) === String(record.id))?.quote ?? null;
+
+/** The sentence of a source that shares the most words with a line. */
+function nearest(text, line) {
+  const words = value => new Set(value.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+  const wanted = words(line);
+  let best = '', most = 0;
+  for (const sentence of text.split(/[.!?\n]+/)) {
+    const shared = [...words(sentence)].filter(word => wanted.has(word)).length;
+    if (shared > most) [best, most] = [sentence.trim(), shared];
+  }
+  return best;
+}
+
 /** A quote with where it came from. */
 export function quoteBlock(account, record, { fresh = false, ground = null, note = '' } = {}) {
-  const at = ground ? record.excerpt.indexOf(ground) : -1;  // Mark the sentence a signal rests on.
-  const words = at < 0 ? html(record.excerpt) : html(record.excerpt.slice(0, at)) + '<mark class="mark-src">' + html(ground) + '</mark>' + html(record.excerpt.slice(at + ground.length));
-  return '<div class="quote"><p>“' + words + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
+  return '<div class="quote"><p>“' + quoted(record, ground) + '”</p><p class="quote-source">' + sourceButton(account, record) + ' <span>· ' + published(record) + ' · ' + origin(record, account) +
     (fresh ? ' · <strong>New</strong>' : '') + '</span></p>' + (note ? '<p class="quote-source">' + html(note) + '</p>' : '') + '</div>';
 }
 
@@ -109,9 +140,12 @@ function backing(part, kind, { account, seen, confirmed, editing }) {
   if (kind !== 'evidence') return '';
   const record = account.evidence.find(item => String(item.id) === String(part.line.evidence_id));
   if (!record) return say('Source', part.line.note ?? '');
-  if (seen.has(record.id)) return sourceButton(account, record) + '<span>Same source as above</span>';
-  seen.add(record.id);
-  return '<p class="line-quote">“' + html(record.excerpt) + '”</p>' + sourceButton(account, record) + '<span>' + published(record) + ' · ' + origin(record, account) + '</span>';
+  const ground = groundOf(account, record, part.line.note);  // One page can hold several signals: show this line's own.
+  const near = ground ? '' : nearest(record.excerpt, part.text);
+  const shown = record.id + (record.excerpt.length > LONG ? '~' + (ground || near) : '');
+  if (seen.has(shown)) return sourceButton(account, record) + '<span>Same source as above</span>';
+  seen.add(shown);
+  return '<p class="line-quote">“' + quoted(record, ground, near) + '”</p>' + sourceButton(account, record) + '<span>' + published(record) + ' · ' + origin(record, account) + '</span>';
 }
 
 /** The draft as a table: label, line, and what backs it. `fix` returns the controls for a line with no source. */

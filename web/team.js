@@ -64,6 +64,44 @@ export function newKeyDialog(key) {
     '<div class="dialog-actions">' + button('Copy key', { action: 'copy-key' }) + button('Done', { action: 'close-dialog', style: 'primary' }) + '</div>';
 }
 
+// ---- The company's details ----------------------------------------------------------------------
+
+export const companySizes = ['1-10', '11-50', '51-200', '201-1000', '1001+'].map(size => [size, size + ' people']);
+
+/** What a company said about itself, for the people who can only read it and for the operator. */
+export function companyFacts(details) {
+  const rows = [['Industry', details.industry], ['Size', details.size && details.size + ' people'], ['Country', details.country],
+    ['Responsible person', details.name || 'Nobody named'], ['Job title', details.job_title],
+    ['Registration confirmed', details.confirmed_at ? when(details.confirmed_at) : 'Not asked at the time']];
+  return '<dl class="facts-grid">' + rows.filter(([, value]) => value).map(([name, value]) => '<dt>' + name + '</dt><dd>' + html(value) + '</dd>').join('') + '</dl>';
+}
+
+/** In Settings. Owners of the company's first workspace edit it, and everyone else in the company reads it. */
+export function companyDetailsPanel(state) {
+  const { registration: details } = state;
+  if (!details) return '';
+  if (!details.editable) return panel('Company details', '<div class="panel-body stack">' + companyFacts(details) + '<p class="muted fine">An owner of your company’s first workspace can change these.</p></div>');
+  const owners = (state.members ?? []).filter(item => item.role === 'owner').map(item => [item.user_id, item.name ? item.name + ' (' + item.email + ')' : item.email]);
+  const known = owners.some(([id]) => id === details.person_id);
+  const input = (title, name, max, more = '') => '<label class="field"><span>' + title + '</span><input name="' + name + '" required maxlength="' + max + '" value="' + html(details[name]) + '"' + more + '></label>';
+  return panel('Company details', '<form id="company-details-form" class="panel-body stack"><p class="muted fine">Everyone in your company’s first workspace can read these, and so can SignalOps.</p>' +
+    '<div class="groups"><fieldset class="group"><legend>Your company</legend>' + input('Industry', 'industry', 80, ' autocomplete="off"') +
+    '<label class="field"><span>Company size</span><select name="size" required>' + options([...(details.size ? [] : [['', 'Choose the number of people']]), ...companySizes], details.size) + '</select></label>' +
+    input('Country', 'country', 60, ' autocomplete="country-name"') + '</fieldset>' +
+    '<fieldset class="group"><legend>Responsible person</legend><label class="field"><span>Account</span><select name="person_id" id="responsible-person" required>' +
+    options([...(known ? [] : [['', 'Choose an owner']]), ...owners], known ? details.person_id : '') + '</select></label>' +
+    input('Full name', 'name', 80, ' autocomplete="off"') + input('Job title', 'job_title', 80, ' autocomplete="off"') + '</fieldset></div>' +
+    '<p class="form-error" id="company-details-error" role="alert"></p><div>' + button('Save details', { type: 'submit' }) + '</div></form>');
+}
+
+/** Someone else is chosen: their name replaces the last one, and their title is asked for. */
+export function fillResponsible(select, state) {
+  const { registration: saved } = state;
+  const same = select.value === saved.person_id;
+  select.form.elements.name.value = same ? saved.name : state.members.find(item => item.user_id === select.value)?.name ?? '';
+  select.form.elements.job_title.value = same ? saved.job_title : '';
+}
+
 // ---- Audit log --------------------------------------------------------------------------------
 
 const events = {
@@ -78,7 +116,7 @@ const events = {
   'company.domain_approved': 'Approved an email domain', 'company.domain_removed': 'Removed an email domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'sso.signed_in': 'Signed in with single sign-on', 'sso.refused': 'Refused a single sign-on', 'sso.changed': 'Changed single sign-on', 'sso.required': 'Required single sign-on',
   'sso.optional': 'Stopped requiring single sign-on', 'sso.role_changed': 'Changed the single sign-on role', 'sso.removed': 'Turned off single sign-on',
-  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.rules_changed': 'Changed the writing rules', 'workspace.retention_changed': 'Changed how long campaigns are kept',
+  'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.rules_changed': 'Changed the writing rules', 'workspace.company_changed': 'Changed the company details', 'workspace.retention_changed': 'Changed how long campaigns are kept',
   'agent.created': 'Made an agent', 'agent.changed': 'Edited an agent', 'agent.paused': 'Paused an agent', 'agent.resumed': 'Resumed an agent', 'agent.deleted': 'Deleted an agent',
   'campaign.agents_changed': 'Changed a campaign’s agents', 'signal.judged': 'Marked a signal', 'contact.searched': 'Looked for contacts', 'contact.chosen': 'Chose a contact',
   'contact.unchosen': 'Undid a contact choice', 'contact.deleted': 'Removed a contact', 'contact.suppressed': 'Added to do not contact', 'contact.allowed': 'Took off do not contact',

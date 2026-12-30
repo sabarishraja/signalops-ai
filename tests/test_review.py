@@ -30,6 +30,7 @@ def test_queue_lists_pending_drafts_best_account_first(client):
     assert all(draft["status"] == "pending" for item in queue for draft in item["drafts"])
     known = {source["id"] for item in queue for source in item["evidence"]}
     assert all(set(draft["evidence_ids"]) <= known for item in queue for draft in item["drafts"])
+    assert all(ground["evidence_id"] in known for item in queue for signal in item["signals"] for ground in signal["grounds"])
 
 
 def test_approved_drafts_leave_the_queue(client):

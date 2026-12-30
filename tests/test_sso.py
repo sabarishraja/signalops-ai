@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from signalops import accounts, oidc, sso
 from signalops.providers import PublicTarget
 from tests.idp import CLIENT_ID, SECRET, FakeIdp
-from tests.people import OWNER, accounts_env, ask, invite, mail_to, person, register, service_env, sign_in, token_in
+from tests.people import DETAILS, OWNER, accounts_env, ask, invite, mail_to, person, register, service_env, sign_in, token_in
 
 ANA, BO, EVE = "ana@acme.example", "bo@acme.example", "eve@beta.example"
 VAULT_KEY = "P1ykmyJ4bS6rC4O9ZxQ3tWQf0n0b3Jq6l2lH7cGdKqY="
@@ -454,7 +454,7 @@ def test_it_can_be_required_only_after_it_worked(ready, ana, operator):
 def test_links_already_sent_stop_working_too(ready, ana):
     invite(ana, "cy@acme.example", "member", home(ana))
     ask(person(), ANA)
-    person().post("/api/auth/register", json={"company": "Acme 2", "website": "acme.example", "name": "", "email": BO})
+    person().post("/api/auth/register", json=DETAILS | {"company": "Acme 2", "website": "acme.example", "email": BO})
     sso_in(ready, "di@acme.example")
     ana.patch(url(ana), json={"required": True})
     for email in ("cy@acme.example", ANA, BO):

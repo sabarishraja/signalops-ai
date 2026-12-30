@@ -51,6 +51,7 @@ MAX_WORKSPACES = 50
 FREE_FAILURES = 3  # Failed model calls a day that a company, or a workspace without one, is not charged for.
 WEBHOOK_TESTS = 30  # A day, counted the same way.
 DELIVERIES = 8  # Threads that wait for customers' webhooks and HubSpot, so slow ones cannot take every thread.
+WATCHING = {1: "every hour", 24: "every day", 168: "every week"}
 MAX_PROFILES = 20  # Written by hand, in one workspace.
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
@@ -146,12 +147,16 @@ def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Ca
 
 
 def upkeep(accounts: Accounts) -> None:
-    """What demo visitors left, data retention, then email updates. The last two handle their own failures."""
+    """What demo visitors left, expired links and registrations, data retention, then email updates."""
     if not accounts.config.public:  # The public demo cleans up by itself, and restores its sample.
         try:
             accounts.store.delete_left_visitors(*public.visitor_cutoffs())
         except Exception as exc:  # Tried again on the next tick.
             logging.getLogger("signalops.public").error("Cleanup failed (%s).", type(exc).__name__)
+    try:
+        accounts.forget_expired()
+    except Exception as exc:  # Tried again on the next tick.
+        logging.getLogger("signalops.accounts").error("Cleanup failed (%s).", type(exc).__name__)
     retention.tick(accounts.store)
     updates.tick(accounts)
 
@@ -604,7 +609,7 @@ def watch_campaign(campaign_id: str, payload: WatchInput, request: Request, work
             "last_run_id": existing.last_run_id,
         })
     workflow.store.save_watch(watch)
-    record(request, "campaign.watched", campaign_id, f"{campaign.name}, every {payload.interval_hours} hour(s)")
+    record(request, "campaign.watched", campaign_id, f"{campaign.name}, {WATCHING[payload.interval_hours]}")
     return watch
 
 

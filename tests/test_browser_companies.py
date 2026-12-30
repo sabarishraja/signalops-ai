@@ -1,5 +1,8 @@
 """A company registers, sets itself up and starts research; the operator watches and can step in. In a real browser."""
 
+import os
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("playwright", reason="Install requirements-dev.txt to run browser tests.")
@@ -26,13 +29,31 @@ def page(site):
     yield from browse(site.base_url)
 
 
+FORM = {"Industry": "Freight software", "Country": "Portugal", "Full name": "Ana Silva", "Job title": "Managing Director"}
+
+
+def fill_in(page, email, company, website):
+    for label, value in (FORM | {"Company name": company, "Company website": website, "Work email": email}).items():
+        page.get_by_label(label).fill(value)
+    page.get_by_label("Company size").select_option("11-50")
+    page.get_by_label("I am allowed to register this company").check()
+
+
+def full(page, name):
+    """The whole page at both widths, for parts below the first screen."""
+    for width, ending in ((1440, ""), (390, "-phone")):
+        page.set_viewport_size({"width": width, "height": 1000})
+        no_overflow(page)
+        if os.getenv("SIGNALOPS_SCREENSHOTS"):
+            page.screenshot(path=Path(os.environ["SIGNALOPS_SCREENSHOTS"]) / f"{name}{ending}.png", full_page=True, animations="disabled",
+                            style="#toast { visibility: hidden }")
+    page.set_viewport_size({"width": 1440, "height": 1000})
+
+
 def register(page, site, email, company, website):
     page.goto("/")
     page.get_by_role("link", name="Register your company").first.click()
-    page.get_by_label("Company name").fill(company)
-    page.get_by_label("Company website").fill(website)
-    page.get_by_label("Your name").fill("Ana Silva")
-    page.get_by_label("Work email").fill(email)
+    fill_in(page, email, company, website)
     screenshot(page, "register.png")
     page.get_by_role("button", name="Register", exact=True).click()
     expect(page.get_by_role("heading", name="Check your email")).to_be_visible()
@@ -75,6 +96,84 @@ def test_a_company_registers_sets_up_and_starts_research(page, site):
     expect(page.locator("#main")).to_contain_text("Weekly")
 
 
+def test_the_form_asks_for_everything_and_gives_it_back(page):
+    page.goto("/register")
+    expect(page.get_by_role("group", name="Your company").get_by_role("textbox")).to_have_count(4)
+    person = page.get_by_role("group", name="Responsible person")
+    expect(person.get_by_role("textbox")).to_have_count(3)
+    fill_in(page, "form@quote.example", 'Quote "<b>&', "quote.example")
+    send = page.get_by_role("button", name="Register", exact=True)
+    for label in ("Company name", "Company website", "Industry", "Country", "Full name", "Job title", "Work email"):
+        field = page.get_by_label(label)
+        value = field.input_value()
+        field.fill("")
+        send.click()
+        expect(field).to_be_focused()  # The browser points at the first empty field.
+        field.fill(value)
+    page.get_by_label("Company size").select_option("")
+    send.click()
+    expect(page.get_by_label("Company size")).to_be_focused()
+    page.get_by_label("Company size").select_option("1001+")
+    box = page.get_by_label("I am allowed to register this company")
+    box.uncheck()
+    send.click()
+    expect(box).to_be_focused()
+    page.keyboard.press("Space")
+    page.get_by_label("Industry").fill("  ")
+    send.click()
+    expect(page.get_by_role("alert")).to_have_text("Fill in your industry.")
+    page.get_by_label("Industry").fill(FORM["Industry"])
+    full(page, "register-form")
+    box.focus()
+    page.keyboard.press("Tab")
+    expect(send).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name="Check your email")).to_be_visible()
+    page.get_by_role("button", name="Change the details").click()
+    for label, value in (FORM | {"Company name": 'Quote "<b>&', "Company website": "quote.example", "Work email": "form@quote.example"}).items():
+        expect(page.get_by_label(label)).to_have_value(value)
+    expect(page.get_by_label("Company size")).to_have_value("1001+")
+    expect(box).to_be_checked()
+
+
+def test_an_owner_edits_the_company_details_in_settings(page, site):
+    page.context.add_cookies(site.cookies[ANA])
+    page.goto("/app#settings")
+    form = page.locator("#company-details-form")
+    expect(form.get_by_label("Industry")).to_have_value("Freight software")
+    expect(form.get_by_label("Company size")).to_have_value("11-50")
+    expect(form.get_by_label("Account").locator("option:checked")).to_have_text("Ana Silva (ana@acme.example)")
+    form.get_by_label("Industry").fill('Rail <img src=x onerror=alert(1)> "freight"')
+    form.get_by_label("Company size").select_option("51-200")
+    form.get_by_label("Job title").fill("CEO")
+    form.get_by_role("button", name="Save details").press("Enter")
+    expect(page.get_by_text("Company details saved.")).to_be_visible()
+    expect(form.get_by_label("Industry")).to_have_value('Rail <img src=x onerror=alert(1)> "freight"')
+    expect(form.get_by_label("Job title")).to_have_value("CEO")
+    full(page, "settings-company")
+    if os.getenv("SIGNALOPS_SCREENSHOTS"):
+        page.locator(".panel", has=form).screenshot(path=Path(os.environ["SIGNALOPS_SCREENSHOTS"]) / "settings-company-panel.png")
+    page.goto("/app#audit")
+    event = page.get_by_test_id("audit-event").first
+    expect(event).to_contain_text("Changed the company details Industry, size, responsible person")
+
+
+def test_a_colleague_reads_the_company_details(page, site):
+    page.context.add_cookies(site.cookies[ANA])
+    page.goto("/app#team")
+    page.locator("#invite-form").get_by_label("Email").fill("vi@acme.example")
+    page.locator("#invite-form").get_by_label("Role").select_option("viewer")
+    page.get_by_role("button", name="Send invitation").click()
+    expect(page.locator("#main")).to_contain_text("Waiting to join")
+    page.context.clear_cookies()
+    open_link(page, site.link("vi@acme.example"))
+    page.goto("/app#settings")
+    panel = page.locator(".panel").filter(has=page.get_by_role("heading", name="Company details"))
+    expect(panel).to_contain_text("CEO")
+    expect(panel).to_contain_text("51-200 people")
+    expect(panel.locator("input, select, button")).to_have_count(0)
+
+
 def test_customers_are_not_offered_the_demo(page, site):
     page.context.add_cookies(site.cookies[ANA])
     page.goto("/app#campaigns/new")
@@ -105,6 +204,10 @@ def test_the_operator_opens_on_the_companies_and_can_suspend_one(page, site):
     row.get_by_role("link", name="Acme", exact=True).click()
     expect(page.locator("#main")).to_contain_text(ANA)
     expect(page.locator("#main")).not_to_contain_text("target-one")
+    details = page.locator(".panel").filter(has=page.get_by_role("heading", name="Company details"))
+    for text in ("51-200 people", "Portugal", "Ana Silva", "CEO", 'Rail <img src=x onerror=alert(1)> "freight"'):
+        expect(details).to_contain_text(text)
+    full(page, "operator-company-details")
     page.get_by_label("Live runs a month").fill("60")
     page.get_by_role("button", name="Save limit").click()
     expect(page.locator("#main")).to_contain_text("From 25 to 60 live runs a month")

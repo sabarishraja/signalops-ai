@@ -346,6 +346,9 @@ def _honor_robots(url: str) -> None:
         raise SourceRefused("The source's robots rules disallow automated access.")
 
 
+MARKUP = re.compile(r"</?[a-zA-Z][^<>]*>")  # Some sites put tags inside a description.
+
+
 class PageText(HTMLParser):
     skip = frozenset({"script", "style", "noscript", "template", "head", "nav", "footer", "svg", "iframe"})
 
@@ -378,7 +381,7 @@ class PageText(HTMLParser):
             kind = attributes.get("property") or attributes.get("name")
             content = attributes.get("content") or ""
             if kind in ("description", "og:description") and not self.description:
-                self.description = clean(content, 600)
+                self.description = clean(MARKUP.sub("", content), 600)
             if kind == "og:title" and not self.title:
                 self.title = clean(content, 200)
             if kind in ("article:published_time", "datePublished", "og:published_time", "date"):
@@ -471,6 +474,17 @@ def fetch_page_and_links(
         url=final_url, excerpt=excerpt, retrieved_at=now(), source_type="Public webpage",
         published_at=parser.published, origin="Fetched public page",
     ), links
+
+
+def company_name(domain: str, evidence: Iterable[Evidence]) -> str:
+    """What the company's own page titles call it, when that matches its web address. Otherwise the address."""
+    label = domain.split(".")[0]
+    if len(label.replace("-", "")) < 2:
+        return domain
+    pattern = re.compile(r"(?<![\w-])" + "[ -]?".join(re.escape(part) for part in label.split("-") if part) + r"(?![\w-])", re.I)
+    found = [name for item in evidence if same_site(domain, urlsplit(item.url).hostname or "")
+             for name in pattern.findall(item.title) if name != name.lower()]
+    return max(found, key=found.count) if found else domain
 
 
 def imported_candidate(raw: str) -> Candidate:

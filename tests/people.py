@@ -92,9 +92,13 @@ def service_env(monkeypatch, tmp_path, **extra):
     accounts_env(monkeypatch, tmp_path, SIGNALOPS_SIGNUPS="company", **extra)
 
 
-def register(email, company="Acme", website="acme.example", name="Ana Silva", client=None):
+DETAILS = {"industry": "Software", "size": "11-50", "country": "Portugal", "name": "Ana Silva", "job_title": "Managing Director", "confirmed": True}
+
+
+def register(email, company="Acme", website="acme.example", name="Ana Silva", client=None, **details):
     client = client or person()
-    answer = client.post("/api/auth/register", json={"company": company, "website": website, "name": name, "email": email})
+    body = DETAILS | {"company": company, "website": website, "name": name, "email": email} | details
+    answer = client.post("/api/auth/register", json=body)
     assert answer.status_code == 202, answer.text
     response = client.post("/api/auth/verify", json={"token": token_in(mail_to(email)[-1])})
     assert response.status_code == 200, response.text

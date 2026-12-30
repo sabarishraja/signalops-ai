@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .mailer import Mailer, safe_name
-from .models import ApiKeyInput, Invitation, NewApiKey, RegisterInput, Role, User, normal_email
+from .models import ApiKeyInput, CompanyDetails, Invitation, NewApiKey, RegisterInput, Role, User, normal_email
 from .public import LimitExceeded, _flag, _number
 from .store import DEFAULT_WORKSPACE, Store
 
@@ -36,6 +36,16 @@ def moment() -> datetime:
 
 def digest(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def missing_details(payload: RegisterInput) -> str:
+    """What a new registration still has to say, in words for the person. "" when it is complete."""
+    asked = (("industry", payload.industry), ("company size", payload.size), ("country", payload.country), ("full name", payload.name),
+             ("job title", payload.job_title))
+    missing = [name for name, value in asked if not value]
+    if missing:
+        return f"Fill in your {' and '.join(filter(None, (', '.join(missing[:-1]), missing[-1])))}."
+    return "" if payload.confirmed else "Confirm that you are allowed to register this company and are responsible for its account."
 
 
 class Refused(Exception):
@@ -112,6 +122,11 @@ class Accounts:
                     raise LimitExceeded("Too many sign-in emails were requested. Try again in an hour.")
             for key, _ in limits:
                 self.store.add_usage(connection, hour, key)
+
+    def forget_expired(self) -> None:
+        """Delete expired links, sessions and unfinished registrations, with the names and addresses in them."""
+        with self.store.connect(write=True) as connection:
+            self.store.purge_expired(connection, moment().isoformat())
 
     def send_link(self, email: str) -> None:
         """Email a sign-in link, if this address may sign in. Runs after the response, so timing reveals nothing."""
@@ -206,6 +221,10 @@ class Accounts:
         """A company, its first workspace, and the person as that workspace's owner."""
         time, company_id, workspace_id = moment().isoformat(), str(uuid4()), str(uuid4())
         self.store.add_company(connection, company_id, payload, self.config.company_runs, user.id, time)
+        if payload.confirmed:  # Not a registration from before we asked: nobody confirmed that one.
+            self.store.write_company_details(connection, company_id, CompanyDetails(
+                industry=payload.industry, size=payload.size, country=payload.country, name=payload.name, job_title=payload.job_title,
+                person_id=user.id, confirmed_at=time))
         self.store.carry_suspension(connection, company_id, user.email)
         self.store.carry_allowance(connection, company_id, payload.website, user.email, self.config.company_runs)
         self.store.add_workspace(connection, workspace_id, payload.company, time, company_id)

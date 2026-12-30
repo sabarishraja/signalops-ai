@@ -1,5 +1,6 @@
 import { alert, badge, button, count, empty, html, pageHead, panel, safeLink, shortDay, when } from './ui.js';
 import { domainsPanel } from './sso.js';
+import { companyFacts } from './team.js';
 
 const stages = { registered: 'Registered', product_added: 'Product added', researching: 'Researching' };
 const status = company => company.status === 'suspended' ? badge('failed','Suspended') : badge('approved','Active');
@@ -44,6 +45,7 @@ export function companyDetailPage(state) {
   return pageHead(company.name,'',suspended ? button('Reactivate company',{action:'reactivate-company',value:company.id,style:'primary'}) : button('Suspend company',{action:'suspend-company',value:company.id,style:'danger'})) +
     (company.registered_by && !sameDomain(company) ? alert('The person who registered uses an email address at another domain. Check who they are before you raise the limit.','warning') : '') +
     '<div class="split even"><div>' + panel('Account','<div class="panel-body"><dl class="facts-grid">' + facts.map(([name,value]) => '<dt>' + name + '</dt><dd>' + value + '</dd>').join('') + '</dl></div>') +
+    panel('Company details','<div class="panel-body">' + (company.details ? companyFacts(company.details) : '<p class="muted fine">This company registered before these were asked for. An owner can add them in Settings.</p>') + '</div>') +
     panel('Live runs','<form id="company-limit-form" class="panel-body stack" data-company="' + html(company.id) + '"><p><strong>' + usage(company) + '</strong> used this month, in all its workspaces.</p><div class="inline-form"><label class="field"><span>Live runs a month</span>' +
       '<input name="run_limit" type="number" min="0" max="100000" step="1" inputmode="numeric" required value="' + company.run_limit + '"></label>' + button('Save limit',{type:'submit'}) + '</div><p class="form-error" id="company-limit-error" role="alert"></p></form>') + domainsPanel(company) +
     '</div><div>' + panel('People','<ul class="people">' + company.members.map(item => '<li><div><strong>' + html(item.name || item.email) + '</strong><small class="muted">' + (item.name ? html(item.email) + ' · ' : '') +

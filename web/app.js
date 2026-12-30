@@ -12,7 +12,7 @@ import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, markRe
 import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
-import { accountSettingsPage, auditPage, deleteAccountForm, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
+import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
@@ -36,6 +36,7 @@ const state = {
   edits: new Map(),  // Unsaved drafts by id, as the parts from lines.js.
   companies: [], companyDetail: null, service: null,  // The operator's console.
   sso: null,  // The company's single sign-on, for an owner.
+  registration: null,  // What the company said about itself, and who is responsible.
   agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
@@ -366,9 +367,9 @@ async function refreshPage() {
       else if (current.id) state.templates = first;
       else [state.agents,state.sources] = [first,second];
     } else if (current.page === 'settings') {
-      const [sso,doNotContact,writingRules] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null,api('/api/writing-rules')]);
+      const [sso,doNotContact,writingRules,registration] = await Promise.all([companyOf(state) && isOwner(state) ? api(workspaceUrl('/sso')) : state.sso,keepsList(state) ? api('/api/do-not-contact') : null,api('/api/writing-rules'),companyOf(state) ? api(workspaceUrl('/company')).catch(() => null) : null]);
       if (token !== navigationVersion) return;
-      Object.assign(state,{ sso, doNotContact, writingRules });
+      Object.assign(state,{ sso, doNotContact, writingRules, registration });
     } else if (current.page === 'campaigns') {
       const [metrics,agents] = await Promise.all([campaignMetrics(),api('/api/agents')]);
       if (token !== navigationVersion) return;
@@ -414,7 +415,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'review': return reviewPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
-      case 'settings': return settingsPage(state);
+      case 'settings': return settingsPage(state) + companyDetailsPanel(state);
       case 'team': return teamPage(state);
       case 'audit': return auditPage(state);
       case 'me': return accountSettingsPage(state);
@@ -1155,6 +1156,7 @@ document.addEventListener('change',event => {
       document.getElementById('signal-results').innerHTML = signalResults(state);
       break;
     case 'sso-role': void mutation(() => changeSso({role:target.value},'New people will join as ' + target.value + 's.')); break;
+    case 'responsible-person': fillResponsible(target,state); break;
     case 'studio-account': navigate('outreach',target.value); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
@@ -1227,6 +1229,13 @@ document.addEventListener('submit',event => {
       await refreshPage();
       notify(savedRules(held));
     },event.submitter,document.getElementById('writing-rules-error'));
+  } else if (form.id === 'company-details-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      await api(workspaceUrl('/company'),{method:'PUT',body:Object.fromEntries(new FormData(form))});
+      await refreshPage();
+      notify('Company details saved.');
+    },event.submitter,document.getElementById('company-details-error'));
   } else if (form.id === 'feedback-form') {
     event.preventDefault();
     const id = form.dataset.draftId;

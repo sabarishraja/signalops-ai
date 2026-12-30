@@ -38,7 +38,7 @@ RULES = {
                                      "developer platform work", "A developer platform can create a place to standardize service onboarding."),
     "microservices": SignalRule("Microservices migration", r"\b(?:migrat\w+|mov\w+|transition\w+)\b.{0,90}\bmicroservices\b", 9,
                                 "microservices migration", "More independent services may increase the complexity of connectivity and policy."),
-    "kubernetes": SignalRule("Kubernetes adoption", r"\b(?:adopt\w+|piloting|roll\w+ out|deploy\w+)\b.{0,55}\bKubernetes\b", 7,
+    "kubernetes": SignalRule("Kubernetes adoption", r"\b(?:adopt\w+|piloting|roll\w+ out|deploy\w+)\b.{0,55}\bKubernetes\b|\b(?:(?:migrated|moved)\b.{0,70}|(?:migrating|moving) (?:our|its|their|all)\b.{0,60})\bto Kubernetes\b(?=\s*(?:$|[,;:()–—-]|(?:clusters?|with|in|on|and|by|this|last|over|after|while|as|so|because|using|without|across|for|at)\b))", 7,
                              "Kubernetes adoption", "Cluster adoption may change how teams manage service identity and traffic."),
     "multi_cloud": SignalRule("Multi-cloud expansion", r"\b(?:across|support\w+|expand\w+)\b.{0,90}\b(?:multiple cloud providers|multi-cloud)\b", 9,
                               "multi-cloud infrastructure work", "Consistent policies may become harder to enforce across environments."),
@@ -82,6 +82,13 @@ def sentences(text: str) -> list[str]:
 UNDECIDED = re.compile(r"\bmay\b|\b(?i:consider|would(?! like to (?:announce|introduce|share|welcome)\b)|plan(?:s|ned|ning)? (?:to|for)|hop(?:e|es|ing) to|aim(?:s|ing)? to|intend(?:s|ing)? to)\b")
 
 
+YEAR = re.compile(r"\b(?:19|20)\d\d\b")
+# A year that dates the event: "acquired by Rackspace in 2011". Not a count, a standard such as ISO 27001:2022, or the
+# year a company was founded.
+DATED = re.compile(r"(?<!founded )(?<!established )(?<!incorporated )(?<!formed )(?<!started )\b(?:in|during|back in)\s+"
+                   r"((?:19|20)\d\d)\b(?=\s*(?:$|[.;:)!?]|,(?!\d)|(?:and|by|for|with|to|after|before|when|as|from|at)\b))", re.I)
+
+
 def objection(sentence: str, timing: bool) -> str:
     """Why a sentence that matches a signal still does not count. Empty when it does."""
     hedge = AMBIGUOUS.search(sentence) or UNDECIDED.search(sentence)
@@ -89,6 +96,10 @@ def objection(sentence: str, timing: bool) -> str:
         return f"“{hedge.group()}” makes it a plan, a forecast or something that stopped."
     if timing and ADDRESSED.search(sentence):
         return "It speaks to the reader or about customers, not about the company itself."
+    dated = [int(year) for year in DATED.findall(sentence)] if timing else []
+    last = datetime.now(UTC).year - 1
+    if dated and max(map(int, YEAR.findall(sentence))) < last:  # A recent year anywhere leaves it to the reader.
+        return f"It is about {max(dated)}, too long ago to be a reason to write now."
     return ""
 
 

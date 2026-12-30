@@ -107,7 +107,7 @@ export function accountPage(state, account) {
   const action = weak || !account.drafts.length ? button('Add a source',{action:'add-source',value:account.id,icon:'plus',style:'primary'})
     : waiting.length ? button('Review ' + count(waiting.length,'draft'),{action:'review-account',value:account.id,style:'primary'})
       : anchor('Open in Studio',path('outreach',account.id),'','primary');
-  const facts = [account.industry,account.geography,account.size && (/\d$/.test(account.size) ? account.size + ' people' : account.size),account.domain,account.mode === 'demo' ? 'Simulated account' : 'Live research'].filter(Boolean);
+  const facts = [account.industry,account.geography,account.size && (/\d$/.test(account.size) ? account.size + ' people' : account.size),account.domain,account.mode === 'demo' ? 'Simulated account' : 'Live research'].filter(item => item && item !== 'Unknown');
   return '<a class="link back-link" href="' + path('accounts') + '">All accounts</a><div class="page-head account-head"><div><h1>' + html(account.name) + '</h1><p>' + html(facts.join(' · ')) + '</p></div><div class="page-actions">' + action + '</div></div>' +
     '<div class="split wide-gap"><div>' + whyNow(state,account) + productFit(account) +
     (account.signals.length ? '' : panel('What to do next',list(['Add a relevant company page, such as a launch, a job post or an engineering note','Run the research again','Leave this account out if nothing turns up']))) +

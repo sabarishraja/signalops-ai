@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .models import (
-    SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyMember,
+    SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Company, CompanyChange, CompanyDetail, CompanyDetails, CompanyMember,
     Change, CompanyRef, Contact, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, User, Watch, Workspace, WritingRules, now,
 )
 
@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS companies (
 CREATE TABLE IF NOT EXISTS company_usage (
     company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, month TEXT NOT NULL, count INTEGER NOT NULL,
     PRIMARY KEY(company_id, month)
+);
+CREATE TABLE IF NOT EXISTS company_details (
+    company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, updated_at TEXT NOT NULL, payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS closed_allowances (
     salt TEXT NOT NULL, digest TEXT NOT NULL, month TEXT NOT NULL, remaining INTEGER NOT NULL, PRIMARY KEY(salt, digest)
@@ -260,6 +263,7 @@ class Store:
         # next start would skip the migration and show visitors' campaigns in the default workspace.
         with self.connect(write=True) as connection:
             self._migrate_workspaces(connection)
+            self._forget_deleted_people(connection)  # The previous release does not, if it ran in between.
         for run in self.runs():
             if run.status == "running" or (run.status == "queued" and not keep_queued):
                 with self.connect(write=True) as connection:
@@ -366,6 +370,7 @@ class Store:
             # Another workspace's owner now speaks for the company, so the operator has to approve its domains again.
             connection.execute("DELETE FROM company_domains WHERE company_id=?", (company_id,))
             connection.execute("DELETE FROM company_sso WHERE company_id=?", (company_id,))
+            connection.execute("DELETE FROM company_details WHERE company_id=?", (company_id,))
         connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM seller_profiles WHERE workspace_id=?", (workspace_id,))
         connection.execute("DELETE FROM scouts WHERE workspace_id=?", (workspace_id,))
@@ -478,7 +483,9 @@ class Store:
             connection.execute("DELETE FROM api_keys WHERE created_by=?", (user_id,))
             connection.execute("DELETE FROM signin_links WHERE email=?", (email,))
             connection.execute("DELETE FROM invitations WHERE email=? OR invited_by=?", (email, user_id))
+            connection.execute("DELETE FROM registrations WHERE json_extract(payload, '$.email')=?", (email,))
             connection.execute("DELETE FROM users WHERE id=?", (user_id,))
+            self._forget_deleted_people(connection)
 
     # ---- Teams -----------------------------------------------------------------------------
 
@@ -637,6 +644,24 @@ class Store:
                            (company_id, payload.company, payload.website, run_limit, user_id, time))
 
     @staticmethod
+    def company_details(connection: sqlite3.Connection, company_id: str) -> CompanyDetails | None:
+        """None for a company that registered before we asked and has not added them."""
+        row = connection.execute("SELECT payload FROM company_details WHERE company_id=?", (company_id,)).fetchone()
+        return CompanyDetails.model_validate_json(row[0]) if row else None
+
+    @staticmethod
+    def write_company_details(connection: sqlite3.Connection, company_id: str, details: CompanyDetails) -> None:
+        connection.execute("INSERT INTO company_details(company_id, updated_at, payload) VALUES (?, ?, ?) ON CONFLICT(company_id) "
+                           "DO UPDATE SET updated_at=excluded.updated_at, payload=excluded.payload", (company_id, now(), details.model_dump_json()))
+
+    @staticmethod
+    def _forget_deleted_people(connection: sqlite3.Connection) -> None:
+        """Take the name and title of a responsible person out once their account is gone, also where they had already left."""
+        connection.execute(
+            "UPDATE company_details SET payload=json_set(payload, '$.name', '', '$.job_title', '', '$.person_id', ''), updated_at=? "
+            "WHERE json_extract(payload, '$.person_id') NOT IN (SELECT id FROM users UNION SELECT '')", (now(),))
+
+    @staticmethod
     def company_of(connection: sqlite3.Connection, workspace_id: str) -> str | None:
         row = connection.execute("SELECT company_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         return row[0] if row else None
@@ -698,7 +723,8 @@ class Store:
                    FROM memberships JOIN users ON users.id=user_id JOIN workspaces ON workspaces.id=workspace_id
                    WHERE company_id=? GROUP BY users.id ORDER BY MIN(memberships.created_at)""", (company_id,)).fetchall()
             first = connection.execute("SELECT id FROM workspaces WHERE company_id=? ORDER BY created_at, rowid LIMIT 1", (company_id,)).fetchone()
-        return CompanyDetail(**found[0].model_dump(), members=[CompanyMember(**dict(row)) for row in members],
+            details = self.company_details(connection, company_id)
+        return CompanyDetail(**found[0].model_dump(), details=details, members=[CompanyMember(**dict(row)) for row in members],
                              history=self.events(first[0], 50, area="company") if first else [], **self._sso_facts(company_id))
 
     def change_company(self, company_id: str, change: CompanyChange, user_id: str) -> bool:
