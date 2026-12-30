@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>SignalOps: know what backs every line before you send it</title>
-  <meta name="description" content="SignalOps reads public pages, finds a reason to contact a company now, and drafts the message with the source beside each line.">
+  <meta name="description" content="SignalOps researches the companies you want to sell to, finds a reason to contact one now, and drafts the message with the source beside each line.">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/static/favicon-32x32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" sizes="180x180">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://signalops.sabarishraja.com/">
   <meta property="og:title" content="Know what backs every line before you send it">
-  <meta property="og:description" content="SignalOps reads public pages, finds a reason to contact a company now, and drafts the message with the source beside each line.">
+  <meta property="og:description" content="SignalOps researches the companies you want to sell to, finds a reason to contact one now, and drafts the message with the source beside each line.">
   <meta property="og:image" content="https://signalops.sabarishraja.com/static/og-image.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
@@ -30,13 +30,12 @@
       <a class="logo" href="/"><span class="logo-mark"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 6h11M4.5 10h7M4.5 14h9"/></svg></span>SignalOps</a>
       <nav aria-label="Main">
         <a href="#how">How it works</a>
-        <a href="#accuracy">Accuracy</a>
         <!--demo-->
-        <a href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Case study</a>
-        <a href="https://github.com/sabarishraja/signalops-ai">GitHub</a>
+        <a href="#controls">Controls</a>
         <!--/demo-->
-        <!--service-->
+        <a href="#accuracy">Accuracy</a>
         <a href="/security">Security</a>
+        <!--service-->
         <a href="/signin">Sign in</a>
         <!--/service-->
       </nav>
@@ -48,13 +47,13 @@
       <div class="wrap">
         <div>
           <h1>Know what backs every line before you send it</h1>
-          <p class="lede">SignalOps reads public pages, finds a reason to contact a company now, and drafts the message. You see the source beside each line and approve every draft yourself.</p>
+          <p class="lede">SignalOps researches the companies you want to sell to, finds a reason to contact one now, and drafts the message. Your team sees the source beside each line and approves every draft.</p>
           <!--demo-->
           <div class="actions">
-            <a class="btn primary" href="/app">Open the live demo</a>
-            <a class="btn" href="/app#company">Start from your website</a>
+            <a class="btn primary" href="#how">See how it works</a>
+            <a class="btn" href="/security">Read about security</a>
           </div>
-          <p class="try">The demo starts with fictional companies. SignalOps never sends a message.</p>
+          <p class="try">SignalOps never messages anyone for you.</p>
           <!--/demo-->
           <!--service-->
           <div class="actions">
@@ -65,7 +64,7 @@
           <!--/service-->
         </div>
         <div class="draft">
-          <h2>Draft lines for Aster Relay</h2>
+          <h2>Example: draft lines for Aster Relay, a fictional company</h2>
           <ul>
             <li><span><span class="chip chip-src">Source</span></span><div><p class="line"><mark class="mark-src">Hi, I’m reaching out about Aster Relay’s AI product launch.</mark></p><p class="note">“Aster Relay announced the launch of AI agents for triaging support conversations and drafting responses for operator review.”<br>Product note, Nov 28, 2026</p></div></li>
             <li><span><span class="chip chip-sel">Seller claim</span></span><div><p class="line"><mark class="mark-sel">New AI workloads may create model-access, routing, or usage-visibility gaps.</mark></p><p class="note">From your seller profile. A hypothesis, not a fact.</p></div></li>
@@ -75,46 +74,71 @@
       </div>
     </section>
 
-    <!--service-->
-    <section id="start">
-      <div class="wrap">
-        <h2>Set up in three answers</h2>
-        <p class="lede">You need your product, a list of companies and a work email.</p>
-        <div class="three">
-          <div><h3>Register your company</h3><p>Use your work email. We send you a link, so there is no password to manage.</p></div>
-          <div><h3>Describe your product</h3><p>Say what it does, the problem it solves and who buys it. Drafts use your words and mark them as your claims.</p></div>
-          <div><h3>Name who to research</h3><p>Paste company websites or page links. The agents read their public pages now, and again every week if you want.</p></div>
+    <section id="setup">
+      <div class="wrap split">
+        <div>
+          <h2>What your company sets up</h2>
+          <p class="lede">Your product and a list of companies are enough to start. Add rules and agents when you need them.</p>
+          <!--service-->
+          <p class="lede">Register with your work email. We send you a link, so there is no password to manage.</p>
+          <!--/service-->
         </div>
+        <dl class="rows">
+          <div><dt>Your product</dt><dd>What it does, the problem it solves and who buys it. Drafts mark these lines as your claims, not as facts.</dd></div>
+          <div><dt>Who to research</dt><dd>Company websites, links to their pages, or a CSV.</dd></div>
+          <div><dt>Your writing rules</dt><dd>Phrases to avoid, the longest email you allow, and whether exclamation marks are fine. A draft that breaks a rule is held and says why.</dd></div>
+          <div><dt>Your own agents</dt><dd>Tell one what to look for, such as a pricing change or a new partner. Try it on stored pages before you put it to work.</dd></div>
+        </dl>
       </div>
     </section>
-    <!--/service-->
 
     <section id="how" class="wash">
       <div class="wrap">
-        <h2>From a list of companies to messages you can defend</h2>
-        <p class="lede">One loop, repeated for each client or campaign.</p>
-        <div class="three">
-          <div><h3>Run a campaign</h3><p>Add company domains or import a CSV. SignalOps reads their public pages and keeps the date and the exact words it found.</p></div>
-          <div><h3>Review beside the source</h3><p>Each line is labeled as a source, a seller claim, a question or unbacked. You approve one draft at a time.</p></div>
-          <div><h3>Export or report</h3><p>Take approved text to your own tools, or give the client a report with every source listed.</p></div>
-        </div>
+        <h2>How a run goes</h2>
+        <p class="lede">The agents do the reading and the first draft. A person makes the decision.</p>
+        <ol class="steps">
+          <li><h3>Read public pages</h3><p>Agents read each company’s public pages and follow its robots rules. They store the link, the words they found and the date they read them.</p></li>
+          <li><h3>Find a reason to write now</h3><p>They look for fifteen kinds of signal, such as a funding round, a new leader or an AI launch. Each signal keeps the sentence it rests on.</p></li>
+          <li><h3>Match and rank</h3><p>Signals are matched to your product, and a score with six visible parts puts the companies in order.</p></li>
+          <li><h3>Draft, then check</h3><div><p>One agent writes the email, LinkedIn message, call notes and follow-up. A second labels every line:</p>
+            <ul class="labels"><li><span class="chip chip-src">Source</span> A stored page backs it.</li><li><span class="chip chip-sel">Seller claim</span> Your own words back it.</li><li><span class="chip chip-plain">Question</span> It claims nothing.</li><li><span class="chip chip-no">No source</span> Nothing backs it.</li></ul></div></li>
+          <li><h3>Approve, then export</h3><div><p>Your team approves one draft at a time. Take approved text out as CSV or JSON, or print a report that lists every source.</p>
+            <!--service-->
+            <p>You can also send approved drafts to HubSpot, Slack or a signed webhook.</p>
+            <!--/service-->
+          </div></li>
+        </ol>
+        <!--service-->
+        <p class="aside">Have a campaign checked again every week, and new signals and sources are listed first.</p>
+        <!--/service-->
       </div>
     </section>
 
-    <section>
+    <section id="controls">
       <div class="wrap">
-        <h2>Built for work you put your name on</h2>
-        <!--demo-->
-        <p class="lede">For founders who still sell, and for small agencies with several clients.</p>
-        <!--/demo-->
-        <!--service-->
-        <p class="lede">For sales teams and agencies that need to show where every claim came from.</p>
-        <!--/service-->
-        <div class="three">
-          <div><h3>Clients stay separate</h3><p>Each client has its own workspace for campaigns, profiles, watches and approvals.</p></div>
-          <div><h3>See only what changed</h3><p>Rerun a campaign weekly. New signals and new sources are listed first, with the quote.</p></div>
-          <div><h3>Weak evidence stays visible</h3><p>If nothing supports a reason to write, SignalOps says so and holds the drafts.</p></div>
+        <h2>Controls for work you put your name on</h2>
+        <p class="lede">The server enforces these. <a href="/security">Read what is in place and what is not</a>.</p>
+        <div class="pairs">
+          <div><h3>A person approves every draft</h3><p>There is no bulk approve. A line with no source has to be removed, reworded or confirmed by a person before the draft can be approved.</p></div>
+          <div><h3>Weak evidence stays visible</h3><p>If nothing supports a reason to write, SignalOps says so and holds the drafts. You can also see the sentences it turned down, and why.</p></div>
+          <!--service-->
+          <div><h3>Three roles</h3><p>Owners manage people and settings, members research and approve, and viewers read and leave feedback. The server checks the role on every request.</p></div>
+          <div><h3>Audit log</h3><p>Owners see who ran, edited, approved and exported what, and when. They can export the log, and the app has no way to change an entry.</p></div>
+          <div><h3>Companies stay apart</h3><p>Each company’s work is closed to every other company. Keep a separate workspace for each client or team.</p></div>
+          <div><h3>Your own sign-in</h3><p>Use your OpenID Connect provider and require it. So far this is tested with a simulated provider only.</p></div>
+          <!--/service-->
         </div>
+        <!--demo-->
+        <div class="later">
+          <h3>For company accounts</h3>
+          <p>This site is not open for company registration. These controls are built, and work on a server with company accounts turned on.</p>
+          <dl class="rows">
+            <div><dt>Three roles</dt><dd>Owners manage people and settings, members research and approve, and viewers read and leave feedback.</dd></div>
+            <div><dt>Audit log</dt><dd>Owners see who ran, edited, approved and exported what, and when. The app has no way to change an entry.</dd></div>
+            <div><dt>Separate companies</dt><dd>Each company’s work is closed to every other company.</dd></div>
+          </dl>
+        </div>
+        <!--/demo-->
       </div>
     </section>
 
@@ -137,18 +161,6 @@
     </section>
 
     <!--service-->
-    <section id="team">
-      <div class="wrap">
-        <h2>Ready for a team</h2>
-        <p class="lede">Each company’s work is closed to every other company. <a href="/security">Read how it is protected</a>.</p>
-        <div class="three">
-          <div><h3>Roles</h3><p>Owners manage people and settings, members research and approve, and viewers read and leave feedback.</p></div>
-          <div><h3>Audit log</h3><p>See who ran, edited, approved and exported what, and when. Export it at any time.</p></div>
-          <div><h3>Your tools</h3><p>Send approved drafts to HubSpot, Slack or a signed webhook, or work through API keys.</p></div>
-        </div>
-      </div>
-    </section>
-
     <section class="closing">
       <div class="wrap">
         <h2>Start with one product and five companies</h2>
@@ -158,22 +170,21 @@
     <!--/service-->
 
     <!--demo-->
-    <section id="about">
+    <section id="about" class="compact">
       <div class="wrap">
         <h2>Open source, built by Sabarish Raja</h2>
-        <p class="lede">The code, the tests and the accuracy checks are all public. Read how it was built, or run it yourself.</p>
-        <div class="actions">
-          <a class="btn" href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">Read the case study</a>
-          <a class="btn" href="https://github.com/sabarishraja/signalops-ai">View on GitHub</a>
-          <a class="btn" href="https://www.linkedin.com/in/sabarishraja03">Connect on LinkedIn</a>
-        </div>
+        <p>The code, the tests and the accuracy checks are public. Read the <a href="https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md">case study</a>, the code on <a href="https://github.com/sabarishraja/signalops-ai">GitHub</a>, or connect on <a href="https://www.linkedin.com/in/sabarishraja03">LinkedIn</a>.</p>
       </div>
     </section>
 
-    <section class="closing">
+    <section id="sample" class="compact wash">
       <div class="wrap">
-        <h2>Review a sample draft yourself</h2>
-        <a class="btn light" href="/app#review">Open the review queue <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
+        <h2>Look around a sample workspace</h2>
+        <p>Its companies are fictional and their sources are simulated, so nothing in it describes a real business.</p>
+        <div class="actions">
+          <a class="btn" href="/app">Open the sample workspace</a>
+          <a class="btn" href="/app#review">Review a sample draft</a>
+        </div>
       </div>
     </section>
     <!--/demo-->
