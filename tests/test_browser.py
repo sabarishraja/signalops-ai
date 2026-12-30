@@ -162,7 +162,9 @@ def test_front_page_shows_what_backs_each_line(page):
     page.goto("/")
     expect(page.get_by_role("heading", level=1)).to_have_text("Know what backs every line before you send it")
     expect(page.locator(".draft .chip")).to_have_text(["Source", "Seller claim", "No source"])
-    page.get_by_role("link", name="Open the live demo").first.click()
+    page.get_by_role("link", name="See how it works").click()
+    expect(page.locator("#how")).to_be_in_viewport()
+    page.get_by_role("link", name="Open the sample workspace").click()
     expect(page).to_have_url(re.compile(r"/app$"))
     expect(page.get_by_role("link", name=re.compile("^Aster Relay")).first).to_be_visible()
 

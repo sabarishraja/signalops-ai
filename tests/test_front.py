@@ -1,5 +1,6 @@
 import re
 
+import pytest
 
 
 def test_front_page_and_app_routes(client):
@@ -14,6 +15,46 @@ def test_front_page_and_app_routes(client):
         assert external <= {"https://signalops.sabarishraja.com/", "https://www.linkedin.com/in/sabarishraja03",
                             "https://github.com/sabarishraja/signalops-ai",
                             "https://github.com/sabarishraja/signalops-ai/blob/main/docs/case-study.md"}, external
+
+
+def main_of(page):
+    return page[page.index("<main"):page.index("</main>")]
+
+
+@pytest.mark.parametrize("public", [False, True])
+def test_without_company_registration_the_page_sells_the_product_and_keeps_the_sample_for_last(make_client, public):
+    http, _ = make_client(public_mode=public)
+    page = http.get("/").text
+    before, last = page.split('<section id="sample"')
+    assert 'href="/app' not in before and "/register" not in page and "/signin" not in page
+    assert "demo" not in re.sub(r"<!--.*?-->", "", page).lower()
+    assert before.index('id="setup"') < before.index('id="how"') < before.index('id="controls"') < before.index('id="accuracy"') < before.index('id="about"')
+    assert "<section" not in last and 'href="/app"' in last and 'href="/app#review"' in last and "fictional" in last
+    hero = main_of(page).split("</section>")[0]
+    assert re.search(r'class="btn primary" href="([^"]+)"', hero).group(1) == "#how"
+    # What only a server with company accounts has is never shown as part of this site.
+    controls = " ".join(before.split('id="controls"')[1].split("</section>")[0].split())
+    assert "This site is not open for company registration" in controls
+    assert "HubSpot" not in page and "ingle sign-on" not in page and "every week" not in page
+
+
+def test_the_service_leads_with_registration_and_has_no_sample(service):
+    page = service.get("/").text
+    assert re.findall(r'class="btn[^"]*" href="([^"]+)"', main_of(page)) == ["/register", "/signin", "/register"]
+    assert 'id="sample"' not in page and 'href="/app' not in page and 'id="about"' not in page
+    assert "demo" not in re.sub(r"<!--.*?-->", "", page).lower() and "not open for company registration" not in page
+    for section in ("setup", "how", "controls", "accuracy"):
+        assert f'<section id="{section}"' in page
+
+
+@pytest.mark.parametrize("mode", ["client", "service"])
+def test_front_page_is_whole_in_both_modes(request, mode):
+    """Cutting the other mode's blocks must leave no marker, no dead jump link and no repeated id."""
+    page = request.getfixturevalue(mode).get("/").text
+    ids = re.findall(r'\sid="([^"]+)"', page)
+    assert f"<!--{'demo' if mode == 'service' else 'service'}-->" not in page and "\u2014" not in page
+    assert len(ids) == len(set(ids)) and set(re.findall(r'href="#([^"]+)"', page)) <= set(ids)
+    assert page.count("<section") == page.count("</section>") and page.count("<div") == page.count("</div>")
 
 
 def test_front_page_numbers_match_the_evals(client):
