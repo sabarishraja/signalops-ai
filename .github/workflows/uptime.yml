@@ -3,7 +3,7 @@ name: Uptime
 # Asks the servers from outside whether they answer. A failed job makes GitHub email whoever last changed the schedule.
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "3-58/5 * * * *"  # Off the round minutes, when GitHub drops scheduled jobs most.
   workflow_dispatch:
 
 permissions: {}
