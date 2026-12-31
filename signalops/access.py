@@ -24,7 +24,7 @@ SESSION_COOKIE = "signalops_session"
 # Routes that answer without a session on a private server.
 OPEN_PATHS = frozenset({"/api/health", "/api/ready", "/api/public", "/api/session", "/api/auth/register", "/api/auth/request",
                         "/api/auth/verify", "/api/auth/signout", "/api/auth/sso/lookup", "/api/auth/sso/start",
-                        "/api/auth/sso/callback"})
+                        "/api/auth/sso/callback", "/api/try-line"})
 READ = ("GET", "HEAD", "OPTIONS")
 VIEWER_MAY = "/api/drafts/{draft_id}/feedback"  # The one change a viewer may make to a workspace.
 LOG = logging.getLogger("signalops.access")

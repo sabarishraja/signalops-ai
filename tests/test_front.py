@@ -24,7 +24,8 @@ def main_of(page):
 @pytest.mark.parametrize("public", [False, True])
 def test_without_company_registration_the_page_sells_the_product_and_keeps_the_sample_for_last(make_client, public):
     http, _ = make_client(public_mode=public)
-    page = http.get("/").text
+    with http:
+        page = http.get("/").text
     before, last = page.split('<section id="sample"')
     assert 'href="/app' not in before and "/register" not in page and "/signin" not in page
     assert "demo" not in re.sub(r"<!--.*?-->", "", page).lower()
@@ -116,3 +117,23 @@ def test_the_privacy_page_matches_the_code():
     assert "signalops_session" in text and "signalops_workspace" in text
     assert "signalops_sso" in text and "10 minutes" in text  # sso.STATE_LIFETIME
     assert "24 hours" in text  # public.cleanup
+
+
+def test_the_accuracy_squares_are_the_unseen_results(client):
+    """Every square, and the sentence behind it, is recomputed from the unseen set."""
+    from html import unescape
+    from pathlib import Path
+
+    from signalops import agents, evals
+
+    cases = {case["id"]: case for case in evals.load_signal_cases(Path(evals.CASES) / "holdout.json")}
+    result = evals.evaluate_signals(list(cases.values()))
+    expected = [("wrong", *item) for item in result.false_alarms] + [("missed", *item) for item in result.misses]
+    expected += [("found", name, key) for name, case in cases.items() for key in case["expected"] if (name, key) not in result.misses]
+    page = client.get("/").text
+    shown = [tuple(map(unescape, item)) for item in re.findall(r'<i class="(\w+)" data-signal="([^"]*)" data-text="([^"]*)"', page)]
+    assert sorted(shown) == sorted((kind, agents.RULES[key].label, cases[name]["excerpt"]) for kind, name, key in expected)
+    score = result.overall
+    for text in (f"It flagged {score.tp + score.fp}.", f"{score.tp + score.fn} were there.", f"{score.tp} were real", f"found {score.tp},",
+                 f"{score.fp} flagged but wrong, {score.tp} found, {score.fn} missed"):
+        assert text in page, text

@@ -159,7 +159,7 @@ def test_the_writer_gets_the_sellers_own_sentences(monkeypatch):
 def test_the_model_does_not_judge_the_sellers_own_sentences_but_does_judge_a_rewording(monkeypatch):
     account, _ = fixture_account()
     first = account.recommendations[0]
-    reworded = f"{first.product} helps teams lose control."
+    reworded = f"{first.product} may bring routing and access policies into a layer."
     copy = crew.TemplateWriter().write(account, {})
     copy["cold_call"] = (" ".join([*crew.pitch(first), reworded]), copy["cold_call"][1])
     fake = FakeProvider([all_supported()])

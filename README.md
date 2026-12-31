@@ -18,7 +18,7 @@ It's built for founders who still do the selling, and for small GTM agencies who
 
 1. **Pick a seller and an audience.** A campaign names the seller profile (whose products you're selling) and filters such as industry, geography, company size, or a list of companies and URLs.
 2. **Discover and research.** The agents find candidate companies, then fetch public pages and recent news for each one. Every source is stored with its URL, excerpt and retrieval time. When a company's own site links to a public job board (Greenhouse, Lever or Ashby), up to two relevant open roles are read too. The account page lists every place the agents looked and what came of it, including pages a site's robots rules refused.
-3. **Detect signals.** Rules find fifteen kinds of buying signals. Ten are technical, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. Five are timing signals, business events that say why now: a funding round, a new leader, a compliance program, a market expansion or an acquisition. An optional model can add signals, but only with an exact quote that it can tie to a stored source. The account page marks the sentence each signal rests on, says whether a rule or a model found it, and lists sentences that looked like a signal but were turned down, with the reason. [Agents you make](#agents) can look for more.
+3. **Detect signals.** Rules find fifteen kinds of buying signals. Ten are technical, such as an AI launch, API expansion, platform hiring or a Kubernetes rollout. Five are timing signals, business events that say why now: a funding round, a new leader, a compliance program, a market expansion or an acquisition. A launch or business event from over a year ago does not count, and neither does a large vendor's own news quoted on a partner's site. An optional model can add signals, but only with an exact quote that it can tie to a stored source. The account page marks the sentence each signal rests on, says whether a rule or a model found it, and lists sentences that looked like a signal but were turned down, with the reason. [Agents you make](#agents) can look for more.
 4. **Match and prioritize.** Signals map to the seller's products, with a problem hypothesis, a discovery question, a disqualifier and the roles to contact. A six-part score ranks the accounts.
 5. **Draft, fact-check, revise.** An agent crew writes and checks the outreach. A **Writer** drafts six channels: email, LinkedIn, cold call, follow-up, objection handling and handoff. An independent **Fact-checker** then labels every line:
    - **Source:** the line comes from a stored source, and links to it.
@@ -87,7 +87,7 @@ Offline results (rules only, no model):
 | --- | --- | --- |
 | Signal precision | 100% (86 excerpts) | **81%** (35 excerpts) |
 | Signal recall | 86% | **74%** |
-| Line attribution accuracy | 94% (33 lines) | n/a |
+| Line attribution accuracy | 95% (37 lines) | n/a |
 | Unsupported lines caught | 100% | n/a |
 
 The dev set was used while fixing the rules. The holdout was written afterwards and is never used for tuning, so it's the fairer number.

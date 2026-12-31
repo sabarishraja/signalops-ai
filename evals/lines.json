@@ -22,6 +22,10 @@
         {"text": "Looking forward to hearing from you.", "kind": "ask"},
         {"text": "Your team doubled its support headcount last month.", "kind": "unsupported"},
         {"text": "Brightwell saved 40 percent on support costs with its agents.", "kind": "unsupported"},
+        {"text": "Kong AI Gateway cuts costs by half.", "kind": "unsupported", "note": "Names the product, and adds a claim the seller never made."},
+        {"text": "AI product launch means you doubled revenue.", "kind": "unsupported", "note": "Names the topic, and adds a fact no source has."},
+        {"text": "Your AI product launch was the largest in Europe.", "kind": "unsupported"},
+        {"text": "I read about your AI product launch on your site.", "kind": "evidence"},
         {"text": "I noticed Brightwell is migrating to microservices.", "kind": "unsupported"},
         {"text": "Your CEO said AI is the top priority for 2027.", "kind": "unsupported"}
       ]

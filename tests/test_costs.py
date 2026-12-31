@@ -97,7 +97,7 @@ def test_every_model_call_has_a_longest_answer(monkeypatch):
 
     campaign = Campaign(id="c", created_at=now(), name="A")
     page = Evidence(id="e", title="t", url="https://a.example/", excerpt="Acme launched its new pricing today.", retrieved_at=now(), source_type="company page", origin="Fetched public page")
-    for call in (lambda: MODEL.classify([page], ["ai"]), lambda: MODEL.draft_profile([page], {}), lambda: MODEL.extract_companies([], campaign),
+    for call in (lambda: MODEL.classify([page], {"ai": "meaning"}), lambda: MODEL.draft_profile([page], {}), lambda: MODEL.extract_companies([], campaign),
                  lambda: crew._ask(MODEL, "s", {}), lambda: scouts.by_model(scout(), [page], MODEL)):
         with pytest.raises(ProviderError):
             call()

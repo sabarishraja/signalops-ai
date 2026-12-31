@@ -114,6 +114,18 @@ CHECKER_PROMPT = (
 )
 
 
+def whole(excerpt: str, limit: int = 900) -> str:
+    """The start of an excerpt, ending with a whole sentence. A writer copies what it is shown, stumps included."""
+    text = excerpt[:limit].rstrip()
+    if len(text) < len(excerpt.rstrip()) or not re.search(r"[.!?][”\"’')*]*$", text):
+        ends = [found.end() for found in re.finditer(r"(?<!\b[A-Z])(?<!\bInc)(?<!\bLtd)(?<!\bDr)[.!?][”\"’')*]*(?=\s)", text + ("" if len(excerpt) > limit else " "))]
+        if ends:
+            return text[:ends[-1]]
+        if len(excerpt) > limit:
+            return text.rpartition(" ")[0]
+    return text
+
+
 def pitch(item: Recommendation) -> list[str]:
     """What may be said about the product: the seller's own sentences. A model that rewords them can turn them around."""
     return [f"{text.strip().rstrip('.')}." if not text.strip().endswith(("?", "!")) else text.strip()
@@ -121,7 +133,7 @@ def pitch(item: Recommendation) -> list[str]:
 
 
 PURPOSE: dict[Channel, str] = {
-    "email": "The first email to the recipient, who has never heard from the seller. Fact, pitch, question.",
+    "email": "The first email to the recipient, who has never heard from the seller. Fact, pitch, question. The fact is something that happened, taken from the evidence listed under signals, never a description of what the account is or does.",
     "linkedin": "A connection note of at most 280 characters. One fact, one question.",
     "cold_call": "What the seller says aloud in the first half minute. One fact, the pitch, one question.",
     "follow_up": "A second email some days later. Do not mention earlier messages. Bring a different fact if there is one.",
@@ -146,7 +158,7 @@ class ModelWriter:
         user = {
             "account": {"name": account.name, "domain": account.domain, "industry": account.industry},
             "evidence": [
-                {"id": ref, "title": account.evidence[index].title, "excerpt": account.evidence[index].excerpt[:600]}
+                {"id": ref, "title": account.evidence[index].title, "excerpt": whole(account.evidence[index].excerpt)}
                 for index, ref in enumerate(refs)
             ],
             "signals": [
@@ -195,7 +207,7 @@ class ModelChecker:
         for draft_index, draft in enumerate(drafts):
             for line_index, line in enumerate(draft.review.lines):
                 if line.kind == "evidence" and line.evidence_id in sources:
-                    cited = sources[line.evidence_id].excerpt[:600]
+                    cited = sources[line.evidence_id].excerpt
                 elif line.kind == "seller" and line.text not in own_words:  # Code wrote those, so there is nothing to judge.
                     cited = seller[:600]
                 else:
@@ -212,11 +224,30 @@ class ModelChecker:
                 line = drafts[draft_index].review.lines[line_index]
             except (ValueError, IndexError):
                 continue  # An index the checker invented changes nothing.
+            if line.kind == "evidence" and line.evidence_id in sources and repeats(line.text, sources[line.evidence_id].excerpt, account):
+                continue  # The source says it in the same words, so there is nothing to judge.
             if line.kind in ("evidence", "seller"):
                 line.kind = "unsupported"
                 line.note = "Fact-checker: " + (verdict.reason or "the cited text does not support this line.")
         for draft in drafts:
             _suggest_sources(draft)
+
+
+LEAD_IN = frozenset("i we saw noticed read that they it the company".split())
+
+
+def repeats(line: str, excerpt: str, account: Account) -> bool:
+    """Whether a line says only what a sentence of its source says, word for word, after "I saw that" and the account's name."""
+    def words(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", text.casefold())
+
+    said, skip = words(line), LEAD_IN | set(words(account.name))
+    while said and said[0] in skip:
+        said = said[1:]
+    if len(said) < 5:
+        return False
+    wanted = " " + " ".join(said) + " "
+    return any(wanted in " " + " ".join(words(sentence)) + " " and not agents.objection(sentence, False) for sentence in agents.sentences(excerpt))
 
 
 def _message(agent: str, action: str, detail: str) -> AgentMessage:
@@ -256,6 +287,8 @@ def run_crew(
 ) -> tuple[list[Draft], list[AgentMessage]]:
     fallback_writer = fallback_writer or TemplateWriter()
     fallback_checker = fallback_checker or RuleChecker()
+    if writer.revises and not account.recommendations:
+        writer, checker = TemplateWriter(), RuleChecker()  # Nothing to pitch: a model would make something up.
     max_rounds = min(max_rounds, 2)  # The model budget: write, check, revise, re-check.
     trace: list[AgentMessage] = []
     feedback: Feedback = {}
@@ -311,15 +344,37 @@ def _replace_untraced(account: Account, drafts: list[Draft], rules: WritingRules
         return
     templates = agents.build_drafts(account, TemplateWriter().write(account, {}))
     RuleChecker().check(templates, account)
-    replaced = []
+    replaced, retitled = [], []
     for index, template in enumerate(templates):
+        if _retitle(drafts[index], template):
+            rounds = drafts[index].review.rounds
+            RuleChecker().check([drafts[index]], account)
+            drafts[index].review.rounds = rounds
+            style.apply(drafts[index], rules)
+            retitled.append(template.channel)
+            continue
         if _loose(drafts[index]) and not _loose(template):
             template.review.rounds = drafts[index].review.rounds
             style.apply(template, rules)
             drafts[index] = template
             replaced.append(template.channel)
+    if retitled:
+        trace.append(_message("Fact-checker", "retitled", f"Only the subject had no source, so a plain one is used: {', '.join(retitled)}."))
     if replaced:
         trace.append(_message("Fact-checker", "replaced", f"Still without a source after the revision, so the template is used: {', '.join(replaced)}."))
+
+
+def _retitle(draft: Draft, template: Draft) -> bool:
+    """Swap an untraced subject for the template's, when every other line of the draft is fine."""
+    untraced = [line.text for line in draft.review.lines if line.kind == "unsupported"]
+    subject, _, rest = draft.body.partition("\n")
+    plain = template.body.partition("\n")[0]
+    if (len(untraced) != 1 or not subject.startswith("Subject:") or untraced[0] != subject.removeprefix("Subject:").strip()
+            or not plain.startswith("Subject:") or template.review.lines[0].kind == "unsupported"
+            or any(item.startswith("Critical") for item in draft.review.issues)):
+        return False
+    draft.body = draft.generated_body = f"{plain}\n{rest}"
+    return True
 
 
 def _reason(exc: Exception) -> str:

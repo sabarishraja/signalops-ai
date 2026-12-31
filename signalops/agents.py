@@ -9,7 +9,7 @@ from .models import (
     Account, Action, Campaign, Channel, Draft, Evidence, Ground, LineCheck, NearMiss, Persona, Product,
     QualityReview, Recommendation, Scout, ScorePart, Signal, Verdict, now,
 )
-from .providers import DEMO_DATE, Classification, is_match
+from .providers import DEMO_DATE, WANTS_AGENCIES, Classification, is_agency, is_match
 from .store import identifier
 
 
@@ -58,12 +58,57 @@ RULES = {
                               "recent acquisition", "Integrating an acquired company often forces a review of overlapping systems and vendors.", "timing"),
 }
 TIMING = frozenset(key for key, rule in RULES.items() if rule.kind == "timing")
+EVENTS = TIMING | {"ai_launch", "developer_platform"}  # Things that happen once, so their news goes stale.
+OLD_NEWS_DAYS = 365
+# What the model is told each category means. A bare name such as "ai_scale" was guessed at.
+MEANINGS = {
+    "ai_launch": "the company released or announced its own product or feature that uses AI",
+    "ai_hiring": "the company has an open role or is hiring for AI or machine learning work",
+    "platform_hiring": "the company has an open role or is hiring for platform engineering or infrastructure",
+    "ai_scale": "the company itself runs more AI model traffic, routes requests between models, or uses several model providers. Not a product launch",
+    "api_expansion": "the company opened, extended or grew the use of its own APIs",
+    "developer_platform": "the company launched a platform or portal for developers",
+    "microservices": "the company is moving its own systems to microservices",
+    "kubernetes": "the company runs, adopts or is moving its own systems to Kubernetes",
+    "multi_cloud": "the company runs its own systems on more than one cloud provider",
+    "modernization": "the company replaces or modernizes its own old systems. Not a service or product it sells to others",
+    "funding": "the company raised money from investors",
+    "leadership": "the company appointed or hired a senior leader",
+    "compliance": "the company earned or is working toward a security or privacy certification",
+    "expansion": "the company opened an office or entered a new market or region",
+    "acquisition": "the company bought or merged with another company",
+}
+# A model's quote must at least mention what its category is about.
+SUBJECT = {key: re.compile(pattern, re.I) for key, pattern in {
+    "ai_launch": r"\bAI\b|artificial intelligence|machine learning|\bML\b|LLM|GPT|generative|agentic|\bagents?\b|copilot|assistant|chatbot|\bbots?\b",
+    "ai_hiring": r"hir(?:e|ing)|recruit|\broles?\b|opening|position|engineer|scientist|\bjoin",
+    "platform_hiring": r"hir(?:e|ing)|recruit|\broles?\b|opening|position|engineer|\bjoin",
+    "ai_scale": r"^(?=.*(?:\bAI\b|\bmodels?\b|LLM|inference|generative|token))(?=.*(?:\bscal|rout|traffic|volume|request|workload|provider|\bmultiple\b|\bseveral\b|\btwo\b|\bthree\b))",
+    "api_expansion": r"\bAPIs?\b|\bSDKs?\b|webhook|endpoint|developer",
+    "developer_platform": r"developer|\bSDKs?\b|\bAPIs?\b",
+    "microservices": r"micro-?services?|monolith|service-oriented|independent services",
+    "kubernetes": r"kubernetes|\bk8s\b|\b(?:EKS|GKE|AKS)\b|containers?\b|clusters?\b",
+    "multi_cloud": r"multi-?cloud|hybrid|\bclouds\b|cloud providers|(?:AWS|Azure|GCP|Google Cloud).+(?:AWS|Azure|GCP|Google Cloud)",
+    "modernization": r"legacy|moderni[sz]|replac|mainframe|rebuil|rewr|migrat|retir",
+    "funding": r"rais|fund|round|\bseries\b|invest|capital|[$€£]",
+    "leadership": r"chief|\bC[A-Z]O\b|\bCISO\b|officer|\bVP\b|president|\bhead\b|director|\bleads?\b|leader",
+    "compliance": r"\bSOC\b|\bISO\b|HIPAA|HITRUST|FedRAMP|\bPCI\b|GDPR|CMMC|complian|certif|audit|authori[sz]",
+    "expansion": r"office|market|region|headquarter|operations|expan|country|countries|\benter|presence|\bopen",
+    "acquisition": r"acqui|merg|\bb(?:uy|ought)|purchas",
+}.items()}
+# A sentence that opens with a large vendor's own news. Partners quote it on their sites.
+VENDOR_NEWS = re.compile(
+    r"^\W*(?:(?:today|(?:this|last) \w+|in \w+(?: \d{4})?),?\s+)?"
+    r"(Microsoft|Google|Amazon|AWS|OpenAI|Anthropic|Salesforce|Apple|Meta|Nvidia|Oracle|SAP|IBM|ServiceNow|Adobe|Databricks|Snowflake|GitHub|Atlassian|Shopify)"
+    r"(?:['’]s?\b|\s+(?:Cloud\s+)?(?:(?:has|is|just|recently)\s+)*"
+    r"(?:launch|introduc|announc|unveil|releas|roll|debut|rais|acquir|open|expand|appoint|hir|nam)\w*)", re.I)
 # Hedged, paused or forecast plans are not initiatives the company has started.
 AMBIGUOUS = re.compile(
     r"\b(?:on hold|could|proposed|explor\w+|not|consider\w+|might|cancell?ed|paus\w+|froze|frozen|freez\w+|halt\w*|"
     r"expect\w*|predict\w*|forecast\w*)\b",
     re.I,
 )
+SAME_NEWS = re.compile(r"\b(?:this|the) (?:new |latest )?(?:release|launch|update|version|announcement|wave)\b", re.I)
 
 
 # Copy addressed to the reader, or about the vendor's customers, describes no event at the company itself.
@@ -133,9 +178,42 @@ def judge(pattern: str, timing: bool, text: str) -> tuple[list[str], list[tuple[
     return accepted, refused
 
 
-def _rule_quotes(category: str, excerpt: str) -> list[str]:
+def _not_theirs(sentence: str, text: str, account: Account) -> str:
+    """Why a sentence is another company's news. Empty when it names this one, speaks as "we", or no vendor is behind it.
+
+    "This release adds AI agents" is the vendor's news too when an earlier sentence of the same text opened with it.
+    """
+    own = {*account.name.casefold().split()[:1], account.domain.split(".")[0].casefold()} - {""}
+    if re.search(r"\b(?:we|our)\b", sentence, re.I) or any(name in sentence.casefold() for name in own):
+        return ""
+    vendor = VENDOR_NEWS.search(sentence)
+    if not vendor and SAME_NEWS.search(sentence):
+        earlier = sentences(text[:max(text.find(sentence), 0)])
+        vendor = next((found for item in earlier if (found := VENDOR_NEWS.search(item)) and _not_theirs(item, "", account)), None)
+    return f"It is about {vendor.group(1)}, not {account.name}." if vendor else ""
+
+
+def _old_news(category: str, source: Evidence, account: Account) -> str:
+    """Why a source is too old for this signal. Empty when it is not, or when nobody knows its date."""
+    if account.mode == "demo" or category not in EVENTS or not source.published_at:
+        return ""
+    days = _age(source.published_at, account.mode)
+    return f"It was published on {source.published_at[:10]}, too long ago to be a reason to write now." if days and days > OLD_NEWS_DAYS else ""
+
+
+def _rule_quotes(category: str, source: Evidence, account: Account) -> list[str]:
     rule = RULES[category]
-    return judge(rule.pattern, rule.kind == "timing", excerpt)[0]
+    if _old_news(category, source, account):
+        return []
+    return [item for item in judge(rule.pattern, rule.kind == "timing", source.excerpt)[0] if not _not_theirs(item, source.excerpt, account)]
+
+
+def _model_quote_counts(item: Classification, source: Evidence | None, account: Account) -> bool:
+    """The quote is in its source, and its whole sentence is neither a plan, old news nor another company's news."""
+    if source is None or item.category not in RULES or _old_news(item.category, source, account):
+        return False
+    around = fair_sentence(item.quote, source.excerpt, item.category in TIMING)
+    return around is not None and bool(SUBJECT[item.category].search(around)) and not _not_theirs(around, source.excerpt, account)
 
 
 def near_misses(account: Account) -> list[NearMiss]:
@@ -144,6 +222,11 @@ def near_misses(account: Account) -> list[NearMiss]:
     for source in account.evidence:
         for key, rule in RULES.items():
             accepted, refused = judge(rule.pattern, rule.kind == "timing", source.excerpt)
+            for sentence in list(accepted):
+                reason = _old_news(key, source, account) or _not_theirs(sentence, source.excerpt, account)
+                if reason:
+                    accepted.remove(sentence)
+                    refused.append((sentence, reason))
             if refused and not accepted and not (source.simulated and source.category_hint == key):
                 found.append(NearMiss(category=rule.label, evidence_id=source.id, quote=refused[0][0][:350], reason=refused[0][1]))
     return found[:MAX_NEAR_MISSES]
@@ -168,11 +251,10 @@ def detect_signals(
 ) -> list[Signal]:
     """Signals from the rules, the model's votes and the scouts' findings. Sources a person judged wrong are left out."""
     wrong = _judged_wrong(verdicts)
-    # Model votes are grounded: the quote is verbatim in its source, and the sentence around it is not a plan or a hedge.
-    excerpts = {source.id: source.excerpt for source in account.evidence}
+    by_id = {source.id: source for source in account.evidence}
     quotes: dict[tuple[str, str], str] = {}
     for item in classifications or []:
-        if item.category in RULES and quoted_fairly(item.quote, excerpts.get(item.evidence_id, ""), item.category in TIMING):
+        if _model_quote_counts(item, by_id.get(item.evidence_id), account):
             quotes.setdefault((item.evidence_id, item.category), item.quote)
     grouped: dict[str, list[Evidence]] = {}
     agreed: set[str] = set()
@@ -181,7 +263,7 @@ def detect_signals(
         if source.simulated:
             categories = [source.category_hint] if source.category_hint in RULES else []
         else:
-            by_rule = {key for key in RULES if _rule_quotes(key, source.excerpt)}
+            by_rule = {key for key in RULES if _rule_quotes(key, source, account)}
             by_model = {key for (evidence_id, key) in quotes if evidence_id == source.id}
             agreed |= by_rule & by_model
             model_only |= by_model - by_rule
@@ -211,14 +293,14 @@ def detect_signals(
             recency=f"{days} days ago" if days is not None else "Unknown",
             confidence="High" if high else ("Low" if key in model_only - agreed and len(sources) == 1 else "Medium"),
             implication=rule.implication, points=rule.points,
-            grounds=[_ground(key, source, quotes.get((source.id, key))) for source in sources],
+            grounds=[_ground(key, source, quotes.get((source.id, key)), account) for source in sources],
         ))
     result += scout_signals(account, scouts, wrong)
     return sorted(result, key=lambda signal: (-rule_for(signal).points, signal.category))
 
 
-def _ground(key: str, source: Evidence, voted: str | None) -> Ground:
-    by_rule = _rule_quotes(key, source.excerpt)
+def _ground(key: str, source: Evidence, voted: str | None, account: Account) -> Ground:
+    by_rule = _rule_quotes(key, source, account)
     quote = (by_rule or ([voted] if voted else sentences(source.excerpt)) or [source.excerpt])[0]
     found_by: str = "sample label" if source.simulated else "rule and model" if by_rule and voted else "rule" if by_rule else "model"
     return Ground(evidence_id=source.id, quote=quote[:600], found_by=found_by)  # type: ignore[arg-type]
@@ -433,13 +515,16 @@ makes sense milestone revisiting worth instead already handled timing considered
 looking forward hearing soon best regards cheers
 """.split())
 
+# Words that only say where something was read. They count as nothing beside a name, but alone they still need a source.
+REPORTING = frozenset("work working stored source sources describe describes describing noticed read recent site website news page article explore".split())
+
 
 def split_lines(body: str) -> list[str]:
     """Break a draft into the sentences a reader would check one by one."""
     lines: list[str] = []
     for raw in body.splitlines():
         raw = LABEL.sub("", raw.strip())
-        for part in re.split(r"(?<=[.?!])\s+|(?<=[.?!][”\"])\s+", raw):
+        for part in re.split(r"(?<=[.?!])\s+(?!(?<=[A-Z]\.[A-Z]\.\s)[a-z])|(?<=[.?!][”\"])\s+", raw):
             text = part.strip().strip("“”\"").strip()
             text = LABEL.sub("", text).strip("“”\"").strip()
             if text and re.search(r"[A-Za-z]", text):
@@ -458,6 +543,12 @@ def _share(words: set[str], text: str) -> float:
     return len(shared) / len(words) if len(shared) >= 2 else 0.0
 
 
+def _only_names(name: str, words: set[str], text: str) -> bool:
+    """Whether a line says little besides this name. A name alone supports nothing that is added to it."""
+    rest = {re.sub("['’]s$", "", word) for word in words} - _words(name) - FRAMING - REPORTING
+    return not rest or len(rest & _words(text)) * 2 > len(rest)
+
+
 def attribute_lines(body: str, account: Account) -> list[LineCheck]:
     """Rule-based attribution of each line. A line with no match is reported, never hidden."""
     sources = {item.id: item for item in account.evidence}
@@ -467,6 +558,7 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         for part in (item.product, item.problem, item.value, *item.questions, *item.disqualifiers)
     )
     names = [item.product for item in account.recommendations] + [item.role for item in account.personas]
+    products = {word for item in account.recommendations for word in _words(item.product)}  # Naming it is not repeating the claim.
     own = _words(account.name) | _words(account.domain.split(".")[0])
     result = []
     for text in split_lines(body):
@@ -475,7 +567,8 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         if text.endswith("?") or not (words - FRAMING):
             result.append(LineCheck(text=text, kind="ask"))
             continue
-        signal = next((item for item in signals if rule_for(item).topic.casefold() in folded), None)
+        signal = next((item for item in signals if rule_for(item).topic.casefold() in folded and _only_names(
+            rule_for(item).topic, words, " ".join(sources[ref].excerpt for ref in item.evidence_ids if ref in sources))), None)
         if signal:
             result.append(LineCheck(text=text, kind="evidence", evidence_id=signal.evidence_ids[0], note=signal.category))
             continue
@@ -483,7 +576,7 @@ def attribute_lines(body: str, account: Account) -> list[LineCheck]:
         if best and _share(words, best.excerpt) >= 0.5:
             result.append(LineCheck(text=text, kind="evidence", evidence_id=best.id, note=best.title))
             continue
-        if any(name.casefold() in folded for name in names if name) or _share(words, seller_text) >= 0.5:
+        if any(name.casefold() in folded and _only_names(name, words, seller_text) for name in names if name) or _share(words - products, seller_text) >= 0.5:
             result.append(LineCheck(text=text, kind="seller", note="Seller hypothesis from the product profile."))
             continue
         result.append(LineCheck(text=text, kind="unsupported", note="No stored source or seller claim matches this line."))
@@ -583,6 +676,10 @@ def prioritize(account: Account, campaign: Campaign) -> Action:
         "Confirm current tooling, business impact, ownership, and timing.",
         "Validate the suggested role and whether there is an active project.",
     ]
+    rival = account.mode == "live" and not WANTS_AGENCIES.search(campaign.industry) and any(
+        is_agency(account.name, item.excerpt) for item in account.evidence)
+    if rival:
+        gaps.insert(0, "Check that this company buys what you sell. Its sources call it an agency, a consultancy or a development firm.")
     if account.mode == "demo":
         gaps.insert(0, "Replace simulated sources with authorized public evidence before outreach.")
     if not signal:
@@ -591,7 +688,7 @@ def prioritize(account: Account, campaign: Campaign) -> Action:
             persona=None, product=None, gaps=["Collect a relevant company source.", *gaps],
         )
     return Action(
-        next_step="Review first-touch draft" if account.priority == "high" else "Confirm fit before outreach",
+        next_step="Check that it buys, not competes" if rival else "Review first-touch draft" if account.priority == "high" else "Confirm fit before outreach",
         reason=f"{signal.category} is supported by {len(signal.evidence_ids)} stored source(s) and informs the fit score.",
         persona=persona, product=product, gaps=gaps,
     )

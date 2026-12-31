@@ -120,3 +120,69 @@ def test_the_page_reads_whole_without_scripts(site):
             expect(page.get_by_text(text)).to_be_visible()
         expect(page.locator("#look")).to_be_hidden()  # It would do nothing.
         browser.close()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_a_visitor_can_have_their_own_line_checked(page, width):
+    page.set_viewport_size({"width": width, "height": 860})
+    page.goto("/")
+    expect(page.locator(".fact.tied")).to_have_count(2, timeout=8000)
+    for line, label, said in (
+        ("Your AI agents triage support conversations.", "Source", "The stored page backs it."),
+        ("<img src=x onerror=alert(1)> You hired forty engineers.", "No source", "Neither source backs it"),
+        ("How do you track model usage today?", "Question", "needs no source"),
+        ("New AI workloads may create routing gaps.", "Seller claim", "marked as your claim"),
+    ):
+        page.get_by_label("Now write a line about Aster Relay yourself").fill(line)
+        page.keyboard.press("Enter")
+        expect(page.locator("#verdict")).to_contain_text(said, timeout=8000)
+        expect(page.locator("#own-chip")).to_have_text(label)
+        expect(page.locator("#own-text")).to_have_text(line)  # As text, never as markup.
+        expect(page.get_by_role("button", name="Check it")).not_to_have_attribute("aria-disabled", "true")
+
+
+def test_a_checker_that_does_not_answer_says_so_and_can_be_tried_again(page):
+    page.goto("/")
+    page.route("**/api/try-line", lambda route: route.abort())
+    page.get_by_role("button", name="an invention").click()
+    expect(page.locator("#verdict")).to_have_text("The checker did not answer. Try again.")
+    page.unroute("**/api/try-line")
+    page.get_by_role("button", name="a fact").click()
+    expect(page.locator("#own-chip")).to_have_text("Source", timeout=8000)
+
+
+def test_the_guiding_thread_follows_the_reader_and_then_rests(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto("/")
+    knots = page.locator(".guide .knot.tied")
+    expect(page.locator(".guide .knot")).to_have_count(5)
+    expect(knots).to_have_count(0)
+    page.evaluate("document.getElementById('accuracy').scrollIntoView({ behavior: 'instant' })")
+    expect(knots).to_have_count(4)
+    expect(page.locator(".nav nav a[aria-current]")).to_have_text("Accuracy")
+    page.evaluate("scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' })")
+    expect(knots).to_have_count(5)
+    page.evaluate("scrollTo({ top: 0, behavior: 'instant' })")
+    expect(knots).to_have_count(0)
+    page.set_viewport_size({"width": 1000, "height": 900})
+    expect(page.locator(".guide path")).to_have_count(0)  # No margin to run in.
+
+
+def test_with_reduced_motion_the_guide_and_the_squares_are_already_there(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.emulate_media(reduced_motion="reduce")
+    page.goto("/")
+    expect(page.locator(".guide .knot.tied")).to_have_count(5)
+    expect(page.locator(".tally.waiting")).to_have_count(0)
+
+
+def test_the_squares_show_real_examples(page):
+    page.goto("/")
+    page.get_by_role("button", name="Show one it missed").click()
+    expect(page.locator(".squares .missed.shown")).to_have_count(1)
+    first = page.locator("#example").inner_text()
+    page.get_by_role("button", name="Show one it missed").click()
+    expect(page.locator("#example")).not_to_have_text(first)
+    page.get_by_role("button", name="Show one it got wrong").click()
+    expect(page.locator(".squares .wrong.shown")).to_have_count(1)
+    expect(page.locator(".squares .shown")).to_have_count(1)

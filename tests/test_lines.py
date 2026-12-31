@@ -101,3 +101,13 @@ def test_one_shared_word_is_not_a_source():
 def test_sign_off_is_framing():
     account, _ = fixture_account()
     assert attribute_lines("Looking forward to hearing from you.", account)[0].kind == "ask"
+
+
+@pytest.mark.parametrize("line,kind", [
+    ("Kong AI Gateway cuts costs by half.", "unsupported"), ("Kong AI Gateway helps teams lose control.", "unsupported"),
+    ("AI product launch means you doubled revenue.", "unsupported"), ("Aster Relay’s AI product launch was the largest in Europe.", "unsupported"),
+    ("Kong AI Gateway may help if that is an active priority.", "seller"), ("Hi, I saw Aster Relay’s work on AI product launch.", "evidence"),
+])
+def test_naming_a_product_or_a_topic_does_not_support_the_rest_of_the_line(line, kind):
+    account, _ = fixture_account()
+    assert [item.kind for item in attribute_lines(line, account)] == [kind]
