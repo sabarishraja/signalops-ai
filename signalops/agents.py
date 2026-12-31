@@ -524,7 +524,7 @@ def split_lines(body: str) -> list[str]:
     lines: list[str] = []
     for raw in body.splitlines():
         raw = LABEL.sub("", raw.strip())
-        for part in re.split(r"(?<=[.?!])\s+|(?<=[.?!][”\"])\s+", raw):
+        for part in re.split(r"(?<=[.?!])\s+(?!(?<=[A-Z]\.[A-Z]\.\s)[a-z])|(?<=[.?!][”\"])\s+", raw):
             text = part.strip().strip("“”\"").strip()
             text = LABEL.sub("", text).strip("“”\"").strip()
             if text and re.search(r"[A-Za-z]", text):

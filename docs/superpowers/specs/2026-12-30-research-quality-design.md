@@ -18,3 +18,7 @@ The first fixes held. Four more problems showed.
 5. **An agency got through** because the result that named it did not introduce it. Every search result is now read for that, and if the research itself finds it, the account's next step is to check that it buys and does not compete.
 6. **Whole emails lost to a subject line.** A vague AI subject ("Major Update from Physitrack") has no source, so the template replaced the whole draft. Now only the subject is replaced when it is the only untraced line.
 7. **A true sentence rejected.** The AI checker called a line unsupported that was in the source word for word. It no longer judges a line that only repeats its source, unless that sentence is a plan or a hedge.
+8. **A sentence cut off in the middle.** An email said "the provider of a sol." because the writer was shown sources cut at 600 characters. It now sees whole sentences, and a first email leads with something that happened instead of what the company is.
+9. **An invented pitch.** With no product that fits, the model made one up. Those accounts now get the plain template and no model call.
+
+**Measured with the real model as second vote**, one run each, before and after point 4: tuning set 98% precision and 96% recall, then 98% and 98%. Unseen set 84% and 91%, then 85% and 96%. The published numbers stay those of the rules alone.

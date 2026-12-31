@@ -172,3 +172,36 @@ def test_a_vague_subject_costs_the_subject_and_not_the_email():
 def test_a_second_untraced_line_still_costs_the_email():
     email, actions = crew_of("Major update from Aster Relay", "You doubled revenue in Europe.")
     assert "doubled" not in email.body and "replaced" in actions and "retitled" not in actions
+
+
+@pytest.mark.parametrize("excerpt,shown", [
+    ("Bolt Pay raised money. It makes a sol", "Bolt Pay raised money."),
+    ("Bolt Pay raised money. " + "It sells a solution " * 60, "Bolt Pay raised money."),
+    ("Bolt Pay raised money.", "Bolt Pay raised money."), ("He said “we did it.”", "He said “we did it.”"),
+    ("Bolt Pay grew. It entered the U.S. market with Birch Inc. and", "Bolt Pay grew."),
+    ("Bolt Pay raises 1.5 million", "Bolt Pay raises 1.5 million"), ("", ""),
+])
+def test_the_writer_is_shown_whole_sentences(excerpt, shown):
+    assert crew.whole(excerpt) == shown
+
+
+def test_a_long_text_without_sentences_is_cut_between_words():
+    assert set(crew.whole("solution " * 300).split()) == {"solution"}
+
+
+def test_an_abbreviation_does_not_end_a_line_but_a_sentence_after_it_is_still_judged():
+    assert agents.split_lines("Bolt Pay entered the U.S. market. It grew.") == ["Bolt Pay entered the U.S. market.", "It grew."]
+    assert agents.split_lines("Bolt Pay entered the U.S. You doubled revenue.") == ["Bolt Pay entered the U.S.", "You doubled revenue."]
+
+
+def test_without_a_product_to_pitch_the_model_is_not_asked():
+    class Writer:
+        name, revises = "model", True
+
+        def write(self, account, feedback):
+            raise AssertionError("asked")
+
+    account, _ = fixture_account()
+    account.recommendations = []
+    drafts, trace = crew.run_crew(account, Writer(), crew.RuleChecker())
+    assert len(drafts) == 6 and "fell back" not in [item.action for item in trace]

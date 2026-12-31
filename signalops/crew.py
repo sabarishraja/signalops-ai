@@ -114,6 +114,18 @@ CHECKER_PROMPT = (
 )
 
 
+def whole(excerpt: str, limit: int = 900) -> str:
+    """The start of an excerpt, ending with a whole sentence. A writer copies what it is shown, stumps included."""
+    text = excerpt[:limit].rstrip()
+    if len(text) < len(excerpt.rstrip()) or not re.search(r"[.!?][”\"’')*]*$", text):
+        ends = [found.end() for found in re.finditer(r"(?<!\b[A-Z])(?<!\bInc)(?<!\bLtd)(?<!\bDr)[.!?][”\"’')*]*(?=\s)", text + ("" if len(excerpt) > limit else " "))]
+        if ends:
+            return text[:ends[-1]]
+        if len(excerpt) > limit:
+            return text.rpartition(" ")[0]
+    return text
+
+
 def pitch(item: Recommendation) -> list[str]:
     """What may be said about the product: the seller's own sentences. A model that rewords them can turn them around."""
     return [f"{text.strip().rstrip('.')}." if not text.strip().endswith(("?", "!")) else text.strip()
@@ -121,7 +133,7 @@ def pitch(item: Recommendation) -> list[str]:
 
 
 PURPOSE: dict[Channel, str] = {
-    "email": "The first email to the recipient, who has never heard from the seller. Fact, pitch, question.",
+    "email": "The first email to the recipient, who has never heard from the seller. Fact, pitch, question. The fact is something that happened, taken from the evidence listed under signals, never a description of what the account is or does.",
     "linkedin": "A connection note of at most 280 characters. One fact, one question.",
     "cold_call": "What the seller says aloud in the first half minute. One fact, the pitch, one question.",
     "follow_up": "A second email some days later. Do not mention earlier messages. Bring a different fact if there is one.",
@@ -146,7 +158,7 @@ class ModelWriter:
         user = {
             "account": {"name": account.name, "domain": account.domain, "industry": account.industry},
             "evidence": [
-                {"id": ref, "title": account.evidence[index].title, "excerpt": account.evidence[index].excerpt[:600]}
+                {"id": ref, "title": account.evidence[index].title, "excerpt": whole(account.evidence[index].excerpt)}
                 for index, ref in enumerate(refs)
             ],
             "signals": [
@@ -195,7 +207,7 @@ class ModelChecker:
         for draft_index, draft in enumerate(drafts):
             for line_index, line in enumerate(draft.review.lines):
                 if line.kind == "evidence" and line.evidence_id in sources:
-                    cited = sources[line.evidence_id].excerpt[:600]
+                    cited = sources[line.evidence_id].excerpt
                 elif line.kind == "seller" and line.text not in own_words:  # Code wrote those, so there is nothing to judge.
                     cited = seller[:600]
                 else:
@@ -275,6 +287,8 @@ def run_crew(
 ) -> tuple[list[Draft], list[AgentMessage]]:
     fallback_writer = fallback_writer or TemplateWriter()
     fallback_checker = fallback_checker or RuleChecker()
+    if writer.revises and not account.recommendations:
+        writer, checker = TemplateWriter(), RuleChecker()  # Nothing to pitch: a model would make something up.
     max_rounds = min(max_rounds, 2)  # The model budget: write, check, revise, re-check.
     trace: list[AgentMessage] = []
     feedback: Feedback = {}
