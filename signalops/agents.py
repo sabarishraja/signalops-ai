@@ -58,12 +58,21 @@ RULES = {
                               "recent acquisition", "Integrating an acquired company often forces a review of overlapping systems and vendors.", "timing"),
 }
 TIMING = frozenset(key for key, rule in RULES.items() if rule.kind == "timing")
+EVENTS = TIMING | {"ai_launch", "developer_platform"}  # Things that happen once, so their news goes stale.
+OLD_NEWS_DAYS = 365
+# A sentence that opens with a large vendor's own news. Partners quote it on their sites.
+VENDOR_NEWS = re.compile(
+    r"^\W*(?:(?:today|(?:this|last) \w+|in \w+(?: \d{4})?),?\s+)?"
+    r"(Microsoft|Google|Amazon|AWS|OpenAI|Anthropic|Salesforce|Apple|Meta|Nvidia|Oracle|SAP|IBM|ServiceNow|Adobe|Databricks|Snowflake|GitHub|Atlassian|Shopify)"
+    r"(?:['’]s?\b|\s+(?:Cloud\s+)?(?:(?:has|is|just|recently)\s+)*"
+    r"(?:launch|introduc|announc|unveil|releas|roll|debut|rais|acquir|open|expand|appoint|hir|nam)\w*)", re.I)
 # Hedged, paused or forecast plans are not initiatives the company has started.
 AMBIGUOUS = re.compile(
     r"\b(?:on hold|could|proposed|explor\w+|not|consider\w+|might|cancell?ed|paus\w+|froze|frozen|freez\w+|halt\w*|"
     r"expect\w*|predict\w*|forecast\w*)\b",
     re.I,
 )
+SAME_NEWS = re.compile(r"\b(?:this|the) (?:new |latest )?(?:release|launch|update|version|announcement|wave)\b", re.I)
 
 
 # Copy addressed to the reader, or about the vendor's customers, describes no event at the company itself.
@@ -133,9 +142,42 @@ def judge(pattern: str, timing: bool, text: str) -> tuple[list[str], list[tuple[
     return accepted, refused
 
 
-def _rule_quotes(category: str, excerpt: str) -> list[str]:
+def _not_theirs(sentence: str, text: str, account: Account) -> str:
+    """Why a sentence is another company's news. Empty when it names this one, speaks as "we", or no vendor is behind it.
+
+    "This release adds AI agents" is the vendor's news too when an earlier sentence of the same text opened with it.
+    """
+    own = {*account.name.casefold().split()[:1], account.domain.split(".")[0].casefold()} - {""}
+    if re.search(r"\b(?:we|our)\b", sentence, re.I) or any(name in sentence.casefold() for name in own):
+        return ""
+    vendor = VENDOR_NEWS.search(sentence)
+    if not vendor and SAME_NEWS.search(sentence):
+        earlier = sentences(text[:max(text.find(sentence), 0)])
+        vendor = next((found for item in earlier if (found := VENDOR_NEWS.search(item)) and _not_theirs(item, "", account)), None)
+    return f"It is about {vendor.group(1)}, not {account.name}." if vendor else ""
+
+
+def _old_news(category: str, source: Evidence, account: Account) -> str:
+    """Why a source is too old for this signal. Empty when it is not, or when nobody knows its date."""
+    if account.mode == "demo" or category not in EVENTS or not source.published_at:
+        return ""
+    days = _age(source.published_at, account.mode)
+    return f"It was published on {source.published_at[:10]}, too long ago to be a reason to write now." if days and days > OLD_NEWS_DAYS else ""
+
+
+def _rule_quotes(category: str, source: Evidence, account: Account) -> list[str]:
     rule = RULES[category]
-    return judge(rule.pattern, rule.kind == "timing", excerpt)[0]
+    if _old_news(category, source, account):
+        return []
+    return [item for item in judge(rule.pattern, rule.kind == "timing", source.excerpt)[0] if not _not_theirs(item, source.excerpt, account)]
+
+
+def _model_quote_counts(item: Classification, source: Evidence | None, account: Account) -> bool:
+    """The quote is in its source, and its whole sentence is neither a plan, old news nor another company's news."""
+    if source is None or item.category not in RULES or _old_news(item.category, source, account):
+        return False
+    around = fair_sentence(item.quote, source.excerpt, item.category in TIMING)
+    return around is not None and not _not_theirs(around, source.excerpt, account)
 
 
 def near_misses(account: Account) -> list[NearMiss]:
@@ -144,6 +186,11 @@ def near_misses(account: Account) -> list[NearMiss]:
     for source in account.evidence:
         for key, rule in RULES.items():
             accepted, refused = judge(rule.pattern, rule.kind == "timing", source.excerpt)
+            for sentence in list(accepted):
+                reason = _old_news(key, source, account) or _not_theirs(sentence, source.excerpt, account)
+                if reason:
+                    accepted.remove(sentence)
+                    refused.append((sentence, reason))
             if refused and not accepted and not (source.simulated and source.category_hint == key):
                 found.append(NearMiss(category=rule.label, evidence_id=source.id, quote=refused[0][0][:350], reason=refused[0][1]))
     return found[:MAX_NEAR_MISSES]
@@ -168,11 +215,10 @@ def detect_signals(
 ) -> list[Signal]:
     """Signals from the rules, the model's votes and the scouts' findings. Sources a person judged wrong are left out."""
     wrong = _judged_wrong(verdicts)
-    # Model votes are grounded: the quote is verbatim in its source, and the sentence around it is not a plan or a hedge.
-    excerpts = {source.id: source.excerpt for source in account.evidence}
+    by_id = {source.id: source for source in account.evidence}
     quotes: dict[tuple[str, str], str] = {}
     for item in classifications or []:
-        if item.category in RULES and quoted_fairly(item.quote, excerpts.get(item.evidence_id, ""), item.category in TIMING):
+        if _model_quote_counts(item, by_id.get(item.evidence_id), account):
             quotes.setdefault((item.evidence_id, item.category), item.quote)
     grouped: dict[str, list[Evidence]] = {}
     agreed: set[str] = set()
@@ -181,7 +227,7 @@ def detect_signals(
         if source.simulated:
             categories = [source.category_hint] if source.category_hint in RULES else []
         else:
-            by_rule = {key for key in RULES if _rule_quotes(key, source.excerpt)}
+            by_rule = {key for key in RULES if _rule_quotes(key, source, account)}
             by_model = {key for (evidence_id, key) in quotes if evidence_id == source.id}
             agreed |= by_rule & by_model
             model_only |= by_model - by_rule
@@ -211,14 +257,14 @@ def detect_signals(
             recency=f"{days} days ago" if days is not None else "Unknown",
             confidence="High" if high else ("Low" if key in model_only - agreed and len(sources) == 1 else "Medium"),
             implication=rule.implication, points=rule.points,
-            grounds=[_ground(key, source, quotes.get((source.id, key))) for source in sources],
+            grounds=[_ground(key, source, quotes.get((source.id, key)), account) for source in sources],
         ))
     result += scout_signals(account, scouts, wrong)
     return sorted(result, key=lambda signal: (-rule_for(signal).points, signal.category))
 
 
-def _ground(key: str, source: Evidence, voted: str | None) -> Ground:
-    by_rule = _rule_quotes(key, source.excerpt)
+def _ground(key: str, source: Evidence, voted: str | None, account: Account) -> Ground:
+    by_rule = _rule_quotes(key, source, account)
     quote = (by_rule or ([voted] if voted else sentences(source.excerpt)) or [source.excerpt])[0]
     found_by: str = "sample label" if source.simulated else "rule and model" if by_rule and voted else "rule" if by_rule else "model"
     return Ground(evidence_id=source.id, quote=quote[:600], found_by=found_by)  # type: ignore[arg-type]
