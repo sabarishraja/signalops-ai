@@ -1,7 +1,7 @@
 ﻿"""Validated API and workflow records."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -53,6 +53,7 @@ class CompanyRef(Record):
     website: str
     runs_used: int = 0  # Live runs this calendar month, in all its workspaces.
     run_limit: int = 0
+    closes_at: str | None = None  # When it and its data are deleted. None while nobody asked for that.
 
 
 class Workspace(WorkspaceInput):
@@ -750,8 +751,36 @@ class TermsAccepted(Record):
     terms_accepted_at: str | None = None
 
 
+class Contract(Record):
+    """What a company bought. The operator writes it, and nothing stops by itself when it ends."""
+
+    plan: OneLine = Field(min_length=1, max_length=60)
+    starts_on: date
+    ends_on: date  # The last day.
+    invoice_reference: OneLine = Field(default="", max_length=80)
+
+    @model_validator(mode="after")
+    def in_order(self) -> "Contract":
+        if self.ends_on <= self.starts_on:
+            raise ValueError("The last day must be after the first day.")
+        return self
+
+
+class CloseInput(Record):
+    company: str = Field(max_length=80)  # Its name, typed to confirm.
+
+
+class Closing(Record):
+    closes_at: str
+    by_operator: bool
+
+
 class CompanyDetailsAnswer(CompanyDetails, TermsAccepted):
     editable: bool
+    company: str = ""
+    contract: Contract | None = None  # For the company's owners.
+    closes_at: str | None = None
+    closed_by_operator: bool = False  # Then only the operator can take it back.
 
 
 class CompanyDetailsInput(Record):
@@ -781,6 +810,9 @@ class Company(Record):
     accounts: int
     stage: Literal["registered", "product_added", "researching"]
     active_at: str
+    plan: str = ""  # From its contract.
+    ends_on: str | None = None
+    closes_at: str | None = None
 
 
 class ServiceUse(Record):
@@ -814,6 +846,7 @@ class CompanyDetail(Company, TermsAccepted):
     sso_issuer: str = ""
     sso_required: bool = False
     details: CompanyDetails | None = None  # None when it registered before we asked for them.
+    contract: Contract | None = None
 
 
 class CompanyChange(Record):

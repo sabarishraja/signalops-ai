@@ -2,7 +2,7 @@
 
 import csv
 import io
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -262,9 +262,14 @@ def company_details(workspace_id: str, request: Request, workflow: Workflow = De
         found = workflow.store.company_details(connection, company_id) or CompanyDetails()
         main = workflow.store.main_workspace(connection, company_id)
         accepted = workflow.store.terms(connection, company_id)
+        leaving, contract = workflow.store.closing(connection, company_id), workflow.store.contract(connection, company_id)
     if who is None or main not in who.roles:  # A side workspace may have the company's own customers in it.
         raise HTTPException(403, "Only people in your company's first workspace can read these details.")
-    return CompanyDetailsAnswer(**found.model_dump(), **accepted.model_dump(), editable=main == workspace_id and who.roles[workspace_id] == "owner")
+    name, _ = workflow.store.company_owners(company_id)
+    return CompanyDetailsAnswer(
+        **found.model_dump(), **accepted.model_dump(), editable=main == workspace_id and who.roles[workspace_id] == "owner", company=name,
+        contract=contract if who.roles[main] == "owner" else None,
+        closes_at=leaving.closes_at if leaving else None, closed_by_operator=bool(leaving and leaving.by_operator))
 
 
 @router.put("/api/workspaces/{workspace_id}/company")
@@ -285,8 +290,7 @@ def save_company_details(workspace_id: str, payload: CompanyDetailsInput, reques
         if changed:
             store.write_company_details(connection, company_id, after)
             store.write_event(connection, workspace_id, actor, "workspace.company_changed", workspace_id, ", ".join(changed).capitalize())
-        accepted = store.terms(connection, company_id)
-    return CompanyDetailsAnswer(**after.model_dump(), **accepted.model_dump(), editable=True)
+    return company_details(workspace_id, request, workflow)
 
 
 # ---- Feedback on drafts ------------------------------------------------------------------------------
@@ -342,6 +346,16 @@ def audit_export(request: Request, workflow: Workflow = Depends(current)) -> Res
 def download(workspace_id: str, request: Request, workflow: Workflow = Depends(current)) -> JSONResponse:
     """Everything a workspace holds, except saved tokens, for its owner to keep or take elsewhere."""
     require_role(request, workspace_id, "owner")
+    body = everything_in(workspace_id, request, workflow)
+    return data_file(body, slug(body["workspace"]["name"]))
+
+
+def data_file(body: dict[str, Any], name: str) -> JSONResponse:
+    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="signalops-{name}-data.json"'})
+
+
+def everything_in(workspace_id: str, request: Request, workflow: Workflow) -> dict[str, Any]:
+    """One workspace's data. The caller has checked who asks."""
     store = workflow.store
     workspace = store.workspace(workspace_id)
     if workspace is None:
@@ -364,6 +378,6 @@ def download(workspace_id: str, request: Request, workflow: Workflow = Depends(c
         "company_details": [details] if details else [], "terms_accepted": [accepted] if accepted and accepted.terms_version else [],
         "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
     }
-    body = {"workspace": workspace.model_dump(), "exported_at": now()} | {
+    return {"workspace": workspace.model_dump(), "exported_at": now()} | {
         key: [item.model_dump() for item in items] for key, items in parts.items()}  # type: ignore[attr-defined]
-    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="signalops-{slug(workspace.name)}-data.json"'})
+

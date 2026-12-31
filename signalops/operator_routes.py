@@ -5,12 +5,13 @@ itself and its responsible person. They must never return a company's work: camp
 drafts, feedback, workspace names or tokens.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 
-from .access import current, person
+from . import closing
+from .access import accounts_of, current, person
 from .costs import MICROS
 from . import measure
-from .models import Company, CompanyChange, CompanyDetail, Measure, ServiceUse, now
+from .models import Company, CompanyChange, CompanyDetail, Contract, Measure, ServiceUse, now
 from .store import SERVICE
 from .workflow import Workflow
 
@@ -51,4 +52,32 @@ def change_company(company_id: str, payload: CompanyChange, request: Request, wo
     """Suspend or reactivate a company, or set its live runs a month. The company sees the change in its audit log."""
     if not workflow.store.change_company(company_id, payload, person(request).id):
         raise HTTPException(404, "Company was not found.")
+    return company(company_id, workflow)
+
+
+@router.put("/companies/{company_id}/contract")
+def save_contract(company_id: str, payload: Contract, request: Request, workflow: Workflow = Depends(current)) -> CompanyDetail:
+    """What a company bought. Its owners see it, and nothing stops by itself on the last day."""
+    if not closing.save_contract(workflow.store, company_id, payload, person(request).id):
+        raise HTTPException(404, "Company was not found.")
+    return company(company_id, workflow)
+
+
+@router.post("/companies/{company_id}/close")
+def close_company(company_id: str, request: Request, background_tasks: BackgroundTasks, workflow: Workflow = Depends(current)) -> CompanyDetail:
+    """For a customer who asks by email, or a contract that is over. It has the same seven days."""
+    company(company_id, workflow)
+    due_at = closing.schedule(workflow.store, company_id, ("operator", person(request).id, ""))
+    if due_at is None:
+        raise HTTPException(409, "This company is closing already.")
+    background_tasks.add_task(closing.tell_scheduled, accounts_of(request), company_id, due_at, "SignalOps")
+    return company(company_id, workflow)
+
+
+@router.delete("/companies/{company_id}/close")
+def keep_company(company_id: str, request: Request, background_tasks: BackgroundTasks, workflow: Workflow = Depends(current)) -> CompanyDetail:
+    company(company_id, workflow)
+    if not workflow.store.keep_company(company_id, ("operator", person(request).id, "")):
+        raise HTTPException(409, "This company is not closing.")
+    background_tasks.add_task(closing.tell_kept, accounts_of(request), company_id)
     return company(company_id, workflow)

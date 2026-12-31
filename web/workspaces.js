@@ -86,7 +86,7 @@ export function workspacePanel(state) {
     '<div><a class="button secondary" href="' + html(scopedUrl('/api/workspaces/' + encodeURIComponent(workspace.id) + '/download')) + '">Download all data</a></div>' +
     (workspace.deletable
       ? '<div>' + button('Delete workspace', { action: 'delete-workspace', value: workspace.id, style: 'danger' }) + '</div>'
-      : workspace.company ? '<p class="muted fine">This is your company’s main workspace. Its owners own every workspace of the company. To close your account, open Your account.</p>'
+      : workspace.company ? '<p class="muted fine">This is your company’s main workspace. Its owners own every workspace of the company. To leave SignalOps, choose Close company below.</p>'
       : '<p class="muted fine">This is the default workspace. It can be renamed but not deleted.</p>') +
     '</div>');
 }

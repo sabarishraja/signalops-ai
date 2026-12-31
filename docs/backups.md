@@ -51,7 +51,7 @@ If you change the backup key, keep the old one for 30 days. Copies made before t
 
 ## Restore
 
-Restoring creates a new file and never replaces the current database, so you can always go back. Changes made after the copy will be missing, and anything customers deleted since then will return, so delete it again.
+Restoring creates a new file and never replaces the current database, so you can always go back. Changes made after the copy will be missing, and anything customers deleted since then will return, so delete it again. For a company that closed, look for the emails titled "was deleted from SignalOps" in the operator's mailbox, then close it again in the **Companies** console.
 
 1. See which copies there are. Times in the names are UTC.
 

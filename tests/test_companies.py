@@ -10,6 +10,7 @@ from signalops.providers import LiveResearch
 from tests.people import DETAILS, OWNER, FakeSMTP, ask, invite, join, mail_to, person, register, service_env, sign_in, token_in
 
 ANA, BO = "ana@acme.example", "bo@beta.example"
+NOT_LEAVING = {"company": "Acme", "contract": None, "closes_at": None, "closed_by_operator": False}
 PRODUCT = {
     "company": "Acme", "description": "Tools for platform teams.", "product": "Acme Gateway", "url": "https://acme.example/gateway",
     "problem": "Teams lose track of who can call which API.", "value": "One place to see and control API access.",
@@ -48,7 +49,7 @@ def test_a_company_registers_and_owns_an_empty_workspace(service):
     ana = register(ANA)
     workspace = home(ana)
     assert (workspace["name"], workspace["role"], workspace["campaigns"]) == ("Acme", "owner", 0)
-    assert workspace["company"] == {"name": "Acme", "website": "https://acme.example/", "run_limit": 25, "runs_used": 0}
+    assert workspace["company"] == {"name": "Acme", "website": "https://acme.example/", "run_limit": 25, "runs_used": 0, "closes_at": None}
     assert ana.get("/api/session").json()["user"]["name"] == "Ana Silva"
     assert ana.get("/api/campaigns").json() == ana.get("/api/accounts").json() == []
 
@@ -135,7 +136,7 @@ def test_a_registration_keeps_the_company_details(service):
     found = ana.get(details_url(ana)).json()
     assert found.pop("confirmed_at")[:2] == "20"
     assert found == {"industry": "Freight software", "size": "11-50", "country": "Portugal", "name": "Ana Silva", "job_title": "Managing Director",
-                     "person_id": me(ana), "editable": True, "terms_version": "", "terms_accepted_at": None}
+                     "person_id": me(ana), "editable": True, "terms_version": "", "terms_accepted_at": None, **NOT_LEAVING}
 
 
 @pytest.mark.parametrize(("change", "says"), [
@@ -169,7 +170,7 @@ def test_a_registration_from_before_the_details_still_completes(service):
     assert ana.post("/api/auth/verify", json={"token": token_in(mail_to(ANA)[-1])}).status_code == 200
     assert home(ana)["name"] == "Acme" and raw_details() == []
     blank = {"industry": "", "size": "", "country": "", "name": "", "job_title": "", "person_id": "", "confirmed_at": None}
-    assert ana.get(details_url(ana)).json() == blank | {"editable": True, "terms_version": "", "terms_accepted_at": None}
+    assert ana.get(details_url(ana)).json() == blank | {"editable": True, "terms_version": "", "terms_accepted_at": None, **NOT_LEAVING}
     operator = sign_in(OWNER)
     assert operator.get(f"/api/operator/companies/{companies(operator)['Acme']['id']}").json()["details"] is None
     assert ana.get(f"/api/workspaces/{home(ana)['id']}/download").json()["company_details"] == []
