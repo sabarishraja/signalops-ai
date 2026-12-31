@@ -79,14 +79,14 @@ def test_model_only_accepts_supported_quotes_and_categories(monkeypatch):
         retrieved_at="2026-12-07", source_type="Public webpage", origin="Test",
     )
     classifier = providers.OpenAIClassifier("https://provider.example", "demo-key", "model")
-    assert len(classifier.classify([evidence], ["ai_launch"])) == 1
+    assert len(classifier.classify([evidence], {"ai_launch": "meaning"})) == 1
 
 
 def test_malformed_model_output_is_actionable(monkeypatch):
     monkeypatch.setattr(providers, "_provider_post", lambda *args, **kwargs: {"choices": []})
     classifier = providers.OpenAIClassifier("https://provider.example", "demo-key", "model")
     with pytest.raises(providers.ProviderError, match="classification schema"):
-        classifier.classify([], ["ai_launch"])
+        classifier.classify([], {"ai_launch": "meaning"})
 
 
 def test_same_site_redirects_only():
@@ -203,7 +203,7 @@ def test_one_malformed_classification_keeps_the_rest(monkeypatch):
         retrieved_at="2026-12-07", source_type="Public webpage", origin="Test",
     )
     classifier = providers.OpenAIClassifier("https://provider.example", "demo-key", "model")
-    assert len(classifier.classify([evidence], ["ai_launch"])) == 1
+    assert len(classifier.classify([evidence], {"ai_launch": "meaning"})) == 1
 
 
 # ---- A provider that fails -----------------------------------------------------------------------

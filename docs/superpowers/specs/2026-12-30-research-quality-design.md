@@ -9,3 +9,12 @@
 **Limits.** The vendor list is short and fixed, so news about a smaller company is still caught only by a reader. An undated page stays undated: nothing is guessed. Customers' own agents keep their rules.
 
 The holdout set was not used to choose any of this.
+
+## Second run: three campaigns, nine companies, about $0.35
+
+The first fixes held. Four more problems showed.
+
+4. **Loose signals from the model.** It was given bare names such as `ai_scale` and attached "Generative AI scaling" to a notice about product availability. Each category now comes with its meaning, and code turns down a model quote whose sentence never mentions the category's subject (`agents.SUBJECT`).
+5. **An agency got through** because the result that named it did not introduce it. Every search result is now read for that, and if the research itself finds it, the account's next step is to check that it buys and does not compete.
+6. **Whole emails lost to a subject line.** A vague AI subject ("Major Update from Physitrack") has no source, so the template replaced the whole draft. Now only the subject is replaced when it is the only untraced line.
+7. **A true sentence rejected.** The AI checker called a line unsupported that was in the source word for word. It no longer judges a line that only repeats its source, unless that sentence is a plan or a hedge.

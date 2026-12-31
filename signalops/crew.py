@@ -212,11 +212,30 @@ class ModelChecker:
                 line = drafts[draft_index].review.lines[line_index]
             except (ValueError, IndexError):
                 continue  # An index the checker invented changes nothing.
+            if line.kind == "evidence" and line.evidence_id in sources and repeats(line.text, sources[line.evidence_id].excerpt, account):
+                continue  # The source says it in the same words, so there is nothing to judge.
             if line.kind in ("evidence", "seller"):
                 line.kind = "unsupported"
                 line.note = "Fact-checker: " + (verdict.reason or "the cited text does not support this line.")
         for draft in drafts:
             _suggest_sources(draft)
+
+
+LEAD_IN = frozenset("i we saw noticed read that they it the company".split())
+
+
+def repeats(line: str, excerpt: str, account: Account) -> bool:
+    """Whether a line says only what a sentence of its source says, word for word, after "I saw that" and the account's name."""
+    def words(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", text.casefold())
+
+    said, skip = words(line), LEAD_IN | set(words(account.name))
+    while said and said[0] in skip:
+        said = said[1:]
+    if len(said) < 5:
+        return False
+    wanted = " " + " ".join(said) + " "
+    return any(wanted in " " + " ".join(words(sentence)) + " " and not agents.objection(sentence, False) for sentence in agents.sentences(excerpt))
 
 
 def _message(agent: str, action: str, detail: str) -> AgentMessage:
@@ -311,15 +330,37 @@ def _replace_untraced(account: Account, drafts: list[Draft], rules: WritingRules
         return
     templates = agents.build_drafts(account, TemplateWriter().write(account, {}))
     RuleChecker().check(templates, account)
-    replaced = []
+    replaced, retitled = [], []
     for index, template in enumerate(templates):
+        if _retitle(drafts[index], template):
+            rounds = drafts[index].review.rounds
+            RuleChecker().check([drafts[index]], account)
+            drafts[index].review.rounds = rounds
+            style.apply(drafts[index], rules)
+            retitled.append(template.channel)
+            continue
         if _loose(drafts[index]) and not _loose(template):
             template.review.rounds = drafts[index].review.rounds
             style.apply(template, rules)
             drafts[index] = template
             replaced.append(template.channel)
+    if retitled:
+        trace.append(_message("Fact-checker", "retitled", f"Only the subject had no source, so a plain one is used: {', '.join(retitled)}."))
     if replaced:
         trace.append(_message("Fact-checker", "replaced", f"Still without a source after the revision, so the template is used: {', '.join(replaced)}."))
+
+
+def _retitle(draft: Draft, template: Draft) -> bool:
+    """Swap an untraced subject for the template's, when every other line of the draft is fine."""
+    untraced = [line.text for line in draft.review.lines if line.kind == "unsupported"]
+    subject, _, rest = draft.body.partition("\n")
+    plain = template.body.partition("\n")[0]
+    if (len(untraced) != 1 or not subject.startswith("Subject:") or untraced[0] != subject.removeprefix("Subject:").strip()
+            or not plain.startswith("Subject:") or template.review.lines[0].kind == "unsupported"
+            or any(item.startswith("Critical") for item in draft.review.issues)):
+        return False
+    draft.body = draft.generated_body = f"{plain}\n{rest}"
+    return True
 
 
 def _reason(exc: Exception) -> str:

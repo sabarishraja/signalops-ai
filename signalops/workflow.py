@@ -511,7 +511,7 @@ class Workflow:
             provider_failure = ""
             if campaign.mode == "live" and self.model and account.evidence:
                 try:
-                    votes = self.model.classify(account.evidence, list(agents.RULES))
+                    votes = self.model.classify(account.evidence, agents.MEANINGS)
                 except ProviderError as exc:
                     provider_failure = str(exc)
                     account.research_notes.append(provider_failure)

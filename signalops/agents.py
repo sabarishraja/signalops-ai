@@ -9,7 +9,7 @@ from .models import (
     Account, Action, Campaign, Channel, Draft, Evidence, Ground, LineCheck, NearMiss, Persona, Product,
     QualityReview, Recommendation, Scout, ScorePart, Signal, Verdict, now,
 )
-from .providers import DEMO_DATE, Classification, is_match
+from .providers import DEMO_DATE, WANTS_AGENCIES, Classification, is_agency, is_match
 from .store import identifier
 
 
@@ -60,6 +60,42 @@ RULES = {
 TIMING = frozenset(key for key, rule in RULES.items() if rule.kind == "timing")
 EVENTS = TIMING | {"ai_launch", "developer_platform"}  # Things that happen once, so their news goes stale.
 OLD_NEWS_DAYS = 365
+# What the model is told each category means. A bare name such as "ai_scale" was guessed at.
+MEANINGS = {
+    "ai_launch": "the company released or announced its own product or feature that uses AI",
+    "ai_hiring": "the company has an open role or is hiring for AI or machine learning work",
+    "platform_hiring": "the company has an open role or is hiring for platform engineering or infrastructure",
+    "ai_scale": "the company itself runs more AI model traffic, routes requests between models, or uses several model providers. Not a product launch",
+    "api_expansion": "the company opened, extended or grew the use of its own APIs",
+    "developer_platform": "the company launched a platform or portal for developers",
+    "microservices": "the company is moving its own systems to microservices",
+    "kubernetes": "the company runs, adopts or is moving its own systems to Kubernetes",
+    "multi_cloud": "the company runs its own systems on more than one cloud provider",
+    "modernization": "the company replaces or modernizes its own old systems. Not a service or product it sells to others",
+    "funding": "the company raised money from investors",
+    "leadership": "the company appointed or hired a senior leader",
+    "compliance": "the company earned or is working toward a security or privacy certification",
+    "expansion": "the company opened an office or entered a new market or region",
+    "acquisition": "the company bought or merged with another company",
+}
+# A model's quote must at least mention what its category is about.
+SUBJECT = {key: re.compile(pattern, re.I) for key, pattern in {
+    "ai_launch": r"\bAI\b|artificial intelligence|machine learning|\bML\b|LLM|GPT|generative|agentic|\bagents?\b|copilot|assistant|chatbot|\bbots?\b",
+    "ai_hiring": r"hir(?:e|ing)|recruit|\broles?\b|opening|position|engineer|scientist|\bjoin",
+    "platform_hiring": r"hir(?:e|ing)|recruit|\broles?\b|opening|position|engineer|\bjoin",
+    "ai_scale": r"^(?=.*(?:\bAI\b|\bmodels?\b|LLM|inference|generative|token))(?=.*(?:\bscal|rout|traffic|volume|request|workload|provider|\bmultiple\b|\bseveral\b|\btwo\b|\bthree\b))",
+    "api_expansion": r"\bAPIs?\b|\bSDKs?\b|webhook|endpoint|developer",
+    "developer_platform": r"developer|\bSDKs?\b|\bAPIs?\b",
+    "microservices": r"micro-?services?|monolith|service-oriented|independent services",
+    "kubernetes": r"kubernetes|\bk8s\b|\b(?:EKS|GKE|AKS)\b|containers?\b|clusters?\b",
+    "multi_cloud": r"multi-?cloud|hybrid|\bclouds\b|cloud providers|(?:AWS|Azure|GCP|Google Cloud).+(?:AWS|Azure|GCP|Google Cloud)",
+    "modernization": r"legacy|moderni[sz]|replac|mainframe|rebuil|rewr|migrat|retir",
+    "funding": r"rais|fund|round|\bseries\b|invest|capital|[$€£]",
+    "leadership": r"chief|\bC[A-Z]O\b|\bCISO\b|officer|\bVP\b|president|\bhead\b|director|\bleads?\b|leader",
+    "compliance": r"\bSOC\b|\bISO\b|HIPAA|HITRUST|FedRAMP|\bPCI\b|GDPR|CMMC|complian|certif|audit|authori[sz]",
+    "expansion": r"office|market|region|headquarter|operations|expan|country|countries|\benter|presence|\bopen",
+    "acquisition": r"acqui|merg|\bb(?:uy|ought)|purchas",
+}.items()}
 # A sentence that opens with a large vendor's own news. Partners quote it on their sites.
 VENDOR_NEWS = re.compile(
     r"^\W*(?:(?:today|(?:this|last) \w+|in \w+(?: \d{4})?),?\s+)?"
@@ -177,7 +213,7 @@ def _model_quote_counts(item: Classification, source: Evidence | None, account: 
     if source is None or item.category not in RULES or _old_news(item.category, source, account):
         return False
     around = fair_sentence(item.quote, source.excerpt, item.category in TIMING)
-    return around is not None and not _not_theirs(around, source.excerpt, account)
+    return around is not None and bool(SUBJECT[item.category].search(around)) and not _not_theirs(around, source.excerpt, account)
 
 
 def near_misses(account: Account) -> list[NearMiss]:
@@ -640,6 +676,10 @@ def prioritize(account: Account, campaign: Campaign) -> Action:
         "Confirm current tooling, business impact, ownership, and timing.",
         "Validate the suggested role and whether there is an active project.",
     ]
+    rival = account.mode == "live" and not WANTS_AGENCIES.search(campaign.industry) and any(
+        is_agency(account.name, item.excerpt) for item in account.evidence)
+    if rival:
+        gaps.insert(0, "Check that this company buys what you sell. Its sources call it an agency, a consultancy or a development firm.")
     if account.mode == "demo":
         gaps.insert(0, "Replace simulated sources with authorized public evidence before outreach.")
     if not signal:
@@ -648,7 +688,7 @@ def prioritize(account: Account, campaign: Campaign) -> Action:
             persona=None, product=None, gaps=["Collect a relevant company source.", *gaps],
         )
     return Action(
-        next_step="Review first-touch draft" if account.priority == "high" else "Confirm fit before outreach",
+        next_step="Check that it buys, not competes" if rival else "Review first-touch draft" if account.priority == "high" else "Confirm fit before outreach",
         reason=f"{signal.category} is supported by {len(signal.evidence_ids)} stored source(s) and informs the fit score.",
         persona=persona, product=product, gaps=gaps,
     )

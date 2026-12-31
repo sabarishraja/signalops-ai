@@ -5,10 +5,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from signalops import agents, providers
+from signalops import agents, crew, providers
 from signalops.models import Campaign
 from signalops.providers import Classification
-from tests.test_agents import live_account
+from tests.test_agents import fixture_account, live_account
 
 LAUNCH = "Bolt Pay today announced the launch of its AI agents for merchants."
 
@@ -86,3 +86,89 @@ def test_agencies_are_offered_only_to_campaigns_that_want_them(monkeypatch, indu
     hit = providers.SearchHit("https://news.example/a", "Acme Labs launches AI services", "Acme Labs, a software development company, launched AI services.")
     campaign = Campaign(name="Live", id="live", created_at="2026-12-07", industry=industry)
     assert [item.domain for item in providers.OpenAIClassifier("https://provider.example", "key", "model").extract_companies([hit], campaign)] == kept
+
+
+# ---- The second run ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("category,sentence,counts", [
+    ("ai_scale", "The announcement marks the formal availability of the two core products of Bolt Pay.", False),
+    ("ai_scale", "We now route requests across two model providers.", True),
+    ("api_expansion", "September was a busy month but it is always good to look back.", False),
+    ("api_expansion", "Partners can now build on our payments API.", True),
+    ("modernization", "Bolt Pay today unveiled its cloud-native technology stack.", False),
+    ("modernization", "We retired our mainframe in the spring.", True),
+])
+def test_a_model_quote_must_mention_what_its_category_is_about(category, sentence, counts):
+    votes = [Classification(evidence_id="e1", category=category, quote=sentence.rstrip("."))]
+    assert (agents.RULES[category].label in found(live_account(sentence), votes)) is counts
+
+
+def test_every_category_is_explained_to_the_model_and_its_label_fits_its_subject():
+    assert set(agents.MEANINGS) == set(agents.SUBJECT) == set(agents.RULES)
+
+
+def test_the_model_is_told_what_each_category_means(monkeypatch):
+    sent = {}
+    monkeypatch.setattr(providers, "_provider_post", lambda url, key, body, *rest, **more: sent.update(body) or {
+        "choices": [{"message": {"content": '{"classifications": []}'}}]})
+    providers.OpenAIClassifier("https://provider.example", "key", "model").classify(live_account(LAUNCH).evidence, agents.MEANINGS)
+    assert all(f"{key}: {meaning}" in sent["messages"][0]["content"] for key, meaning in agents.MEANINGS.items())
+
+
+def test_another_result_may_show_that_a_company_is_an_agency(monkeypatch):
+    rows = [{"name": "Acme Labs", "domain": "acmelabs.com", "source": 0, "reason": "Launched AI services."}]
+    monkeypatch.setattr(providers, "_provider_post", lambda *args, **kwargs: {"choices": [{"message": {"content": json.dumps({"companies": rows})}}]})
+    hits = [providers.SearchHit("https://news.example/a", "Acme Labs launches AI services", "Acme Labs has news."),
+            providers.SearchHit("https://news.example/b", "Acme Labs", "Acme Labs is a consultancy.")]
+    campaign = Campaign(name="Live", id="live", created_at="2026-12-07", industry="Financial services")
+    assert providers.OpenAIClassifier("https://provider.example", "key", "model").extract_companies(hits, campaign) == []
+
+
+@pytest.mark.parametrize("industry,warned", [("Business software", True), ("Marketing agencies", False)])
+def test_an_agency_found_by_the_research_is_checked_before_outreach(industry, warned):
+    account = live_account("Bolt Pay, a software development company, today announced the launch of its AI agents.")
+    account.signals = agents.detect_signals(account)
+    action = agents.prioritize(account, Campaign(name="Live", id="live", created_at="2026-12-07", industry=industry))
+    assert (action.next_step == "Check that it buys, not competes") is warned
+    assert any("agency" in item for item in action.gaps) is warned
+
+
+@pytest.mark.parametrize("line,same", [
+    ("I saw that Bolt Pay unveiled a cloud-native ledger for small shops.", True),
+    ("They unveiled a cloud-native ledger for small shops.", True),
+    ("Bolt Pay unveiled a cloud-native ledger for large banks.", False),
+    ("Bolt Pay plans to open an office in Oslo.", False),  # In the source, but a plan.
+    ("A ledger.", False),
+])
+def test_only_a_word_for_word_fact_is_out_of_the_models_hands(line, same):
+    account = live_account("")
+    text = "Today Bolt Pay unveiled a cloud-native ledger for small shops. Bolt Pay plans to open an office in Oslo."
+    assert crew.repeats(line, text, account) is same
+
+
+def crew_of(subject, last="How do you route model traffic today?"):
+    """Two rounds of a writer whose email has this subject, checked by the rules."""
+    class Writer:
+        name, revises = "model", True
+
+        def write(self, account, feedback):
+            written = agents.template_copy(account)
+            body, refs = written["email"]
+            return {**written, "email": (f"Subject: {subject}\n\nHi team,\n\nI saw a public update about your AI product launch. {last}", refs)}
+
+    account, _ = fixture_account()
+    drafts, trace = crew.run_crew(account, Writer(), crew.RuleChecker())
+    return next(item for item in drafts if item.channel == "email"), [item.action for item in trace]
+
+
+def test_a_vague_subject_costs_the_subject_and_not_the_email():
+    email, actions = crew_of("Major update from Aster Relay")
+    assert email.body.startswith("Subject: Aster Relay and AI product launch\n") and "How do you route model traffic today?" in email.body
+    assert email.body == email.generated_body and email.review.rounds == 2
+    assert not any(line.kind == "unsupported" for line in email.review.lines)
+    assert "retitled" in actions and "replaced" not in actions
+
+
+def test_a_second_untraced_line_still_costs_the_email():
+    email, actions = crew_of("Major update from Aster Relay", "You doubled revenue in Europe.")
+    assert "doubled" not in email.body and "replaced" in actions and "retitled" not in actions

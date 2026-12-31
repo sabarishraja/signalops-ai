@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -24,7 +25,7 @@ KINDS = ("evidence", "seller", "ask", "unsupported")
 
 
 class Classifier(Protocol):
-    def classify(self, evidence: list[Evidence], categories: list[str]) -> list[Classification]: ...
+    def classify(self, evidence: list[Evidence], categories: Mapping[str, str]) -> list[Classification]: ...
 
 
 @dataclass
@@ -107,7 +108,7 @@ def evaluate_signals(cases: list[dict[str, Any]], classifier: Classifier | None 
     result = SignalResult(cases=len(cases), overall=overall, by_category=by_category, mode="rules and model" if classifier else "rules")
     for case in cases:
         account = _account(case["id"], "Eval Co", "eval.example", [case["excerpt"]])
-        votes = classifier.classify(account.evidence, list(agents.RULES)) if classifier else None
+        votes = classifier.classify(account.evidence, agents.MEANINGS) if classifier else None
         found = {LABEL_TO_KEY[signal.category] for signal in agents.detect_signals(account, votes)}
         expected = set(case["expected"])
         for key in agents.RULES:

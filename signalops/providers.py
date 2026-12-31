@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from pathlib import Path
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
@@ -1163,7 +1163,7 @@ AGENCY = re.compile(
     r"\b(?:(?:software|web|app|mobile|product)(?: app)? (?:development|engineering) (?:company|firm|agency|partner)|"
     r"(?:digital|design|marketing|development|creative) agency|consultancy|consulting (?:firm|company)|"
     r"(?:IT|outsourcing|staff augmentation|system integration)(?: services| solutions)? (?:company|firm|provider))\b", re.I)
-WANTS_AGENCIES = re.compile(r"agenc|consult|services|outsourc|integrat", re.I)
+WANTS_AGENCIES = re.compile(r"agenc|consult|outsourc|integrator|\b(?:IT|professional|software|marketing) services", re.I)
 
 
 def is_agency(name: str, text: str) -> bool:
@@ -1213,7 +1213,7 @@ class OpenAIClassifier:
         self.api_key = api_key
         self.model = model
 
-    def classify(self, evidence: list[Evidence], categories: list[str]) -> list[Classification]:
+    def classify(self, evidence: list[Evidence], categories: Mapping[str, str]) -> list[Classification]:
         data = _provider_post(
             f"{self.base_url}/chat/completions", self.api_key,
             {
@@ -1229,7 +1229,9 @@ class OpenAIClassifier:
                         "Return a JSON object with a classifications array, with each entry containing "
                         "evidence_id, category, and an exact verbatim quote from that evidence. "
                         "Return an empty array for ambiguity or contradictory evidence. "
-                        "Allowed categories: " + ", ".join(categories)
+                        "Give a category only when the quote on its own shows what the category means, and at most one quote "
+                        "for each category and evidence. "
+                        "Allowed categories: " + "; ".join(f"{key}: {meaning}" for key, meaning in categories.items())
                     )},
                     {"role": "user", "content": json.dumps([
                         {"evidence_id": item.id, "excerpt": item.excerpt} for item in evidence
@@ -1345,6 +1347,7 @@ class OpenAIClassifier:
             result = ExtractedCompanies.model_validate_json(data["choices"][0]["message"]["content"])
         except (TypeError, KeyError, IndexError, ValidationError) as exc:
             raise ProviderError("Model output did not match the company extraction schema.") from exc
+        everything = "\n".join(f"{hit.title}. {hit.content}" for hit in hits)  # Another result may introduce it.
         found: dict[str, Candidate] = {}
         for item in result.companies:
             if item.source >= len(hits) or not item.operates_in_campaign_market:
@@ -1354,7 +1357,7 @@ class OpenAIClassifier:
             first_word = item.name.split()[0].casefold().strip(",.")
             if first_word not in text:  # The model must not introduce companies absent from the result.
                 continue
-            if not WANTS_AGENCIES.search(campaign.industry) and is_agency(item.name, f"{hit.title}. {hit.content}"):
+            if not WANTS_AGENCIES.search(campaign.industry) and is_agency(item.name, everything):
                 continue
             try:
                 domain = normalize_domain(item.domain)
