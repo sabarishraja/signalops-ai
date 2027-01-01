@@ -17,6 +17,7 @@ MENU = ["Overview", "Review", "Campaigns", "Accounts", "Agents", "Settings"]
 # Every address: its section, its own name, and the words its breadcrumb ends with.
 ADDRESSES = [
     ("overview", "Overview", "Overview", "Overview"),
+    ("results", "Overview", "Results", "Overview / Results"),
     ("review", "Review", "Waiting for review", "Review / Waiting for review"),
     ("outreach", "Review", "Outreach Studio", "Review / Outreach Studio"),
     ("outreach?channel=linkedin", "Review", "Outreach Studio", "Review / Outreach Studio"),
@@ -82,7 +83,7 @@ def test_every_address_opens_with_its_section_marked(page):
         expect(page).to_have_title(name + " · SignalOps")
         assert page.evaluate("location.hash") == "#" + address
         current = page.locator("#section-links [aria-current]")
-        if section not in ("Overview", "Campaigns"):
+        if section != "Campaigns":
             expect(current).to_have_count(1)
             expect(current).to_contain_text(name)
             expect(current).to_have_attribute("aria-current", "page")

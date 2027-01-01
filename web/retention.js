@@ -12,7 +12,7 @@ export function retentionPanel(state) {
   return panel('Keep campaigns', '<div class="panel-body stack"><p>' + now + '</p><form id="retention-form" class="inline-form"><label class="field"><span>Keep each campaign for</span>' +
     '<select id="retention-days" name="keep_days">' + options(choices, days ?? '') + '</select></label>' + button('Save', { type: 'submit' }) + '</form>' +
     '<p id="retention-preview" role="status"></p><p class="form-error" id="retention-error" role="alert"></p>' +
-    '<p class="muted fine">Runs, edits, approvals and feedback count as activity. Watched campaigns are never deleted. The audit log, seller profiles and monthly run counts are kept.</p></div>');
+    '<p class="muted fine">Runs, edits, approvals, feedback and recorded results count as activity. Watched campaigns are never deleted. The audit log, seller profiles and monthly run counts are kept.</p></div>');
 }
 
 /** What saving would delete, in words. */

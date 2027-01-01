@@ -109,7 +109,7 @@ const events = {
   'campaign.created': 'Created a campaign', 'campaign.run': 'Ran a campaign', 'campaign.retried': 'Retried a run', 'campaign.cancelled': 'Cancelled a run',
   'campaign.sources_added': 'Added sources', 'campaign.watched': 'Started watching', 'campaign.unwatched': 'Stopped watching', 'campaign.expired': 'Deleted an unused campaign',
   'draft.edited': 'Edited a draft', 'draft.rewritten': 'Had a draft rewritten', 'draft.approved': 'Approved a draft', 'draft.unapproved': 'Undid an approval',
-  'draft.commented': 'Commented on a draft', 'draft.change_requested': 'Asked for a change', 'draft.change_resolved': 'Resolved a request',
+  'draft.outcome_recorded': 'Recorded what happened', 'draft.outcome_cleared': 'Cleared a recorded result', 'draft.commented': 'Commented on a draft', 'draft.change_requested': 'Asked for a change', 'draft.change_resolved': 'Resolved a request',
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',

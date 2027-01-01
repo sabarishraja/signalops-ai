@@ -28,7 +28,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, closing, company_routes, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, closing, company_routes, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, outcome_routes, profiles, providers, public, report, retention, sso_routes,
     style_routes, tryline, update_routes, updates,
 )
 from .access import (
@@ -242,6 +242,7 @@ app.include_router(update_routes.router)
 app.include_router(sso_routes.router)
 app.include_router(contact_routes.router)
 app.include_router(style_routes.router)
+app.include_router(outcome_routes.router)
 
 
 class HostCheck(TrustedHostMiddleware):

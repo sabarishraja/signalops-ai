@@ -15,8 +15,9 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from . import measure
 from .costs import MICROS, Spent
 from .models import (
+    SENT_CHANNELS,
     SsoConfig, SsoState, Account, AccountSummary, Alert, ApiKey, AuditEvent, Campaign, CampaignInput, Closing, Company, CompanyChange, CompanyDetail, CompanyDetails, CompanyMember,
-    Change, CompanyRef, Contact, Contract, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, RegisterInput, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, TermsAccepted, User, Watch, Workspace, WritingRules, now,
+    Change, CompanyRef, Contact, Contract, CrmSync, Digest, DigestSection, Draft, Feedback, FirstRun, FeedbackInput, Invitation, Member, Outcome, RegisterInput, ResultCounts, ResultRow, Results, Role, Run, Scout, SellerProfile, Verdict, SessionInfo, Step, Suppression, TermsAccepted, User, Watch, Workspace, WritingRules, now,
 )
 
 DEFAULT_WORKSPACE = "default"
@@ -354,6 +355,15 @@ class Store:
                            "payload TEXT NOT NULL, reminded INTEGER)")
         connection.execute("CREATE TABLE IF NOT EXISTS closings (company_id TEXT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE, "
                            "due_at TEXT NOT NULL, by_operator INTEGER NOT NULL)")
+
+    @staticmethod
+    def _add_outcomes(connection: sqlite3.Connection) -> None:
+        """Version 4: what happened to approved messages. A new table only.
+
+        `draft_id` has no foreign key: the message went out, whatever becomes of its draft. The row goes with its account."""
+        connection.execute("CREATE TABLE IF NOT EXISTS outcomes (draft_id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, "
+                           "version INTEGER NOT NULL, channel TEXT NOT NULL, signal TEXT NOT NULL, kind TEXT NOT NULL, recorded_at TEXT NOT NULL, actor TEXT)")
+        connection.execute("CREATE INDEX IF NOT EXISTS outcomes_by_account ON outcomes(account_id)")
 
     @staticmethod
     def _migrate_workspaces(connection: sqlite3.Connection) -> None:
@@ -1232,6 +1242,7 @@ class Store:
                              JOIN accounts ON accounts.id=drafts.account_id WHERE campaign_id=campaigns.id), ''),
                    COALESCE((SELECT MAX(json_extract(crm_syncs.payload, '$.synced_at')) FROM crm_syncs JOIN drafts ON drafts.id=draft_id
                              JOIN accounts ON accounts.id=drafts.account_id WHERE campaign_id=campaigns.id), ''),
+                   COALESCE((SELECT MAX(recorded_at) FROM outcomes JOIN accounts ON accounts.id=account_id WHERE campaign_id=campaigns.id), ''),
                    COALESCE((SELECT MAX(at) FROM audit_events WHERE audit_events.workspace_id=campaigns.workspace_id
                              AND ((action LIKE 'campaign.%' AND target_id=campaigns.id) OR action='company.reactivated')), '')) AS used_at
                  FROM campaigns WHERE workspace_id=? AND (? IS NULL OR campaigns.id=?) AND json_extract(campaigns.payload, '$.is_sample')=0
@@ -1777,6 +1788,61 @@ class Store:
                 "WHERE campaign_id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(within)),))
             return [Draft.model_validate_json(row[0]) for row in rows]
 
+    # ---- What happened to messages -----------------------------------------------------------
+
+    @staticmethod
+    def read_outcome(connection: sqlite3.Connection, draft_id: str) -> Outcome | None:
+        row = connection.execute("SELECT * FROM outcomes WHERE draft_id=?", (draft_id,)).fetchone()
+        return Outcome(**dict(row)) if row else None
+
+    @staticmethod
+    def write_outcome(connection: sqlite3.Connection, outcome: Outcome) -> None:
+        connection.execute("INSERT OR REPLACE INTO outcomes(draft_id, account_id, version, channel, signal, kind, recorded_at, actor) "
+                           "VALUES (:draft_id, :account_id, :version, :channel, :signal, :kind, :recorded_at, :actor)", outcome.model_dump())
+
+    @staticmethod
+    def clear_outcome(connection: sqlite3.Connection, draft_id: str) -> None:
+        connection.execute("DELETE FROM outcomes WHERE draft_id=?", (draft_id,))
+
+    def outcomes(self, account_id: str) -> list[Outcome]:
+        with self.connect() as connection:
+            return [Outcome(**dict(row)) for row in connection.execute("SELECT * FROM outcomes WHERE account_id=? ORDER BY recorded_at, draft_id", (account_id,))]
+
+    def outcomes_in(self, within: set[str]) -> list[Outcome]:
+        """What happened to the messages of these campaigns, oldest first."""
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT outcomes.* FROM outcomes JOIN accounts ON accounts.id=account_id WHERE campaign_id IN (SELECT value FROM json_each(?)) "
+                "ORDER BY recorded_at, draft_id", (json.dumps(sorted(within)),))
+            return [Outcome(**dict(row)) for row in rows]
+
+    def results(self, within: set[str]) -> Results:
+        """Count what happened in these campaigns. Simulated ones are practice, so a live one among them leaves them out."""
+        with self.snapshot() as connection:
+            modes = {row[0]: row[1] for row in connection.execute(
+                "SELECT id, mode FROM campaigns WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(sorted(within)),))}
+            live = "live" in modes.values()
+            counted = json.dumps(sorted(key for key, mode in modes.items() if mode == "live" or not live))
+            approved = connection.execute(
+                "SELECT COUNT(*) FROM drafts JOIN accounts ON accounts.id=account_id WHERE campaign_id IN (SELECT value FROM json_each(?)) "
+                "AND json_extract(drafts.payload, '$.status')='approved' AND channel IN (SELECT value FROM json_each(?))", (counted, json.dumps(SENT_CHANNELS))).fetchone()[0]
+            rows = connection.execute(
+                "SELECT signal, channel, kind, COUNT(*) FROM outcomes JOIN accounts ON accounts.id=account_id "
+                "WHERE campaign_id IN (SELECT value FROM json_each(?)) GROUP BY signal, channel, kind", (counted,)).fetchall()
+        total, signals, channels = ResultCounts(), {}, {}  # type: tuple[ResultCounts, dict[str, ResultRow], dict[str, ResultRow]]
+        for signal, channel, kind, number in rows:
+            name = signal or "No dated signal"
+            for row in (total, signals.setdefault(name, ResultRow(name=name)), channels.setdefault(channel, ResultRow(name=channel))):
+                row.sent += number
+                row.replied += number if kind != "sent" else 0
+                row.meetings += number if kind == "meeting" else 0
+                row.declined += number if kind == "declined" else 0
+
+        def ordered(found: dict[str, ResultRow]) -> list[ResultRow]:
+            return sorted(found.values(), key=lambda item: (-item.sent, item.name.casefold()))
+
+        return Results(**total.model_dump(), approved=approved, by_signal=ordered(signals), by_channel=ordered(channels), simulated=bool(modes) and not live)
+
     # ---- Contacts --------------------------------------------------------------------------
 
     def contacts(self, account_id: str) -> list[Contact]:
@@ -2175,5 +2241,6 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (1, Store._create_tables),
     (2, Store._add_service_tables),
     (3, Store._add_closing_tables),
+    (4, Store._add_outcomes),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]

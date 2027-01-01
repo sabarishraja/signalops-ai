@@ -31,14 +31,15 @@ plan said to ask partners about the menu first. There are no partners yet, so th
 - Counts: drafts waiting on Review; unread changes on Accounts and on its Monitoring link.
 - The breadcrumb names the section and the page: `Accounts / Buying signals`. The browser title keeps the page's name.
 - Phones: the links scroll sideways inside their own row; the page itself never does. Targets are 44 px high.
-- Look: Highlighter. The open link has the yellow already used for the open menu item. No new colours, and no motion beyond
+- Look: Highlighter. The open link has the grey already used for the open menu item. No new colours, and no motion beyond
   what the menu has.
 
 ## Part B: results
 
 **Recording.** On an approved email, LinkedIn message, cold call or follow-up, a person who can edit chooses one:
 `sent` (Sent, no answer yet), `replied` (Replied), `meeting` (Meeting booked), `declined` (Said no). Each can be changed or cleared.
-Objection handling and the AE handoff are never sent, so they have none (409). A draft that is not approved answers 409.
+Objection handling and the AE handoff are never sent, so they have none (409). A first record on a draft that is not approved answers 409. After that the record can
+still change: an answer may arrive after the approval was taken back or new research rewrote the draft.
 
 - `PUT /api/drafts/{draft_id}/outcome` with `{"kind": ...}`, and `DELETE` of the same. Both go through the workspace scope
   (404 outside it) and the same check as editing a draft, so the shared sample refuses. Each writes one audit event

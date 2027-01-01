@@ -104,7 +104,7 @@ def test_a_new_month_starts_again(client, monkeypatch):
     limit(client, 1)
     item = campaign(client)
     run(client, item)
-    monkeypatch.setattr(store, "month", lambda: "2027-01")
+    monkeypatch.setattr(store, "month", lambda: "2999-01")  # Far off, so the real month never catches up with it.
     assert budget(client) == (0, 1)
     assert run(client, item).status_code == 202
 

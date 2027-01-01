@@ -12,7 +12,7 @@ import { doNotContactPanel } from './contacts.js';
 
 /** The menu: [section, [page, title, icon]...]. A section opens its first page and shows that page's icon. All its pages are links at the top of each. */
 export const navigation = [
-  ['Overview', ['overview','Overview','overview']],
+  ['Overview', ['overview','Overview','overview'], ['results','Results','check']],
   ['Review', ['review','Waiting for review','shield'], ['outreach','Outreach Studio','outreach']],
   ['Campaigns', ['campaigns','Campaigns','campaigns']],
   ['Accounts', ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
