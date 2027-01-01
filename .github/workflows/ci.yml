@@ -27,6 +27,33 @@ jobs:
       - name: Tests
         run: pytest -q
 
+  # The same pages in the other two engines. WebKit is Safari's.
+  browsers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-dev.txt
+          python -m playwright install --with-deps ${{ matrix.browser }}
+      - name: Browser tests
+        env:
+          SIGNALOPS_BROWSER: ${{ matrix.browser }}
+        shell: bash  # With pipefail, so that tee does not hide a failure.
+        run: pytest -q tests/test_browser*.py | tee browser.log
+      - name: Say what failed  # In the run's notes, which can be read without signing in.
+        if: failure()
+        run: grep -E "^(FAILED|ERROR|tests/.*Error)" browser.log | sort -u | head -n 9 | cut -c1-400 | sed 's/^/::error::/'
+
   docker:
     runs-on: ubuntu-latest
     steps:

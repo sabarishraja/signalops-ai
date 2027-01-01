@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("playwright", reason="Install requirements-dev.txt to run browser tests.")
 from playwright.sync_api import expect  # noqa: E402
 
-from tests.test_browser import browse, screenshot, serve  # noqa: E402
+from tests.test_browser import BROWSER, browse, screenshot, serve  # noqa: E402
 from tests.test_browser_accounts import OWNER, Site, no_overflow, open_link, settings, sign_in  # noqa: E402
 
 ANA = "ana@acme.example"
@@ -132,10 +132,14 @@ def test_the_form_asks_for_everything_and_gives_it_back(page):
     terms.check()
     full(page, "register-form")
     box.focus()
-    for place in (terms, page.get_by_role("link", name="terms", exact=True)):  # The box, then the link in its label.
-        page.keyboard.press("Tab")
-        expect(place).to_be_focused()
+    link = page.get_by_role("link", name="terms", exact=True)
     page.keyboard.press("Tab")
+    expect(terms).to_be_focused()
+    page.keyboard.press("Tab")
+    skips_links = BROWSER == "webkit" and not link.evaluate("link => link === document.activeElement")  # As Safari does by default.
+    if not skips_links:
+        expect(link).to_be_focused()
+        page.keyboard.press("Tab")
     expect(send).to_be_focused()
     page.keyboard.press("Enter")
     expect(page.get_by_role("heading", name="Check your email")).to_be_visible()

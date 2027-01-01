@@ -103,14 +103,27 @@ def public_page(public_website):
     yield from browse(public_website[0])
 
 
+BROWSER = os.getenv("SIGNALOPS_BROWSER") or "chromium"  # Or firefox, or webkit: Safari's engine.
+
+
+def launch(playwright):
+    return getattr(playwright, BROWSER).launch()
+
+
 def browse(base_url):
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = launch(playwright)
         page = browser.new_page(base_url=base_url, viewport={"width": 1440, "height": 1000})
-        page.set_default_timeout(7000)
+        page.set_default_timeout(20000 if BROWSER == "firefox" else 7000)  # Its driver stalls on a busy computer. The app does not.
         remote = []
         errors = []
-        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def note(error):
+            # WebKit says this of a request that the page left behind. Every request here is to the page's own server.
+            if not (BROWSER == "webkit" and str(error).endswith("due to access control checks.")):
+                errors.append(str(error))
+
+        page.on("pageerror", note)
 
         def local_only(route):
             if route.request.url.startswith(base_url + "/"):

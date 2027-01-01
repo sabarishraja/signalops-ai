@@ -13,6 +13,7 @@ import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { resultsPage } from './results.js';
+import { createTour, tourOffer } from './tour.js';
 import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, sectionOf, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -47,6 +48,8 @@ const state = {
   agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
+
+const tour = createTour({ state, main, arrive });
 
 function route() {
   const value = (location.hash.slice(1) || (state.session?.operator ? 'companies' : 'overview')).split('?');
@@ -263,11 +266,12 @@ function addSource(accountId) {
 const findAccount = id => [state.account,...state.details,...state.review].find(item => item?.id === id);
 
 function exportDialog() {
+  const file = (...link) => anchor(...link).replace('<a ','<a download ');  // Safari's engine may ignore a plain link to a file.
   showDialog('Export ' + currentWorkspace(state).name,'Nothing is sent. These files download to your computer.','<div class="export-list">' +
-    anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
-    anchor('Export for a sequencer','/api/export?format=sequencer','download') +
-    anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
-    anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
+    file('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
+    file('Export for a sequencer','/api/export?format=sequencer','download') +
+    file('Export approved JSON','/api/export?approved_only=true&format=json','download') +
+    file('Export all JSON','/api/export?approved_only=false&format=json','download') +
     '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. It is addressed to the person you chose on each account, and “Hi team” becomes their first name. Where you chose nobody, the name and email are empty: SignalOps never guesses them.</p>');
 }
 
@@ -462,8 +466,9 @@ function render(current = route(), { preserve = false } = {}) {
       default: return setupStep(state) ? setupPage(state) : overview(state);
     }
   };
-  main.innerHTML = (current.page === 'overview' ? closingNote(state) + viewerNote(state) : '') + view();
+  main.innerHTML = (current.page === 'overview' ? closingNote(state) + viewerNote(state) + tourOffer(state) : '') + view();
   main.setAttribute('aria-busy','false');
+  tour.draw();
   for (const details of main.querySelectorAll('[data-run-step]')) {
     if (openSteps.includes(details.dataset.runStep)) details.open = true;
     if (details.dataset.runStep === focused) details.querySelector('summary')?.focus();
@@ -480,12 +485,15 @@ function showNoWorkspace() {
 function showFailure(error) {
   main.innerHTML = '<section class="first-run"><h1>SignalOps is unavailable</h1><p role="alert">' + html(error.message) + '</p><div>' + button('Try again',{action:'refresh',style:'primary'}) + '</div></section>';
   main.setAttribute('aria-busy','false');
+  tour.draw();
 }
 
 async function reload() {
   try {
     await fetchBase();
+    if (tour.start()) setRouteOptions();
     await refreshPage();
+    tour.show();
   } catch(error) {
     showFailure(error);
   }
@@ -597,6 +605,7 @@ const draftUrl = id => '/api/drafts/' + encodeURIComponent(id);
 
 async function runAction(action, value, trigger) {
   switch (action) {
+    case 'tour-next': case 'tour-back': case 'tour-return': case 'tour-end': tour.act(action); return;
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
     case 'campaign-for': location.hash = '#campaigns/new?seller=' + encodeURIComponent(value); return;
@@ -1142,7 +1151,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','close-company','operator-close','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['tour-next','tour-back','tour-return','tour-end','agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','close-company','operator-close','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -1569,15 +1578,22 @@ window.addEventListener('hashchange', () => {
     main.focus({preventScroll:true});
     return;
   }
+  arrive();
+});
+
+/** Draw the page that the address now names, and move the focus there. */
+function arrive() {
   sidebar.classList.remove('open');
+  tour.prepare();
   setRouteOptions();
   window.scrollTo(0,0);
   void refreshPage().then(() => {
     const line = route().page === 'outreach' ? route().query.get('line') : null;
+    if (tour.show()) return;
     if (line) focusLine(Number(line));
     else main.focus({preventScroll:true});
   });
-});
+}
 
 let polling = false;
 setInterval(async () => {
