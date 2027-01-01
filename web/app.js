@@ -266,11 +266,12 @@ function addSource(accountId) {
 const findAccount = id => [state.account,...state.details,...state.review].find(item => item?.id === id);
 
 function exportDialog() {
+  const file = (...link) => anchor(...link).replace('<a ','<a download ');  // Safari's engine may ignore a plain link to a file.
   showDialog('Export ' + currentWorkspace(state).name,'Nothing is sent. These files download to your computer.','<div class="export-list">' +
-    anchor('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
-    anchor('Export for a sequencer','/api/export?format=sequencer','download') +
-    anchor('Export approved JSON','/api/export?approved_only=true&format=json','download') +
-    anchor('Export all JSON','/api/export?approved_only=false&format=json','download') +
+    file('Export approved CSV','/api/export?approved_only=true&format=csv','download','primary') +
+    file('Export for a sequencer','/api/export?format=sequencer','download') +
+    file('Export approved JSON','/api/export?approved_only=true&format=json','download') +
+    file('Export all JSON','/api/export?approved_only=false&format=json','download') +
     '</div><p class="fine muted">The sequencer file has one row per account with its approved email, follow-up and LinkedIn text. It is addressed to the person you chose on each account, and “Hi team” becomes their first name. Where you chose nobody, the name and email are empty: SignalOps never guesses them.</p>');
 }
 
