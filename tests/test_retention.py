@@ -145,18 +145,24 @@ def test_it_runs_once_a_day(owner):
     assert names(owner) == set()
 
 
-@pytest.mark.parametrize("act", ["run", "edit", "approve", "feedback", "resolve", "import", "watch", "unwatch", "hubspot"])
+@pytest.mark.parametrize("act", ["run", "edit", "approve", "feedback", "resolve", "import", "watch", "unwatch", "hubspot", "outcome", "clear"])
 def test_activity_keeps_a_campaign(owner, act):
     old = campaign(owner)
     draft = a_draft(owner, old)
     drafts = [item for summary in owner.get("/api/accounts", params={"campaign_id": old["id"]}).json()
               for item in owner.get(f"/api/accounts/{summary['id']}").json()["drafts"]]
     note = owner.post(f"/api/drafts/{draft['id']}/feedback", json={"body": "Hm", "change": True}).json() if act == "resolve" else None
+    if act in ("outcome", "clear"):
+        sent = next(item for item in drafts if item["channel"] == "email" and item["review"]["status"] == "pass")
+        assert owner.post(f"/api/drafts/{sent['id']}/approve?accept_unsourced=true").is_success
+    if act == "clear":
+        assert owner.put(f"/api/drafts/{sent['id']}/outcome", json={"kind": "sent", "version": sent["version"]}).is_success
     if act == "unwatch":
         owner.put(f"/api/campaigns/{old['id']}/watch", json={"interval_hours": 168})
     age(old["id"], 100)
     with store().connect(write=True) as connection:
         connection.execute("UPDATE feedback SET created_at='2020-01-01'")
+        connection.execute("UPDATE outcomes SET recorded_at='2020-01-01'")
     keep(owner, 30)
     assert owner.get("/api/workspaces/default/retention?days=30").json()["campaigns"] == (0 if act == "unwatch" else 1)
     if act == "run":
@@ -174,6 +180,10 @@ def test_activity_keeps_a_campaign(owner, act):
         answer = owner.post(f"/api/campaigns/{old['id']}/import", json={"companies": ["harborledger.example"]})
     elif act == "watch":
         answer = owner.put(f"/api/campaigns/{old['id']}/watch", json={"interval_hours": 168})
+    elif act == "outcome":
+        answer = owner.put(f"/api/drafts/{sent['id']}/outcome", json={"kind": "replied", "version": sent["version"]})
+    elif act == "clear":
+        answer = owner.delete(f"/api/drafts/{sent['id']}/outcome")
     elif act == "unwatch":
         answer = owner.delete(f"/api/campaigns/{old['id']}/watch")
     else:

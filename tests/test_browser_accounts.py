@@ -109,6 +109,7 @@ def test_a_used_link_explains_itself(page, team_site):
 
 def test_an_owner_builds_a_team_and_a_client_can_only_look(page, team_site):
     sign_in(page, team_site)
+    page.get_by_role("link", name="Settings").click()
     page.get_by_role("link", name="Team").click()
     form = page.locator("#invite-form")
     form.get_by_label("Email").fill("client@acme.example")
@@ -125,6 +126,8 @@ def test_an_owner_builds_a_team_and_a_client_can_only_look(page, team_site):
     page.context.clear_cookies()
     open_link(page, team_site.link("client@acme.example"))
     expect(page.locator("#sidebar")).to_contain_text("client@acme.example")
+    page.get_by_role("link", name="Settings").click()
+    expect(page.get_by_role("link", name="Team")).to_be_visible()
     expect(page.get_by_role("link", name="Audit log")).to_have_count(0)
     page.goto("/app#review")
     expect(page.locator("#review-title")).to_be_visible()
@@ -153,6 +156,7 @@ def test_an_approval_names_the_person_and_reaches_the_audit_log(page, team_site)
     page.goto("/app#review")
     page.get_by_role("button", name="Approve and next").click()
     expect(page.get_by_text(re.compile("^Approved: "))).to_be_visible()
+    page.get_by_role("link", name="Settings").click()
     page.get_by_role("link", name="Audit log").click()
     first = page.locator("[data-testid=audit-event]").first
     expect(first).to_contain_text("Asha Rao")

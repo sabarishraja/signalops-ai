@@ -26,8 +26,8 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **Question or framing:** the line makes no claim.
    - **No source:** nothing backs the line.
 
-   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. It copies your own sentences about the product instead of rewording them. If a draft still has an unsourced line after its revision, the template for that channel is used. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
-6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
+   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. It copies your own sentences about the product instead of rewording them. If a draft still has an unsourced line after its revision, the template for that channel is used. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. **Agents → Activity** shows each agent's turn.
+6. **Review and export.** **Review** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
    - **Editing:** the Studio edits each line in place. An edited line loses its label until you save it and the checker reads it again.
    - **A line with no source:** remove it, reword it from a stored quote, or confirm it. A draft with an unsourced line can only be approved after you confirm that exact line, and the draft records what you confirmed.
    - **Undo:** an approval can be undone while no webhook or HubSpot is connected. After that it has already left.
@@ -106,6 +106,14 @@ That's why every signal links to its source and a person approves every draft. T
 
 **Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the approved drafts with a label on every line, and what is still to confirm. Type your agency's name and choose a logo at the top; both stay in your browser and are never uploaded. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
 
+## Results
+
+SignalOps does not send messages or read your mail, so a person records what happened. Open an approved email, LinkedIn message, cold call or follow-up in **Outreach Studio** and choose one: **Sent, no answer yet**, **Replied**, **Meeting booked** or **Said no**. You can change it or clear it. It asks for no names and no notes.
+
+**Results** counts these by the signal that was strongest at the time and by channel. A share appears only from 20 sent messages in a row of the table. Below that the row says **Too few to compare**. The numbers do not show that a signal caused a reply. Simulated companies are left out as soon as a live campaign is in view.
+
+A record stays when research runs again, when the draft is rewritten and when an approval is taken back, because the message had already gone out. There is one record per message: to record a rewritten version instead, clear the old one first. Record a message soon after you send it: a first record needs the approved version, so if research rewrites the draft first, it can no longer be recorded. Everything recorded is in the workspace download and goes when its campaign is deleted. Where there is an audit log, its entry about the recording stays.
+
 ## Seller profiles
 
 A seller profile is one JSON file. It holds the seller's name, website and description, the domains to leave out of discovery (the seller itself and its competitors), discovery search templates, and products. Each product lists:
@@ -147,7 +155,7 @@ Buying signals are about timing, so the useful question a week later is "what ch
 - **New signal:** a signal type the account did not have before.
 - **New source:** a known signal now backed by a page it did not cite before.
 
-The first check of an account sets its baseline and raises nothing. Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
+The first check of an account sets its baseline and raises nothing. Changes appear under **Accounts → Monitoring** with links to their sources, and an unread count shows on **Accounts** in the menu. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
 
 ![Monitoring page listing a new compliance signal at Harbor Ledger and a new source for Aster Relay's AI launch](docs/screenshots/monitoring.png)
 
@@ -180,7 +188,7 @@ Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default
 
 **Email updates:** when the first run you start in a workspace finishes, you get one email with the accounts researched, drafts ready and accounts held. **Your account** also has a weekly email, off until you turn it on. On Mondays at 08:00 UTC it lists new signals and sources in your workspaces, drafts waiting and live runs used. A week without changes sends nothing, and each email has a link that stops it without signing in.
 
-**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals and feedback count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
+**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals, feedback and recorded results count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
 
 The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
 

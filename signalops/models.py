@@ -421,6 +421,48 @@ class Draft(Record):
     confirmed_lines: list[str] = Field(default_factory=list)
 
 
+OutcomeKind = Literal["sent", "replied", "meeting", "declined"]
+SENT_CHANNELS: tuple[Channel, ...] = ("email", "linkedin", "cold_call", "follow_up")  # The others stay inside the team.
+
+
+class OutcomeInput(Record):
+    """One of four words. What a prospect said, or who they are, is personal data and is not needed to count."""
+
+    kind: OutcomeKind
+    version: int  # The draft version on screen. A first record of any other is refused.
+
+
+class Outcome(Record):
+    """What a person says happened to a message that was sent."""
+
+    draft_id: str
+    account_id: str
+    version: int  # Of the draft, when this was first recorded.
+    channel: Channel
+    signal: str  # The account's strongest signal at that time, or empty. New research may replace the signals.
+    kind: OutcomeKind
+    recorded_at: str
+    actor: str | None  # As in `Draft.approved_by`. None also for a visitor to the public demo.
+
+
+class ResultCounts(Record):
+    sent: int = 0  # Every record: a reply means the message was sent.
+    replied: int = 0  # Any answer: a reply, a meeting or a no.
+    meetings: int = 0
+    declined: int = 0
+
+
+class ResultRow(ResultCounts):
+    name: str
+
+
+class Results(ResultCounts):
+    approved: int
+    by_signal: list[ResultRow]
+    by_channel: list[ResultRow]
+    simulated: bool  # Everything counted is about fictional companies.
+
+
 class Action(Record):
     next_step: str
     reason: str

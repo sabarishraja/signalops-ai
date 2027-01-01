@@ -103,7 +103,7 @@ def test_nothing_of_a_closed_company_is_left(acme, tmp_path):  # noqa: F811
     assert profile(bo, company="Beta", product="Beta Desk", url="https://beta.example/desk").status_code == 201
     before = bo.get(f"/api/workspaces/{space(bo)}/download").json()["campaigns"]
     words = [ANA, "Ana Silva", "Acme", "acme.example", "Secret remark", *(value for key, value in ids.items() if key not in ("signal_id", "evidence_id"))]
-    assert in_database(path, words)
+    assert ("outcomes", ids["draft_id"]) in in_database(path, words)
     close(ana)
     after_a_week()
     assert in_database(path, words) == set()

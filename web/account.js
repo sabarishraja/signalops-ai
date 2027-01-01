@@ -6,6 +6,7 @@ import { feedbackPanel, openRequests } from './feedback.js';
 import { approver } from './team.js';
 import { groundNote, leftOut, nearMissPanel, verdictLine, visitsPanel } from './agents.js';
 import { contactsPanel } from './contacts.js';
+import { outcomeNote, outcomePanel } from './results.js';
 
 export const channels = ['email','linkedin','cold_call','follow_up','objections','handoff'];
 
@@ -74,13 +75,13 @@ const statusText = {
 };
 const statusOf = draft => statusText[draft.status === 'approved' ? 'approved' : draftState(draft)](draft);
 
-function draftList(account) {
+function draftList(state, account) {
   if (!account.drafts.length) return panel('Drafts','<p class="section-text muted">Drafts appear when research finds enough to write from.</p>');
   if (needsSource(account)) {
     return panel('Drafts','<p class="section-text"><strong class="warn">' + account.drafts.length + ' held.</strong> None passed the checks, so none can be approved. <a class="link" href="' + path('outreach',account.id) + '">Open in Studio</a></p>');
   }
   return panel('Drafts','<ul class="draft-list">' + account.drafts.map(draft => '<li><a href="' + path('outreach',account.id) + '?channel=' + encodeURIComponent(draft.channel) + '">' +
-    html(channelLabel(draft.channel)) + '</a>' + statusOf(draft) + '</li>').join('') + '</ul>');
+    html(channelLabel(draft.channel)) + '</a><span>' + statusOf(draft) + outcomeNote(state,draft) + '</span></li>').join('') + '</ul>');
 }
 
 function scorePanel(account) {
@@ -111,7 +112,7 @@ export function accountPage(state, account) {
   return '<a class="link back-link" href="' + path('accounts') + '">All accounts</a><div class="page-head account-head"><div><h1>' + html(account.name) + '</h1><p>' + html(facts.join(' · ')) + '</p></div><div class="page-actions">' + action + '</div></div>' +
     '<div class="split wide-gap"><div>' + whyNow(state,account) + productFit(account) +
     (account.signals.length ? '' : panel('What to do next',list(['Add a relevant company page, such as a launch, a job post or an engineering note','Run the research again','Leave this account out if nothing turns up']))) +
-    nearMissPanel(account,sourceButton) + otherPages(account) + visitsPanel(account) + '</div><div>' + draftList(account) + scorePanel(account) + sideNotes(state,account) + '</div></div>';
+    nearMissPanel(account,sourceButton) + otherPages(account) + visitsPanel(account) + '</div><div>' + draftList(state,account) + scorePanel(account) + sideNotes(state,account) + '</div></div>';
 }
 
 function channelTabs(account, selected) {
@@ -161,7 +162,7 @@ export function studioPage(state, account) {
       ? (running ? alert('A campaign run is updating this account. Save and approve after it finishes.') : '') + (fixed ? alert(sampleNote) : '') + (draft.review.issues ?? []).map(issue => alert(issue,'warning')).join('') +
         lineTable(account,draft,{heading:channelLabel(channel) + ' draft',edit:state.edits.get(draft.id) ?? partsOf(draft.body,draft.review.lines),editing:!fixed,fix}) +
         (fixed ? '' : '<div class="line-add">' + button('Add a line',{action:'add-line',icon:'plus',small:true}) + '</div>') +
-        ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) + feedbackPanel(state,draft) +
+        ((draft.review.rounds ?? 1) > 1 ? '<p class="fine muted">The writer revised this once after the fact-check.</p>' : '') + crmLine(state,account,draft) + outcomePanel(state,draft,fixed) + feedbackPanel(state,draft) +
         '<p class="form-error" id="draft-error" role="alert"></p>'
       : empty('No ' + channelLabel(channel).toLowerCase() + ' draft','Outreach needs account evidence and an angle for the conversation.')) + '</div>' +
     (draft ? '<footer class="action-bar" id="studio-actions" data-draft-id="' + html(draft.id) + '">' + studioActions(state,account,draft) + '</footer>' : '') + '</div>';

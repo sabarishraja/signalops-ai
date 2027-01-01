@@ -13,7 +13,7 @@ from tests.test_browser_companies import ANA, OWNER, register, serve, service_se
 
 CHECK = Path(__file__).with_name("accessibility.js").read_text(encoding="utf-8")
 CHECK = CHECK[CHECK.index("() =>"):]
-APP = ("overview", "review", "studio", "campaigns", "accounts", "signals", "monitoring", "company", "agents", "agents/new", "activity", "settings")
+APP = ("overview", "results", "review", "outreach", "campaigns", "accounts", "signals", "monitoring", "company", "agents", "agents/new", "activity", "settings", "audit")
 
 
 @pytest.fixture(scope="module")

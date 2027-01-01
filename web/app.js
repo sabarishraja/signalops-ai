@@ -12,13 +12,18 @@ import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, markRe
 import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
+import { resultsPage } from './results.js';
 import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
-import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
+import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, sectionOf, settingsPage, signalResults, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
 const header = document.querySelector('#header');
+// The links to a section's pages. Before the main area, so "Skip to content" skips them and a redrawn page keeps them.
+const sectionLinks = document.createElement('div');
+sectionLinks.id = 'section-links';
+main.before(sectionLinks);
 const dialog = document.querySelector('#dialog');
 const notifyRegion = document.querySelector('#toast');
 const announce = document.querySelector('#announce');
@@ -38,6 +43,7 @@ const state = {
   companies: [], companyDetail: null, service: null,  // The operator's console.
   sso: null,  // The company's single sign-on, for an owner.
   registration: null,  // What the company said about itself, and who is responsible.
+  outcomes: [], results: null, resultsCampaign: '',  // What happened to the messages of the account on screen, and the counts.
   agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
@@ -106,11 +112,22 @@ function problem({ loc = [], msg }) {
   return name + ' ' + msg.replace(/^(String|List|Input) should/,'should').replace(/^Value error, /,'').replace(/ after validation, not \d+$/,'').replace(/\.$/,'');
 }
 
-function navLink([page, title, glyph], current) {
-  const total = page === 'monitoring' ? unreadCount(state) : page === 'review' ? state.review.reduce((sum, account) => sum + account.drafts.length,0) : 0;
-  const meaning = page === 'monitoring' ? ' unread changes' : ' drafts waiting';
-  return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) +
-    (total ? '<span class="nav-count" aria-label="' + total + meaning + '">' + total + '</span>' : '') + '</a>';
+function navCount(page) {
+  const [total, meaning] = page === 'monitoring' ? [unreadCount(state),'unread changes'] : page === 'review' ? [state.review.reduce((sum, account) => sum + account.drafts.length,0),'drafts waiting'] : [0];
+  return total ? '<span class="nav-count" aria-label="' + total + ' ' + meaning + '">' + total + '</span>' : '';
+}
+
+/** `current` is "page" when the link's own page is open, "true" when another page of its section is, or empty. */
+function navLink([section, [page, , glyph]], current) {
+  return '<a class="nav-link" href="' + path(page) + '"' + (current ? ' aria-current="' + current + '"' : '') + '>' + icon(glyph) + html(section) +
+    navCount(page === 'accounts' ? 'monitoring' : page) + '</a>';
+}
+
+/** The pages of a section, as plain links: each has its own address. One page needs no links. */
+function pageLinks([section, ...items], current) {
+  if (items.length < 2) return '';
+  return '<nav class="section-nav" aria-label="' + html(section) + ' pages">' + items.map(([page, title]) =>
+    '<a href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + html(title) + (page === 'monitoring' ? navCount(page) : '') + '</a>').join('') + '</nav>';
 }
 
 function dataNote(current, account) {
@@ -122,19 +139,30 @@ function dataNote(current, account) {
 }
 
 function renderShell(current, account) {
-  const active = current === 'account' ? 'accounts' : current;
+  const { id } = route();
+  const menu = menuFor(state);
+  const home = sectionOf(current);
+  const [section, [first] = []] = home ?? [];
+  const name = pages.find(([page]) => page === (current === 'account' ? 'accounts' : current))?.[1] || 'Overview';
+  // One record, or the form for a new one. The breadcrumb leads back from it, so it shows no links.
+  const record = current === 'account' || ['agents','companies'].includes(current) && Boolean(id) || current === 'campaigns' && id === 'new';
+  const within = current === 'account' ? account?.name ?? '' : record && id === 'new' ? 'New' : current === 'agents' && id ? state.agent?.name ?? '' : '';
+  const own = current === first && !record;
   sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',20) + '</span>SignalOps</a>' +
-    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menuFor(state).map(([group, ...items]) =>
-      '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
+    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menu.map(item => navLink(item,item[0] !== section ? '' : own ? 'page' : 'true')).join('') + '</nav>' +
     '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + (state.session?.signups === 'company' ? '' : '<p>Independent portfolio project</p>') + '</div>';
-  const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
-  const within = current === 'account' && account ? account.name : ['campaigns','agents'].includes(current) && route().id === 'new' ? 'New' : current === 'agents' && route().id ? state.agent?.name ?? '' : '';
   document.title = (within || name) + ' · SignalOps';
   document.body.dataset.page = current;
+  const last = within || (name === section ? '' : name);
+  const lead = !home || !last && own ? '' : own ? '<span>' + html(section) + '</span>' : '<a href="' + path(first) + '">' + html(section) + '</a>';
   header.innerHTML = '<div class="breadcrumb"><button type="button" class="round menu-button phone-only" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
-    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',20) + '</button><span class="crumb-workspace">' + html(currentWorkspace(state).name) + '<span aria-hidden="true"> / </span></span><strong>' +
-    html(name) + (within ? '<span class="crumb-within"> / ' + html(within) + '</span>' : '') + '</strong></div><div class="topbar-actions">' + dataNote(current,account) +
+    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',20) + '</button><span class="crumb-workspace">' + html(currentWorkspace(state).name) + '<span aria-hidden="true"> / </span></span>' +
+    (lead && '<span class="crumb-section">' + lead + (last ? '<span aria-hidden="true"> / </span>' : '') + '</span>') + (last || !lead ? '<strong>' + html(last || name) + '</strong>' : '') + '</div><div class="topbar-actions">' + dataNote(current,account) +
     '<span class="desk-only">' + button('Export',{action:'export',icon:'download',small:true}) + '</span>' + workspaceRound(state) + '</div>';
+  const shown = menu.find(item => item[0] === section);
+  sectionLinks.innerHTML = shown && !record ? pageLinks(shown,current) : '';
+  const open = sectionLinks.querySelector('[aria-current]');  // On a narrow screen the row scrolls: start at the open page.
+  if (open) open.parentElement.scrollLeft = open.offsetLeft - (open.parentElement.clientWidth - open.offsetWidth) / 2;
 }
 
 let undo = null;
@@ -333,14 +361,23 @@ async function refreshPage() {
       const syncs = detail && state.settings.crm?.configured
         ? await api('/api/crm/syncs?account_id=' + encodeURIComponent(detail.id)).catch(() => []) : [];
       const [verdicts,contacts] = detail && current.page === 'account' ? await Promise.all([api(accountUrl(detail.id) + '/verdicts'),api(accountUrl(detail.id) + '/contacts').catch(() => null)]) : [[],null];
+      const outcomes = detail ? await api(accountUrl(detail.id) + '/outcomes') : [];
       if (token !== navigationVersion) return;
-      Object.assign(state,{ verdicts, contacts });
+      Object.assign(state,{ verdicts, contacts, outcomes });
       state.account = detail;
       state.crmSyncs = syncs;
     } else if (current.page === 'review') {
       const queue = await api('/api/review');
       if (token !== navigationVersion) return;
       state.review = queue;
+    } else if (current.page === 'results') {
+      if (!state.campaigns.some(item => item.id === state.resultsCampaign)) state.resultsCampaign = '';  // Deleted, or of another workspace.
+      const found = await api('/api/results' + (state.resultsCampaign ? '?campaign_id=' + encodeURIComponent(state.resultsCampaign) : ''));
+      // With nothing recorded, the page links to an account that has a message to record.
+      const approved = found.approved && !found.sent ? state.accounts.filter(item => item.outreach_status === 'approved').slice(0,20) : [];
+      const details = await Promise.all(approved.map(item => api(accountUrl(item.id)).catch(() => null)));
+      if (token !== navigationVersion) return;
+      Object.assign(state,{ results:found, details:details.filter(Boolean) });
     } else if (current.page === 'team' && isOwner(state) && state.session.user) {
       const [members,invitations,keys] = await Promise.all(['/members','/invitations','/keys'].map(part => api(workspaceUrl(part))));
       if (token !== navigationVersion) return;
@@ -414,6 +451,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'signals': return signalsPage(state);
       case 'monitoring': return monitoringPage(state);
       case 'review': return reviewPage(state);
+      case 'results': return resultsPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
       case 'settings': return settingsPage(state) + companyDetailsPanel(state) + leavingPanels(state);
@@ -434,7 +472,7 @@ function render(current = route(), { preserve = false } = {}) {
 
 function showNoWorkspace() {
   setReadOnly(false);
-  sidebar.innerHTML = header.innerHTML = '';
+  sidebar.innerHTML = header.innerHTML = sectionLinks.innerHTML = '';
   main.innerHTML = noWorkspacePage(state);
   main.setAttribute('aria-busy','false');
 }
@@ -606,6 +644,21 @@ async function runAction(action, value, trigger) {
       notify(verdict ? 'Marked ' + verdict + '.' : 'Mark taken back. It applies from the next run.');
       return;
     }
+    case 'record-outcome': {
+      const [draftId,kind,version] = value.split('~');
+      const saved = await api(draftUrl(draftId) + '/outcome',{method:'PUT',body:{kind,version:Number(version)}});
+      if (state.account?.id !== saved.account_id) return;
+      state.outcomes = [...state.outcomes.filter(item => item.draft_id !== draftId),saved];
+      if (['account','outreach'].includes(route().page)) render(route(),{preserve:true});  // They may have moved on.
+      notify('Recorded: ' + trigger.textContent + '.');
+      return;
+    }
+    case 'clear-outcome':
+      await api(draftUrl(value) + '/outcome',{method:'DELETE'});
+      state.outcomes = state.outcomes.filter(item => item.draft_id !== value);
+      if (['account','outreach'].includes(route().page)) render(route(),{preserve:true});
+      notify('Cleared. It no longer counts in Results.');
+      return;
     case 'find-again':
       actionDialog('Search Hunter again?','This account was already searched. Another search can use up to 5 of your Hunter credits.','Search again','confirm-find-again',value);
       return;
@@ -1179,6 +1232,7 @@ document.addEventListener('change',event => {
     case 'sso-role': void mutation(() => changeSso({role:target.value},'New people will join as ' + target.value + 's.')); break;
     case 'responsible-person': fillResponsible(target,state); break;
     case 'studio-account': navigate('outreach',target.value); break;
+    case 'results-campaign': state.resultsCampaign = target.value; void refreshPage().then(() => document.getElementById('results-campaign')?.focus()); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
   if (target.name === 'agents') limitAgents(target.closest('.agent-checks'));

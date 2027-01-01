@@ -374,6 +374,7 @@ def everything_in(workspace_id: str, request: Request, workflow: Workflow) -> di
         "watches": [item for item in store.watches() if item.campaign_id in ids],
         "alerts": [item for campaign_id in sorted(ids) for item in store.alerts(campaign_id, limit=-1)],
         "writing_rules": [store.writing_rules(workspace_id)], "agents": store.scouts(workspace_id), "signal_marks": store.verdicts_in(ids),
+        "outcomes": store.outcomes_in(ids),
         "contacts": [item for account in found for item in store.contacts(account.id)], "do_not_contact": never,
         "company_details": [details] if details else [], "terms_accepted": [accepted] if accepted and accepted.terms_version else [],
         "feedback": store.feedback(workspace_id), "audit": store.events(workspace_id, None),
