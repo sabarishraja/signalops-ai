@@ -6,7 +6,7 @@ pytest.importorskip("playwright", reason="Install requirements-dev.txt to run br
 
 from playwright.sync_api import expect  # noqa: E402
 
-from tests.test_browser import browse, serve  # noqa: E402
+from tests.test_browser import browse, launch, serve  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -113,7 +113,7 @@ def test_the_page_reads_whole_without_scripts(site):
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch()
+        browser = launch(playwright)
         page = browser.new_context(java_script_enabled=False).new_page()
         page.goto(site[0])
         for text in ("Nothing backs it. Fix it, or confirm it yourself.", "Your team approves one draft at a time."):

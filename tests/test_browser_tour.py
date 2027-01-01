@@ -243,7 +243,7 @@ def test_another_draft_on_the_same_page_is_not_the_step(page):
 
 
 def test_messages_sit_above_both_bars(page):
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.add_init_script("navigator.clipboard.writeText = async () => {}")  # Each browser guards the real one its own way.
     for width, height in ((1440, 900), (900, 800), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         page.goto("/app?tour=2")

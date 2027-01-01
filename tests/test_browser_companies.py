@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("playwright", reason="Install requirements-dev.txt to run browser tests.")
 from playwright.sync_api import expect  # noqa: E402
 
-from tests.test_browser import browse, screenshot, serve  # noqa: E402
+from tests.test_browser import BROWSER, browse, screenshot, serve  # noqa: E402
 from tests.test_browser_accounts import OWNER, Site, no_overflow, open_link, settings, sign_in  # noqa: E402
 
 ANA = "ana@acme.example"
@@ -132,7 +132,8 @@ def test_the_form_asks_for_everything_and_gives_it_back(page):
     terms.check()
     full(page, "register-form")
     box.focus()
-    for place in (terms, page.get_by_role("link", name="terms", exact=True)):  # The box, then the link in its label.
+    link = page.get_by_role("link", name="terms", exact=True)
+    for place in (terms, *([] if BROWSER == "webkit" else [link])):  # Then the link in its label. Safari's Tab skips links by default.
         page.keyboard.press("Tab")
         expect(place).to_be_focused()
     page.keyboard.press("Tab")

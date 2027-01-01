@@ -417,7 +417,7 @@ On Fly.io, `fly ssh console -C "python -m signalops.backup"` writes to the same 
 Get-ChildItem web/*.js | ForEach-Object { node --check $_.FullName }
 ```
 
-CI runs the same checks and builds the Docker image on every push. The browser tests start a temporary loopback server with isolated storage and block external traffic. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+CI runs the same checks and builds the Docker image on every push. It also runs the browser tests in Firefox and in WebKit, Safari's engine. To do that here, install one with `playwright install firefox` and set `SIGNALOPS_BROWSER=firefox`, or the same with `webkit`. WebKit is not Safari itself, and real phones are not tested. The browser tests start a temporary loopback server with isolated storage and block external traffic. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
 ## Limits
 
