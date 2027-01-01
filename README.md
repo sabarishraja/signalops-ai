@@ -4,7 +4,7 @@
 
 **Know what backs every line before you send it.**
 
-**Site:** <https://signalops.sabarishraja.com>. Company registration is built but not open there yet. A sample workspace with fictional companies is at [/app](https://signalops.sabarishraja.com/app).
+**Site:** <https://signalops.sabarishraja.com>. Company registration is built but not open there yet. A sample workspace with fictional companies is at [/app](https://signalops.sabarishraja.com/app), and [/app?tour=1](https://signalops.sabarishraja.com/app?tour=1) opens it with a one-minute [tour](#the-tour).
 
 **Try it as a company on your own computer:** `python tools/company_trial.py` starts the full service, from registration to approved drafts. Emails appear in the terminal, and it uses no paid provider unless you add `--with-keys`.
 
@@ -96,6 +96,10 @@ The dev set was used while fixing the rules. The holdout was written afterwards 
 - **What the rules wrongly count:** another company's launch, a reversed project from years ago, and a prompt-injection line. Timing rules also skip copy addressed to the reader ("secure your seed funding") and claims about a vendor's own customers.
 
 That's why every signal links to its source and a person approves every draft. To measure the model vote with your own key, run `python -m signalops.evals --model`. Reports are saved in `evals/results/`.
+
+## The tour
+
+`/app?tour=1` walks through four real screens of the sample: the reason to write, the email beside its sources, a company where nothing was found, and the approval. It is the link to share. The front page's sample section and the demo's overview offer it too. The address holds the step, so reloading and going back work, and nothing about it is stored or counted. It uses simulated companies only, so a company that registered never sees it.
 
 ## Exports and client reports
 

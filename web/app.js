@@ -13,6 +13,7 @@ import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { resultsPage } from './results.js';
+import { createTour, tourOffer } from './tour.js';
 import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, sectionOf, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -47,6 +48,8 @@ const state = {
   agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
+
+const tour = createTour({ state, main, arrive });
 
 function route() {
   const value = (location.hash.slice(1) || (state.session?.operator ? 'companies' : 'overview')).split('?');
@@ -462,8 +465,9 @@ function render(current = route(), { preserve = false } = {}) {
       default: return setupStep(state) ? setupPage(state) : overview(state);
     }
   };
-  main.innerHTML = (current.page === 'overview' ? closingNote(state) + viewerNote(state) : '') + view();
+  main.innerHTML = (current.page === 'overview' ? closingNote(state) + viewerNote(state) + tourOffer(state) : '') + view();
   main.setAttribute('aria-busy','false');
+  tour.draw();
   for (const details of main.querySelectorAll('[data-run-step]')) {
     if (openSteps.includes(details.dataset.runStep)) details.open = true;
     if (details.dataset.runStep === focused) details.querySelector('summary')?.focus();
@@ -485,7 +489,9 @@ function showFailure(error) {
 async function reload() {
   try {
     await fetchBase();
+    if (tour.start()) setRouteOptions();
     await refreshPage();
+    tour.show();
   } catch(error) {
     showFailure(error);
   }
@@ -597,6 +603,7 @@ const draftUrl = id => '/api/drafts/' + encodeURIComponent(id);
 
 async function runAction(action, value, trigger) {
   switch (action) {
+    case 'tour-next': case 'tour-back': case 'tour-return': case 'tour-end': tour.act(action); return;
     case 'toggle-menu': trigger.setAttribute('aria-expanded',sidebar.classList.toggle('open')); return;
     case 'refresh': await reload(); return;
     case 'campaign-for': location.hash = '#campaigns/new?seller=' + encodeURIComponent(value); return;
@@ -1142,7 +1149,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','close-company','operator-close','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['tour-next','tour-back','tour-return','tour-end','agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','close-company','operator-close','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -1569,15 +1576,22 @@ window.addEventListener('hashchange', () => {
     main.focus({preventScroll:true});
     return;
   }
+  arrive();
+});
+
+/** Draw the page that the address now names, and move the focus there. */
+function arrive() {
   sidebar.classList.remove('open');
   setRouteOptions();
+  tour.prepare();
   window.scrollTo(0,0);
   void refreshPage().then(() => {
     const line = route().page === 'outreach' ? route().query.get('line') : null;
+    if (tour.show()) return;
     if (line) focusLine(Number(line));
     else main.focus({preventScroll:true});
   });
-});
+}
 
 let polling = false;
 setInterval(async () => {

@@ -274,7 +274,7 @@
   .bar {height:6px; border-radius:3px; background:var(--on); overflow:hidden}
   .bar span {display:block; height:100%; border-radius:3px; background:var(--mute)}
   .reasons {margin-top:8px; font-size:13px}
-  .reasons summary {font-weight:600}
+  .reasons summary {min-height:24px; font-weight:600}
 
   .signals {table-layout:fixed}
   .signals th {color:var(--ink); border-bottom:2px solid var(--ink); padding:0 24px 10px 0}
@@ -602,7 +602,7 @@
     .section-nav {padding:4px}
     .topbar .breadcrumb {gap:0}
     .menu-button {margin-right:8px}
-    .studio .source-title {min-height:24px}  /* Found when the accessibility check first opened the Studio. */
+    .source-title {min-height:24px}
     .crumb-section a {display:inline-flex; align-items:center; min-height:44px}
     .review-pane {min-height:calc(100dvh - 56px - var(--links))}
     /* The demo's note hangs below the top bar, so the links make room for it in place of the page. */
@@ -640,5 +640,40 @@
     .results td::before {content:attr(data-label); display:block; font-size:13px; color:var(--mute)}
     .results td:last-child::before {content:attr(data-label) ": "; display:inline}
     .results .bar {display:none}
+  }
+}
+/* ---- The guided tour: a bar that takes its own room at the foot, and an outline around what it explains ---- */
+@layer layout {
+  :root {--tour:0px}
+  #tour {position:sticky; bottom:0; z-index:3; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 32px; padding:18px 32px; background:var(--ink); color:#fff}
+  #tour[hidden] {display:none}
+  #tour :focus-visible {outline-color:#fff}
+  #tour h2:focus {outline:none}
+  .tour-words {max-width:720px}
+  .tour-words h2 span {margin-right:8px; font-weight:500; color:#C9CBC8}
+  .tour-words p {margin-top:4px; font-size:15px; text-wrap:pretty}
+  .tour-actions {display:flex; gap:8px}
+  .action-bar {bottom:var(--tour)}
+  .toast-region {bottom:calc(92px + var(--tour))}
+  .tour-target {outline:2px solid var(--ink); outline-offset:4px; border-radius:2px; scroll-margin:170px 0 calc(var(--tour) + 24px)}
+  .action-bar.tour-target {outline-offset:-2px; border-radius:0; scroll-margin:0}
+  .tour-offer {margin-bottom:16px; font-size:15px}
+  .tour-offer a {font-weight:600}
+}
+@layer pages {  /* After the buttons of every other page, which are dark on white. */
+  #tour .button {background:none; color:#fff; border-color:#8A8F96}
+  #tour .button:hover {background:#363C43}
+  #tour .button.primary {background:#fff; border-color:#fff; color:var(--ink)}
+  #tour .button.primary:hover {background:var(--wash)}
+}
+@layer responsive {
+  .queue {height:calc(100vh - 56px - var(--links) - var(--tour))}
+  @media(max-width:1000px) {#tour {grid-template-columns:minmax(0,1fr); gap:14px}}
+  @media(max-width:760px) {
+    #tour {padding:16px}
+    .tour-words h2 {font-size:16px}
+    .tour-actions .button {flex:1; padding:0 10px}
+    .toast-region {bottom:calc(16px + var(--tour))}
+    [data-page="review"] .toast-region {bottom:calc(176px + var(--tour))}
   }
 }
