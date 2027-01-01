@@ -48,7 +48,11 @@ jobs:
       - name: Browser tests
         env:
           SIGNALOPS_BROWSER: ${{ matrix.browser }}
-        run: pytest -q tests/test_browser*.py
+        shell: bash  # With pipefail, so that tee does not hide a failure.
+        run: pytest -q tests/test_browser*.py | tee browser.log
+      - name: Say what failed  # In the run's notes, which can be read without signing in.
+        if: failure()
+        run: grep -E "^(FAILED|ERROR|E  )" browser.log | head -n 9 | cut -c1-400 | sed 's/^/::error::/'
 
   docker:
     runs-on: ubuntu-latest
