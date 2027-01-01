@@ -215,6 +215,24 @@ def test_back_after_the_copy_shows_the_copy(own_visitor):
     on_step(page, 3)
 
 
+def test_a_copy_half_made_does_not_confuse_it(own_visitor):
+    """During a run only some companies have drafts, so the steps cannot be counted yet."""
+    page = own_visitor
+    page.goto("/app?tour=4")
+    on_step(page, 4)
+    review = page.request.get("/api/review").json()
+    runs = page.request.get("/api/runs").json()
+    assert runs and any(not account["signals"] for account in review)
+    page.route("**/api/review", lambda route: route.fulfill(json=[account for account in review if account["signals"]]))
+    page.route("**/api/runs", lambda route: route.fulfill(json=[runs[0] | {"status": "running"}, *runs[1:]]))
+    page.reload()
+    expect(tour(page)).to_contain_text("waiting for a draft")
+    page.unroute("**/api/review")
+    page.unroute("**/api/runs")
+    page.reload()
+    on_step(page, 4)
+
+
 def test_with_no_email_waiting_it_says_so(own_visitor):
     page = own_visitor
     page.route("**/api/review", lambda route: route.fulfill(body="[]", content_type="application/json"))

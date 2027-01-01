@@ -25,7 +25,11 @@ jobs:
       - name: JavaScript syntax
         run: for f in web/*.js; do node --check "$f"; done
       - name: Tests
-        run: pytest -q
+        shell: bash  # With pipefail, so that tee does not hide a failure.
+        run: pytest -q | tee tests.log
+      - name: Say what failed  # In the run's notes, which can be read without signing in.
+        if: failure()
+        run: grep -E "^(FAILED|ERROR|tests/.*Error)" tests.log | sort -u | head -n 9 | cut -c1-400 | sed 's/^/::error::/'
 
   # The same pages in the other two engines. WebKit is Safari's.
   browsers:
