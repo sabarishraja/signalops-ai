@@ -484,6 +484,7 @@ function showNoWorkspace() {
 function showFailure(error) {
   main.innerHTML = '<section class="first-run"><h1>SignalOps is unavailable</h1><p role="alert">' + html(error.message) + '</p><div>' + button('Try again',{action:'refresh',style:'primary'}) + '</div></section>';
   main.setAttribute('aria-busy','false');
+  tour.draw();
 }
 
 async function reload() {
@@ -1582,8 +1583,8 @@ window.addEventListener('hashchange', () => {
 /** Draw the page that the address now names, and move the focus there. */
 function arrive() {
   sidebar.classList.remove('open');
-  setRouteOptions();
   tour.prepare();
+  setRouteOptions();
   window.scrollTo(0,0);
   void refreshPage().then(() => {
     const line = route().page === 'outreach' ? route().query.get('line') : null;

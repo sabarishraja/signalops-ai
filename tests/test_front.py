@@ -30,7 +30,7 @@ def test_without_company_registration_the_page_sells_the_product_and_keeps_the_s
     assert 'href="/app' not in before and "/register" not in page and "/signin" not in page
     assert "demo" not in re.sub(r"<!--.*?-->", "", page).lower()
     assert before.index('id="setup"') < before.index('id="how"') < before.index('id="controls"') < before.index('id="accuracy"') < before.index('id="about"')
-    assert "<section" not in last and 'href="/app"' in last and 'href="/app#review"' in last and "fictional" in last
+    assert "<section" not in last and 'href="/app"' in last and 'href="/app?tour=1"' in last and "fictional" in last
     hero = main_of(page).split("</section>")[0]
     assert re.search(r'class="btn primary" href="([^"]+)"', hero).group(1) == "#how"
     # What only a server with company accounts has is never shown as part of this site.

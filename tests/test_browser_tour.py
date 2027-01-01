@@ -29,6 +29,13 @@ def page(public_website):  # noqa: F811
 
 
 @pytest.fixture
+def own_visitor(tmp_path):
+    """Alone on a demo of their own, because a copy changes what a visitor sees from then on."""
+    for base_url, _ in serve(tmp_path, {"SIGNALOPS_PUBLIC": "1", "SIGNALOPS_HASH_SALT": "tour"}):
+        yield from browse(base_url)
+
+
+@pytest.fixture
 def own_page(website):  # noqa: F811
     yield from browse(website[0])
 
@@ -141,21 +148,120 @@ def test_the_bar_covers_nothing_it_explains(page):
             screenshot(page, f"tour-{number}-{width}.png")
 
 
-def test_the_demo_offers_it_and_it_survives_making_a_copy(page):
+def own_copy(page):
+    """Make a copy from the page on screen, and wait until its drafts are there."""
+    page.locator("#main").get_by_role("button", name="Make my own copy").click()
+    expect(page.locator("body")).to_have_attribute("data-page", "campaigns")
+
+
+def ready(page):
+    expect(page.locator("#main")).to_contain_text("drafts", timeout=20000)
+    expect(page.locator(".progress")).to_have_count(0, timeout=20000)
+
+
+def account_in(page):
+    return re.search(r"#(?:account|outreach)/([^?]+)", page.url).group(1)
+
+
+def test_it_survives_making_a_copy(own_visitor):
+    page = own_visitor
     page.goto("/app")
     page.get_by_role("link", name="Take the one-minute tour").click()
     on_step(page, 1)
+    sample = account_in(page)
+    for number in (2, 3, 4):
+        step(page, "Next")
+        on_step(page, number)
+    step(page, "Back")
+    step(page, "Back")
+    on_step(page, 2)
+    own_copy(page)
+    step(page, "Back to the tour")  # Too early: the copy may not have a draft yet, and the tour must not vanish.
+    expect(tour(page)).to_be_visible()
+    page.goto("/app#campaigns")
+    ready(page)
+    page.goto("/app?tour=1#account/" + sample)  # An address from before the copy, or from someone else.
+    on_step(page, 1)
+    assert account_in(page) != sample
     step(page, "Next")
     on_step(page, 2)
-    page.locator("#main").get_by_role("button", name="Make my own copy").click()
-    expect(page.locator("body")).to_have_attribute("data-page", "campaigns")
-    expect(page.locator("#main")).to_contain_text("drafts", timeout=20000)
-    expect(page.locator(".progress")).to_have_count(0, timeout=20000)
-    step(page, "Back to the tour")
-    on_step(page, 2)
     step(page, "Next")
+    on_step(page, 3)
     step(page, "Next")
     expect(page.locator(".tour-target")).to_contain_text("Approve and next")  # Their own copy can be approved.
+    expect(tour(page)).to_contain_text("approve the draft or change it")
+    page.go_back()
+    on_step(page, 3)
+    page.go_forward()
+    page.locator("#main").get_by_role("button", name="Approve and next").click()
+    expect(tour(page)).to_contain_text("That is the whole tour")
+    step(page, "Finish")
+    expect(tour(page)).to_be_hidden()
+
+
+def test_back_after_the_copy_shows_the_copy(own_visitor):
+    page = own_visitor
+    page.goto("/app?tour=3")
+    on_step(page, 3)
+    step(page, "Next")
+    on_step(page, 4)
+    own_copy(page)
+    expect(tour(page)).to_be_hidden()
+    ready(page)
+    page.go_back()
+    expect(tour(page)).to_contain_text("approve the draft or change it")
+    expect(page.locator(".tour-target")).to_contain_text("Approve and next")
+    page.go_back()
+    on_step(page, 3)
+
+
+def test_with_no_email_waiting_it_says_so(own_visitor):
+    page = own_visitor
+    page.route("**/api/review", lambda route: route.fulfill(body="[]", content_type="application/json"))
+    page.goto("/app?tour=1")
+    expect(tour(page)).to_contain_text("waiting for a draft")
+    step(page, "Try again")
+    expect(tour(page)).to_contain_text("waiting for a draft")
+    page.unroute("**/api/review")
+    page.reload()
+    on_step(page, 1)
+
+
+def test_another_draft_on_the_same_page_is_not_the_step(page):
+    page.goto("/app?tour=3")
+    on_step(page, 3)
+    page.locator(".queue").get_by_role("button", name=re.compile("Harbor Ledger")).click()
+    expect(tour(page)).to_contain_text("The tour waits here")
+    step(page, "Back to the tour")
+    on_step(page, 3)
+    page.goto("/app?tour=2")
+    on_step(page, 2)
+    page.get_by_role("tab", name="Objection handling").click()
+    expect(tour(page)).to_contain_text("The tour waits here")
+    step(page, "Back to the tour")
+    on_step(page, 2)
+
+
+def test_messages_sit_above_both_bars(page):
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    for width, height in ((1440, 900), (900, 800), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.goto("/app?tour=2")
+        page.reload()
+        on_step(page, 2)
+        page.locator("#main").get_by_role("button", name="Copy text").click()
+        message = page.locator(".toast").first.bounding_box()
+        assert message["y"] + message["height"] <= tour(page).bounding_box()["y"], width
+
+
+def test_a_line_without_a_source_is_explained(own_page):
+    review = own_page.request.get("/api/review").json()
+    email = next(draft for account in review if account["signals"] for draft in account["drafts"] if draft["channel"] == "email")
+    saved = own_page.request.patch("/api/drafts/" + email["id"], data={"body": email["body"] + "\n\nYour team tripled revenue last year."})
+    assert saved.ok
+    own_page.goto("/app?tour=2")
+    expect(tour(own_page)).to_contain_text("Nothing backs a line with a red wave under it")
+    expect(own_page.locator(".tour-target")).to_contain_text("No source")
 
 
 def test_outside_the_demo_it_is_not_offered_but_a_link_works(own_page):
