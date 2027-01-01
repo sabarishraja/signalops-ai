@@ -1,10 +1,12 @@
 import { button, html, isReadOnly } from './ui.js';
 import { needsSource } from './lines.js';
 import { currentReview } from './review.js';
-import { path, sharedSample } from './workspace.js';
+import { activeRun, path, sharedSample } from './workspace.js';
 
 /** The steps this person can take, from the sample drafts that wait for review. `review` is the stop to open there. */
 export function tourSteps(state) {
+  // During a run only some companies have drafts, so the steps would be fewer and their numbers would shift.
+  if (state.runs.some(run => activeRun(run) && state.campaigns.find(campaign => campaign.id === run.campaign_id)?.mode === 'demo')) return [];
   const waiting = state.review.filter(account => account.mode === 'demo');
   const best = waiting.find(account => account.signals.length && !needsSource(account) && account.drafts.some(draft => draft.channel === 'email'));
   const held = waiting.find(needsSource);
