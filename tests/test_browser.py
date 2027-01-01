@@ -191,6 +191,7 @@ def test_offline_demo_workflow(page):
     screenshot(page, "overview.png")
     page.locator('nav a[href="#campaigns"]').click()
     page.get_by_test_id("campaign").first.get_by_role("button", name="Run again").click()
+    page.locator('nav a[href="#agents"]').click()
     page.locator('nav a[href="#activity"]').click()
     expect(page.get_by_test_id("agent-step").first).to_be_visible(timeout=12000)
     expect(page.get_by_test_id("run-status")).to_have_count(2)
@@ -271,6 +272,7 @@ def test_line_by_line_sources_and_agent_trace(page):
     lines.filter(has_text="Source").first.locator('button[data-action="show-evidence"]').click()
     expect(page.get_by_role("dialog")).to_be_visible()
     page.keyboard.press("Escape")
+    page.locator('nav a[href="#agents"]').click()
     page.locator('nav a[href="#activity"]').click()
     # Activity lists every run, newest first. A re-run with unchanged sources keeps reviewed drafts and has no
     # Fact-checker turn, so look at a step where the crew wrote, whichever run it belongs to.
@@ -470,6 +472,7 @@ def test_watch_a_campaign_and_review_changes(page, website):
     dialog.get_by_role("button", name="Start watching").click()
     expect(card).to_contain_text("Checked daily")
 
+    page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Accounts").click()
     page.get_by_role("link", name=re.compile("Monitoring")).click()
     expect(page.get_by_role("heading", name="Monitoring", exact=True)).to_be_visible()
     expect(page.get_by_role("table", name="Watched campaigns")).to_contain_text("Watched demo")
@@ -484,7 +487,7 @@ def test_watch_a_campaign_and_review_changes(page, website):
     page.go_back()
 
     page.get_by_role("button", name="Mark all read").click()
-    expect(page.locator('nav a[href="#monitoring"] .nav-count')).to_have_count(0)
+    expect(page.get_by_label("unread changes")).to_have_count(0)
     expect(page.get_by_test_id("alert").filter(has_text="Unread")).to_have_count(0)
 
 
