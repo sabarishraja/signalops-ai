@@ -429,6 +429,7 @@ class OutcomeInput(Record):
     """One of four words. What a prospect said, or who they are, is personal data and is not needed to count."""
 
     kind: OutcomeKind
+    version: int  # The draft version on screen. A first record of any other is refused.
 
 
 class Outcome(Record):

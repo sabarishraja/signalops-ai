@@ -373,8 +373,11 @@ async function refreshPage() {
     } else if (current.page === 'results') {
       if (!state.campaigns.some(item => item.id === state.resultsCampaign)) state.resultsCampaign = '';  // Deleted, or of another workspace.
       const found = await api('/api/results' + (state.resultsCampaign ? '?campaign_id=' + encodeURIComponent(state.resultsCampaign) : ''));
+      // With nothing recorded, the page links to an account that has a message to record.
+      const approved = found.approved && !found.sent ? state.accounts.filter(item => item.outreach_status === 'approved').slice(0,20) : [];
+      const details = await Promise.all(approved.map(item => api(accountUrl(item.id)).catch(() => null)));
       if (token !== navigationVersion) return;
-      state.results = found;
+      Object.assign(state,{ results:found, details:details.filter(Boolean) });
     } else if (current.page === 'team' && isOwner(state) && state.session.user) {
       const [members,invitations,keys] = await Promise.all(['/members','/invitations','/keys'].map(part => api(workspaceUrl(part))));
       if (token !== navigationVersion) return;
@@ -642,18 +645,18 @@ async function runAction(action, value, trigger) {
       return;
     }
     case 'record-outcome': {
-      const [draftId,kind] = value.split('~');
-      const saved = await api(draftUrl(draftId) + '/outcome',{method:'PUT',body:{kind}});
+      const [draftId,kind,version] = value.split('~');
+      const saved = await api(draftUrl(draftId) + '/outcome',{method:'PUT',body:{kind,version:Number(version)}});
       if (state.account?.id !== saved.account_id) return;
       state.outcomes = [...state.outcomes.filter(item => item.draft_id !== draftId),saved];
-      render(route(),{preserve:true});
+      if (['account','outreach'].includes(route().page)) render(route(),{preserve:true});  // They may have moved on.
       notify('Recorded: ' + trigger.textContent + '.');
       return;
     }
     case 'clear-outcome':
       await api(draftUrl(value) + '/outcome',{method:'DELETE'});
       state.outcomes = state.outcomes.filter(item => item.draft_id !== value);
-      render(route(),{preserve:true});
+      if (['account','outreach'].includes(route().page)) render(route(),{preserve:true});
       notify('Cleared. It no longer counts in Results.');
       return;
     case 'find-again':

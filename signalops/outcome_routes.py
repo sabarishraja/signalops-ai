@@ -34,6 +34,10 @@ def record_outcome(draft_id: str, payload: OutcomeInput, request: Request, workf
         prior = store.read_outcome(connection, draft_id)
         if prior is None and found.status != "approved":
             raise HTTPException(409, "Approve this draft before you record what happened to it.")
+        if prior is None and found.version != payload.version:
+            raise HTTPException(409, "This draft changed after you opened it. Reload the page, then record what happened.")
+        if prior is None and workflow.active(connection, account.campaign_id):  # Its signals are being found again.
+            raise HTTPException(409, "Wait for this campaign run to finish, then record what happened.")
         if prior and prior.kind == payload.kind:
             return prior
         outcome = Outcome(

@@ -25,7 +25,7 @@ export function outcomePanel(state, draft, fixed) {
     : draft.status !== 'approved' ? 'The approval was taken back after this was recorded. The message had already gone out, so it still counts.' : '';
   const choices = isReadOnly() ? '<p><strong>' + html(wordFor(found.kind)) + '</strong></p>'
     : '<div class="outcomes" role="group" aria-label="What happened">' + kinds.map(([kind, text]) =>
-      '<button type="button" class="button secondary" data-action="record-outcome" data-value="' + html(draft.id + '~' + kind) + '" aria-pressed="' + (found?.kind === kind) + '">' + (found?.kind === kind ? icon('check',16) : '') + html(text) + '</button>').join('') + '</div>';
+      '<button type="button" class="button secondary" data-action="record-outcome" data-value="' + html([draft.id,kind,draft.version].join('~')) + '" aria-pressed="' + (found?.kind === kind) + '">' + (found?.kind === kind ? icon('check',16) : '') + html(text) + '</button>').join('') + '</div>';
   return panel('What happened',choices + '<div class="outcome-foot fine muted"><p>' + (found
     ? 'Recorded as “' + html(wordFor(found.kind)) + '”' + (who ? ' by ' + html(who) : '') + ' · ' + html(when(found.recorded_at)) + '.' + (about ? ' ' + html(about) : '')
     : 'Choose one after you send this message yourself. SignalOps does not send it or read your mail.') + '</p>' +
@@ -50,7 +50,7 @@ const first = (title, text, action) => panel(title,'<div class="section-text"><p
 function nothing(state, found) {
   if (!found.approved) return first('No approved messages yet','Approve a draft, send it yourself, then record what happened to it.',anchor('Open the review queue',path('review'),'','primary'));
   // Simulated companies are left out once a live campaign is in view, so do not point at one of them.
-  const seen = state.accounts.filter(item => item.outreach_status === 'approved' && (!state.resultsCampaign || item.campaign_id === state.resultsCampaign) && (found.simulated || item.mode === 'live'));
+  const seen = state.accounts.filter(item => state.details.find(({id}) => id === item.id)?.drafts.some(draft => draft.status === 'approved' && sentChannels.includes(draft.channel)) && (!state.resultsCampaign || item.campaign_id === state.resultsCampaign) && (found.simulated || item.mode === 'live'));
   return first('Nothing recorded yet',(found.approved === 1 ? '1 message is' : found.approved + ' messages are') + ' approved. After you send a message, open it in Outreach Studio and choose what happened.',
     anchor(seen.length ? 'Open ' + seen[0].name : 'Open accounts',seen.length ? path('account',seen[0].id) : path('accounts'),'','primary'));
 }

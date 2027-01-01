@@ -43,7 +43,7 @@ BODIES = {
     "PATCH /api/drafts/{draft_id}": {"body": "Stolen"},
     "POST /api/drafts/{draft_id}/feedback": {"body": "Stolen", "change": True},
     "POST /api/drafts/{draft_id}/approve": {},
-    "PUT /api/drafts/{draft_id}/outcome": {"kind": "declined"},
+    "PUT /api/drafts/{draft_id}/outcome": {"kind": "declined", "version": 1},
 }
 
 QUERIES = {"GET /api/workspaces/{workspace_id}/retention": {"days": 30}}
@@ -68,7 +68,7 @@ def acme(service, flow):  # noqa: F811
     account = next(item for item in (ana.get(f"/api/accounts/{row['id']}").json() for row in ana.get("/api/accounts").json()) if item["signals"] and item["drafts"])
     draft = account["drafts"][0]["id"]
     assert ana.post(f"/api/drafts/{draft}/approve", params={"accept_unsourced": True}).status_code == 200
-    assert ana.put(f"/api/drafts/{draft}/outcome", json={"kind": "meeting"}).status_code == 200
+    assert ana.put(f"/api/drafts/{draft}/outcome", json={"kind": "meeting", "version": 1}).status_code == 200
     contact = ana.post(f"/api/accounts/{account['id']}/contacts/find", json={}).json()["contacts"][0]["id"]
     ids = {
         "workspace_id": space, "user_id": ana.get("/api/session").json()["user"]["id"], "scout_id": scout, "key": scout, "campaign_id": campaign.id,

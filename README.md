@@ -112,7 +112,7 @@ SignalOps does not send messages or read your mail, so a person records what hap
 
 **Results** counts these by the signal that was strongest at the time and by channel. A share appears only from 20 sent messages in a row of the table. Below that the row says **Too few to compare**. The numbers do not show that a signal caused a reply. Simulated companies are left out as soon as a live campaign is in view.
 
-A record stays when research runs again, when the draft is rewritten and when an approval is taken back, because the message had already gone out. There is one record per message: to record a rewritten version instead, clear the old one first. Everything recorded is in the workspace download and goes when its campaign is deleted.
+A record stays when research runs again, when the draft is rewritten and when an approval is taken back, because the message had already gone out. There is one record per message: to record a rewritten version instead, clear the old one first. Record a message soon after you send it: a first record needs the approved version, so if research rewrites the draft first, it can no longer be recorded. Everything recorded is in the workspace download and goes when its campaign is deleted. Where there is an audit log, its entry about the recording stays.
 
 ## Seller profiles
 

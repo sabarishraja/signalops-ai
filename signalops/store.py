@@ -1244,7 +1244,9 @@ class Store:
                              JOIN accounts ON accounts.id=drafts.account_id WHERE campaign_id=campaigns.id), ''),
                    COALESCE((SELECT MAX(recorded_at) FROM outcomes JOIN accounts ON accounts.id=account_id WHERE campaign_id=campaigns.id), ''),
                    COALESCE((SELECT MAX(at) FROM audit_events WHERE audit_events.workspace_id=campaigns.workspace_id
-                             AND ((action LIKE 'campaign.%' AND target_id=campaigns.id) OR action='company.reactivated')), '')) AS used_at
+                             AND ((action LIKE 'campaign.%' AND target_id=campaigns.id) OR action='company.reactivated'
+                               OR (action='draft.outcome_cleared' AND target_id IN (SELECT drafts.id FROM drafts JOIN accounts ON accounts.id=drafts.account_id
+                                                                                    WHERE campaign_id=campaigns.id)))), '')) AS used_at
                  FROM campaigns WHERE workspace_id=? AND (? IS NULL OR campaigns.id=?) AND json_extract(campaigns.payload, '$.is_sample')=0
                    AND campaigns.id NOT IN (SELECT campaign_id FROM watches))
                WHERE used_at < ? ORDER BY used_at, id""", (workspace_id, campaign_id, campaign_id, before)).fetchall()

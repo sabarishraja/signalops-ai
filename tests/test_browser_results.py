@@ -99,3 +99,30 @@ def test_a_share_needs_twenty_messages(site, page):
     page.get_by_label("Campaign").select_option(first)
     expect(page.get_by_text("41 messages sent, 6 answered, 1 meeting")).to_be_visible()
     expect(page.get_by_label("Campaign")).to_be_focused()
+
+
+def test_leaving_before_the_answer_arrives_shows_no_error(site, page):
+    account = demo_account(site, "Left early")
+    drafts = {item["channel"]: item for item in account["drafts"]}
+    page.request.post(f"/api/drafts/{drafts['handoff']['id']}/approve?accept_unsourced=true")
+    page.goto("/app#results")
+    expect(page.get_by_role("heading", name="No approved messages yet")).to_be_visible()  # A handoff is never sent.
+    page.request.post(f"/api/drafts/{drafts['email']['id']}/approve?accept_unsourced=true")
+    page.goto(f"/app#outreach/{account['id']}?channel=email")
+    page.reload()
+    held = []
+    page.route("**/outcome", lambda route: held.append(route))
+    page.route("**/api/results", lambda route: held.append(route))
+    page.get_by_role("group", name="What happened").get_by_role("button", name="Replied").click()
+    page.get_by_role("navigation", name="Main navigation").get_by_role("link", name="Overview").click()
+    page.evaluate("location.hash = 'results'")
+    page.wait_for_timeout(300)
+    recording, *counting = held
+    assert recording.request.url.endswith("/outcome") and counting
+    recording.continue_()
+    expect(page.locator(".toast")).to_contain_text("Recorded: Replied.")
+    expect(page.locator(".toast.error")).to_have_count(0)
+    page.unroute("**/api/results")
+    for request in counting:
+        request.continue_()
+    expect(page.get_by_text("1 message sent, 1 answered, 0 meetings")).to_be_visible()

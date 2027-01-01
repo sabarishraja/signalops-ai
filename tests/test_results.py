@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 
 from signalops import store as module
-from signalops.models import Account, CampaignInput, Draft, Outcome, QualityReview
+from signalops.models import Account, CampaignInput, Draft, Outcome, QualityReview, Run
 from signalops.store import SCHEMA_VERSION, Store
 from tests.people import OWNER, join, sign_in
 from tests.test_api import campaign_run, checked, detail
@@ -21,7 +21,7 @@ def url(draft):
 
 
 def put(client, draft, kind="sent", **options):
-    return client.put(url(draft), json={"kind": kind}, **options)
+    return client.put(url(draft), json={"kind": kind, "version": draft["version"]}, **options)
 
 
 def results(client, **params):
@@ -92,6 +92,34 @@ def test_a_draft_that_is_not_approved_is_refused(client):
 @pytest.mark.parametrize("body", [{"kind": "won"}, {"kind": None}, {}, {"kind": "replied", "note": "Jo said yes"}])
 def test_only_the_four_words_are_taken(client, approved, body):
     assert client.put(url(approved[1]), json=body).status_code == 422
+
+
+def test_a_first_record_waits_for_the_run_to_end(client, approved):
+    """Research empties the strongest signal until its last stage, and the record would keep the empty one for good."""
+    from signalops.main import app
+
+    account, draft = approved
+    store, run = app.state.workflow.store, Run(id="r-now", campaign_id=account["campaign_id"], status="running", started_at=AT)
+    with store.connect(write=True) as connection:
+        store.write_run(connection, run)
+    refused = put(client, draft)
+    assert refused.status_code == 409 and "run to finish" in refused.json()["detail"]
+    with store.connect(write=True) as connection:
+        store.write_run(connection, run.model_copy(update={"status": "completed"}))
+    assert checked(put(client, draft))["signal"] == account["strongest_signal"]
+    with store.connect(write=True) as connection:
+        store.write_run(connection, run.model_copy(update={"id": "r-next"}))
+    assert checked(put(client, draft, "replied"))["signal"] == account["strongest_signal"]  # Its signal is known, so an answer need not wait.
+
+
+def test_a_page_left_open_cannot_record_a_version_it_never_showed(client, approved):
+    account, draft = approved
+    assert client.patch(f"/api/drafts/{draft['id']}", json={"body": draft["body"] + "\n\nOpen to a call?"}).status_code == 200
+    approve(client, account["id"], "email")
+    refused = put(client, draft)
+    assert refused.status_code == 409 and "changed" in refused.json()["detail"]
+    assert stored(client, account["id"]) == []
+    assert checked(put(client, draft_of(client, account["id"])))["version"] > draft["version"]
 
 
 def test_an_approval_taken_back_keeps_what_happened(client, approved):
