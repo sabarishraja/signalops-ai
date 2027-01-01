@@ -133,10 +133,13 @@ def test_the_form_asks_for_everything_and_gives_it_back(page):
     full(page, "register-form")
     box.focus()
     link = page.get_by_role("link", name="terms", exact=True)
-    for place in (terms, *([] if BROWSER == "webkit" else [link])):  # Then the link in its label. Safari's Tab skips links by default.
-        page.keyboard.press("Tab")
-        expect(place).to_be_focused()
     page.keyboard.press("Tab")
+    expect(terms).to_be_focused()
+    page.keyboard.press("Tab")
+    skips_links = BROWSER == "webkit" and not link.evaluate("link => link === document.activeElement")  # As Safari does by default.
+    if not skips_links:
+        expect(link).to_be_focused()
+        page.keyboard.press("Tab")
     expect(send).to_be_focused()
     page.keyboard.press("Enter")
     expect(page.get_by_role("heading", name="Check your email")).to_be_visible()
