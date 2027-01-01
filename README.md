@@ -26,8 +26,8 @@ It's built for founders who still do the selling, and for small GTM agencies who
    - **Question or framing:** the line makes no claim.
    - **No source:** nothing backs the line.
 
-   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. It copies your own sentences about the product instead of rewording them. If a draft still has an unsourced line after its revision, the template for that channel is used. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. The Activity page shows each agent's turn.
-6. **Review and export.** The **Review queue** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
+   Unsupported lines and failed checks go back to the Writer for one revision. With a model configured, live campaigns use the model as Writer and as a second fact-checker, which can only take support away from a line, never grant it. It copies your own sentences about the product instead of rewording them. If a draft still has an unsourced line after its revision, the template for that channel is used. Each account is capped at 4 model calls. Offline, the same crew runs with templates and rules. **Agents → Activity** shows each agent's turn.
+6. **Review and export.** **Review** shows waiting drafts one at a time, best account first. Each line sits between its label and what backs it. Approve, skip, or open the draft in the Outreach Studio.
    - **Editing:** the Studio edits each line in place. An edited line loses its label until you save it and the checker reads it again.
    - **A line with no source:** remove it, reword it from a stored quote, or confirm it. A draft with an unsourced line can only be approved after you confirm that exact line, and the draft records what you confirmed.
    - **Undo:** an approval can be undone while no webhook or HubSpot is connected. After that it has already left.
@@ -147,7 +147,7 @@ Buying signals are about timing, so the useful question a week later is "what ch
 - **New signal:** a signal type the account did not have before.
 - **New source:** a known signal now backed by a page it did not cite before.
 
-The first check of an account sets its baseline and raises nothing. Changes appear on the **Monitoring** page with links to their sources, and an unread count shows in the sidebar. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
+The first check of an account sets its baseline and raises nothing. Changes appear under **Accounts → Monitoring** with links to their sources, and an unread count shows on **Accounts** in the menu. With a webhook configured, each run that found changes posts one `signals.new` event, or a formatted Slack message. Watched live campaigns spend search and model credits on every check. The public demo lets visitors watch only their own offline demo campaigns. In the offline demo, two accounts gain a simulated source after their first check, so a second run shows what an alert looks like.
 
 ![Monitoring page listing a new compliance signal at Harbor Ledger and a new source for Aster Relay's AI launch](docs/screenshots/monitoring.png)
 

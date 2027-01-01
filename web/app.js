@@ -14,11 +14,15 @@ import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
 import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
-import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
+import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, sectionOf, settingsPage, signalResults, signalsPage } from './workspace.js';
 
 const main = document.querySelector('#main');
 const sidebar = document.querySelector('#sidebar');
 const header = document.querySelector('#header');
+// The links to a section's pages. Before the main area, so "Skip to content" skips them and a redrawn page keeps them.
+const sectionLinks = document.createElement('div');
+sectionLinks.id = 'section-links';
+main.before(sectionLinks);
 const dialog = document.querySelector('#dialog');
 const notifyRegion = document.querySelector('#toast');
 const announce = document.querySelector('#announce');
@@ -106,11 +110,22 @@ function problem({ loc = [], msg }) {
   return name + ' ' + msg.replace(/^(String|List|Input) should/,'should').replace(/^Value error, /,'').replace(/ after validation, not \d+$/,'').replace(/\.$/,'');
 }
 
-function navLink([page, title, glyph], current) {
-  const total = page === 'monitoring' ? unreadCount(state) : page === 'review' ? state.review.reduce((sum, account) => sum + account.drafts.length,0) : 0;
-  const meaning = page === 'monitoring' ? ' unread changes' : ' drafts waiting';
-  return '<a class="nav-link" href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + icon(glyph) + html(title) +
-    (total ? '<span class="nav-count" aria-label="' + total + meaning + '">' + total + '</span>' : '') + '</a>';
+function navCount(page) {
+  const [total, meaning] = page === 'monitoring' ? [unreadCount(state),'unread changes'] : page === 'review' ? [state.review.reduce((sum, account) => sum + account.drafts.length,0),'drafts waiting'] : [0];
+  return total ? '<span class="nav-count" aria-label="' + total + ' ' + meaning + '">' + total + '</span>' : '';
+}
+
+/** `current` is "page" when the link's own page is open, "true" when another page of its section is, or empty. */
+function navLink([section, [page, , glyph]], current) {
+  return '<a class="nav-link" href="' + path(page) + '"' + (current ? ' aria-current="' + current + '"' : '') + '>' + icon(glyph) + html(section) +
+    navCount(page === 'accounts' ? 'monitoring' : page) + '</a>';
+}
+
+/** The pages of a section, as plain links: each has its own address. One page needs no links. */
+function pageLinks([section, ...items], current) {
+  if (items.length < 2) return '';
+  return '<nav class="section-nav" aria-label="' + html(section) + ' pages">' + items.map(([page, title]) =>
+    '<a href="' + path(page) + '"' + (page === current ? ' aria-current="page"' : '') + '>' + html(title) + (page === 'monitoring' ? navCount(page) : '') + '</a>').join('') + '</nav>';
 }
 
 function dataNote(current, account) {
@@ -122,19 +137,30 @@ function dataNote(current, account) {
 }
 
 function renderShell(current, account) {
-  const active = current === 'account' ? 'accounts' : current;
+  const { id } = route();
+  const menu = menuFor(state);
+  const home = sectionOf(current);
+  const [section, [first] = []] = home ?? [];
+  const name = pages.find(([page]) => page === (current === 'account' ? 'accounts' : current))?.[1] || 'Overview';
+  // One record, or the form for a new one. The breadcrumb leads back from it, so it shows no links.
+  const record = current === 'account' || ['agents','companies'].includes(current) && Boolean(id) || current === 'campaigns' && id === 'new';
+  const within = current === 'account' ? account?.name ?? '' : record && id === 'new' ? 'New' : current === 'agents' && id ? state.agent?.name ?? '' : '';
+  const own = current === first && !record;
   sidebar.innerHTML = '<a class="brand" href="#overview"><span class="brand-mark">' + icon('logo',20) + '</span>SignalOps</a>' +
-    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menuFor(state).map(([group, ...items]) =>
-      '<div class="nav-group">' + (group ? '<p>' + group + '</p>' : '') + items.map(item => navLink(item,active)).join('') + '</div>').join('') + '</nav>' +
+    workspaceSwitch(state) + '<nav aria-label="Main navigation">' + menu.map(item => navLink(item,item[0] !== section ? '' : own ? 'page' : 'true')).join('') + '</nav>' +
     '<button type="button" class="nav-link phone-only" data-action="export">' + icon('download') + 'Export</button><div class="sidebar-foot">' + personLink(state,current) + (state.session?.signups === 'company' ? '' : '<p>Independent portfolio project</p>') + '</div>';
-  const name = pages.find(([page]) => page === active)?.[1] || 'Overview';
-  const within = current === 'account' && account ? account.name : ['campaigns','agents'].includes(current) && route().id === 'new' ? 'New' : current === 'agents' && route().id ? state.agent?.name ?? '' : '';
   document.title = (within || name) + ' · SignalOps';
   document.body.dataset.page = current;
+  const last = within || (name === section ? '' : name);
+  const lead = !home || !last && own ? '' : own ? '<span>' + html(section) + '</span>' : '<a href="' + path(first) + '">' + html(section) + '</a>';
   header.innerHTML = '<div class="breadcrumb"><button type="button" class="round menu-button phone-only" data-action="toggle-menu" aria-expanded="' + sidebar.classList.contains('open') +
-    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',20) + '</button><span class="crumb-workspace">' + html(currentWorkspace(state).name) + '<span aria-hidden="true"> / </span></span><strong>' +
-    html(name) + (within ? '<span class="crumb-within"> / ' + html(within) + '</span>' : '') + '</strong></div><div class="topbar-actions">' + dataNote(current,account) +
+    '" aria-controls="sidebar" aria-label="Toggle navigation">' + icon('menu',20) + '</button><span class="crumb-workspace">' + html(currentWorkspace(state).name) + '<span aria-hidden="true"> / </span></span>' +
+    (lead && '<span class="crumb-section">' + lead + (last ? '<span aria-hidden="true"> / </span>' : '') + '</span>') + (last || !lead ? '<strong>' + html(last || name) + '</strong>' : '') + '</div><div class="topbar-actions">' + dataNote(current,account) +
     '<span class="desk-only">' + button('Export',{action:'export',icon:'download',small:true}) + '</span>' + workspaceRound(state) + '</div>';
+  const shown = menu.find(item => item[0] === section);
+  sectionLinks.innerHTML = shown && !record ? pageLinks(shown,current) : '';
+  const open = sectionLinks.querySelector('[aria-current]');  // On a narrow screen the row scrolls: start at the open page.
+  if (open) open.parentElement.scrollLeft = open.offsetLeft - (open.parentElement.clientWidth - open.offsetWidth) / 2;
 }
 
 let undo = null;
@@ -434,7 +460,7 @@ function render(current = route(), { preserve = false } = {}) {
 
 function showNoWorkspace() {
   setReadOnly(false);
-  sidebar.innerHTML = header.innerHTML = '';
+  sidebar.innerHTML = header.innerHTML = sectionLinks.innerHTML = '';
   main.innerHTML = noWorkspacePage(state);
   main.setAttribute('aria-busy','false');
 }

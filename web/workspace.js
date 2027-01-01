@@ -10,21 +10,31 @@ import { isOwner } from './team.js';
 import { agentLine, agentsField } from './agents.js';
 import { doNotContactPanel } from './contacts.js';
 
-/** The menu: [group, [page, title, icon]...]. */
+/** The menu: [section, [page, title, icon]...]. A section opens its first page and shows that page's icon. All its pages are links at the top of each. */
 export const navigation = [
-  ['', ['overview','Overview','overview'], ['review','Review queue','shield'], ['outreach','Outreach Studio','outreach']],
-  ['Research', ['campaigns','Campaigns','campaigns'], ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
-  ['Setup', ['company','Your company','company'], ['agents','Agents','agents'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
+  ['Overview', ['overview','Overview','overview']],
+  ['Review', ['review','Waiting for review','shield'], ['outreach','Outreach Studio','outreach']],
+  ['Campaigns', ['campaigns','Campaigns','campaigns']],
+  ['Accounts', ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
+  ['Agents', ['agents','Agents','agents'], ['activity','Activity','activity']],
+  ['Settings', ['settings','Settings','settings'], ['company','Your company','company'], ['team','Team','people'], ['audit','Audit log','log']]
 ];
-export const pages = [...navigation.flatMap(([, ...items]) => items), ['me','Your account'], ['companies','Companies']];
+const operatorSection = ['Companies', ['companies','Companies','people']];
+export const pages = [...[...navigation,operatorSection].flatMap(([, ...items]) => items), ['me','Your account']];
 
 /** The menu for this person: a team needs accounts, and the audit log is for owners. */
 export function menuFor(state) {
   const hidden = new Set();
   if (!state.session?.user) hidden.add('team');
   if (state.public?.enabled || !isOwner(state)) hidden.add('audit');
-  const own = navigation.map(([group, ...items]) => [group,...items.filter(([page]) => !hidden.has(page))]);
-  return state.session?.operator ? [['SignalOps',['companies','Companies','people']],...own] : own;
+  const own = navigation.map(([section, ...items]) => [section,...items.filter(([page]) => !hidden.has(page))]);
+  return state.session?.operator ? [operatorSection,...own] : own;
+}
+
+/** The section a page belongs to, also when this person's menu leaves the page out. "Your account" has none. */
+export function sectionOf(page) {
+  const key = page === 'account' ? 'accounts' : page;
+  return [...navigation,operatorSection].find(([, ...items]) => items.some(([item]) => item === key));
 }
 
 export const activeRun = run => ['queued', 'running', 'cancelling'].includes(run?.status);
