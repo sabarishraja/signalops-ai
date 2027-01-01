@@ -252,3 +252,70 @@ def test_customers_cannot_open_the_console(page, site):
     expect(page.locator("#main")).to_have_attribute("aria-busy", "false")
     expect(page.get_by_role("heading", name="Companies", exact=True)).to_have_count(0)
     expect(page.get_by_role("link", name="Companies")).to_have_count(0)
+
+
+def panel_shot(page, name, title):
+    if os.getenv("SIGNALOPS_SCREENSHOTS"):
+        found = page.locator(".panel").filter(has=page.get_by_role("heading", name=title, exact=True))
+        found.screenshot(path=Path(os.environ["SIGNALOPS_SCREENSHOTS"]) / f"{name}.png")
+
+
+def test_the_operator_saves_a_contract_and_the_owner_closes_then_keeps_the_company(page, site):
+    page.context.add_cookies(site.cookies[OWNER])
+    page.goto("/app#companies")
+    page.get_by_role("link", name="Acme", exact=True).click()
+    form = page.locator("#contract-form")
+    form.get_by_label("Plan").fill("Pilot <b>")
+    form.get_by_label("First day").fill("2027-01-01")
+    form.get_by_label("Last day").fill("2026-12-01")
+    form.get_by_role("button", name="Save contract").click()
+    expect(page.locator("#contract-error")).to_contain_text("last day must be after")
+    form.get_by_label("Last day").fill("2027-03-31")
+    form.get_by_role("button", name="Save contract").click()
+    expect(page.locator("#main")).to_contain_text("Saved the contract")
+    full(page, "operator-contract")
+    page.goto("/app#companies")
+    expect(page.get_by_test_id("company-row").filter(has_text="Acme")).to_contain_text("Pilot <b>, to March 31, 2027")
+    full(page, "operator-contract-list")
+
+    page.context.clear_cookies()
+    page.context.add_cookies(site.cookies[ANA])
+    page.goto("/app#settings")
+    page.reload()
+    expect(page.locator(".panel").filter(has=page.get_by_role("heading", name="Your plan"))).to_contain_text("March 31, 2027")
+    leave = page.get_by_test_id("close-company")
+    with page.expect_download() as download:
+        leave.get_by_role("link", name="Download everything").click()
+    assert download.value.suggested_filename == "signalops-acme-company-data.json"
+    leave.get_by_role("button", name="Close company").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Type Acme to confirm").fill("Beta")
+    dialog.get_by_role("button", name="Close in seven days").click()
+    expect(page.locator("#close-company-error")).to_contain_text("Type your company")
+    screenshot(page, "close-company-dialog.png")
+    dialog.get_by_label("Type Acme to confirm").fill("acme")
+    dialog.get_by_role("button", name="Close in seven days").press("Enter")
+    expect(leave).to_contain_text("Acme closes on")
+    full(page, "settings-closing")
+    panel_shot(page, "settings-closing-panel", "Close company")
+    page.goto("/app#overview")
+    expect(page.get_by_text("Acme closes on")).to_be_visible()
+    screenshot(page, "overview-closing.png")
+    page.goto("/app#settings")
+    page.get_by_role("button", name="Keep company").click()
+    expect(page.get_by_role("button", name="Close company")).to_be_visible()
+    page.goto("/app#overview")
+    expect(page.locator("#main")).to_have_attribute("aria-busy", "false")
+    expect(page.get_by_text("Acme closes on")).to_have_count(0)
+
+
+def test_the_operator_closes_a_company_and_keeps_it(page, site):
+    page.context.add_cookies(site.cookies[OWNER])
+    page.goto("/app#companies")
+    page.get_by_role("link", name="Acme", exact=True).click()
+    page.get_by_role("button", name="Close company").click()
+    page.get_by_role("dialog").get_by_role("button", name="Close in seven days").click()
+    expect(page.get_by_test_id("operator-closing")).to_contain_text("Closes on")
+    full(page, "operator-closing")
+    page.get_by_role("button", name="Keep company").click()
+    expect(page.get_by_role("button", name="Close company")).to_be_visible()

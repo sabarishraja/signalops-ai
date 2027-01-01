@@ -28,7 +28,7 @@ from typing_extensions import TypedDict
 
 from . import alerts as operator_alerts
 from . import (
-    account_routes, agent_routes, agents, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
+    account_routes, agent_routes, agents, closing, company_routes, contact_routes, costs, crew, crm, measure, monitor, notify, offsite, operator_routes, profiles, providers, public, report, retention, sso_routes,
     style_routes, tryline, update_routes, updates,
 )
 from .access import (
@@ -158,7 +158,7 @@ def deliver_alerts(hook: notify.Webhook | None, workflow: Workflow, campaign: Ca
 
 
 def upkeep(accounts: Accounts) -> None:
-    """What demo visitors left, expired links and registrations, data retention, then email updates."""
+    """What demo visitors left, expired links and registrations, data retention, companies that leave, then email updates."""
     if not accounts.config.public:  # The public demo cleans up by itself, and restores its sample.
         try:
             accounts.store.delete_left_visitors(*public.visitor_cutoffs())
@@ -169,6 +169,7 @@ def upkeep(accounts: Accounts) -> None:
     except Exception as exc:  # Tried again on the next tick.
         logging.getLogger("signalops.accounts").error("Cleanup failed (%s).", type(exc).__name__)
     retention.tick(accounts.store)
+    closing.tick(accounts)
     updates.tick(accounts)
 
 
@@ -234,6 +235,7 @@ async def clean_daily(workflow: Workflow) -> None:
 app = FastAPI(title="SignalOps AI", description="Local account research and human-reviewed outreach preparation.", lifespan=lifespan,
               dependencies=[Depends(gate)])
 app.include_router(account_routes.router)
+app.include_router(company_routes.router)
 app.include_router(operator_routes.router)
 app.include_router(agent_routes.router)
 app.include_router(update_routes.router)
@@ -411,7 +413,7 @@ def delete_workspace(workspace_id: str, request: Request, workflow: Workflow = D
     try:
         deleted = workflow.store.delete_workspace(workspace_id)
     except MainWorkspace as exc:
-        raise HTTPException(409, "This is your company's main workspace, so it stays. To close your account, open Your account and choose Delete account.") from exc
+        raise HTTPException(409, "This is your company's main workspace, so it stays. To delete everything, open Settings and choose Close company.") from exc
     except WorkspaceBusy as exc:
         raise HTTPException(409, "A campaign in this workspace is running. Delete it when the run finishes.") from exc
     if not deleted:

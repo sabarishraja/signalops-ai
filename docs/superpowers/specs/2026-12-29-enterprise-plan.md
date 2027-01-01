@@ -39,8 +39,8 @@ SignalOps researches companies from public pages, finds a reason to write now, a
 | See the value | Partly | Counts approvals and marks, not replies or meetings |
 | Get help | Partly | Support address only after sign-in; privacy questions go to public GitHub issues |
 | Pay | Missing | Only a run limit, set by hand |
-| Renew | Missing | No contract dates or reminders |
-| Leave | Partly | Download per workspace; no "close company" button |
+| Renew | Works | Contract dates and email reminders to the operator (2026-12-31) |
+| Leave | Works | One download, then deletion after seven days (2026-12-31) |
 
 ## 3. Design
 

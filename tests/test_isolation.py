@@ -20,6 +20,7 @@ BODIES = {
     "POST /api/workspaces/{workspace_id}/invitations": {"email": "eve@beta.example", "role": "owner"},
     "POST /api/workspaces/{workspace_id}/keys": {"name": "Stolen", "role": "member"},
     "PUT /api/workspaces/{workspace_id}/company": DETAILS,
+    "POST /api/workspaces/{workspace_id}/company/close": {"company": "Acme"},
     "PUT /api/workspaces/{workspace_id}/retention": {"keep_days": 30},
     "PUT /api/workspaces/{workspace_id}/sso": {"issuer": "https://id.beta.example", "client_id": "x", "client_secret": "y", "role": "member"},
     "PATCH /api/workspaces/{workspace_id}/sso": {"required": False},

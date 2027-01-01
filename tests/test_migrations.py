@@ -73,7 +73,7 @@ def test_a_version_1_database_gains_the_service_tables_and_keeps_its_rows(tmp_pa
         assert version(path) == 1 and "spending" not in before
     Store(path).initialize()
     after = rows(path)
-    assert version(path) == 2 and {table: after[table] for table in before} == before
+    assert version(path) == SCHEMA_VERSION and {table: after[table] for table in before} == before
     with monkeypatch.context() as patch:  # And back again.
         patch.setattr(module, "MIGRATIONS", module.MIGRATIONS[:1])
         patch.setattr(module, "SCHEMA_VERSION", 1)

@@ -113,7 +113,8 @@ const events = {
   'draft.sent_to_hubspot': 'Sent a draft to HubSpot', 'profile.created': 'Built a profile', 'profile.changed': 'Edited a profile', 'profile.deleted': 'Deleted a profile',
   'member.invited': 'Invited', 'member.uninvited': 'Withdrew an invitation', 'member.joined': 'Joined', 'member.changed': 'Changed a role', 'member.removed': 'Removed',
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
-  'company.suspended': 'Suspended the company', 'company.reactivated': 'Reactivated the company', 'company.limit_changed': 'Changed the company’s live run limit',
+  'company.suspended': 'Suspended the company', 'company.reactivated': 'Reactivated the company', 'company.limit_changed': 'Changed the company’s live run limit', 'company.contract_changed': 'Changed the contract',
+  'company.closing_scheduled': 'Scheduled closing the company', 'company.closing_cancelled': 'Kept the company', 'workspace.closing_scheduled': 'Scheduled closing the company', 'workspace.closing_cancelled': 'Kept the company',
   'company.domain_approved': 'Approved an email domain', 'company.domain_removed': 'Removed an email domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'sso.signed_in': 'Signed in with single sign-on', 'sso.refused': 'Refused a single sign-on', 'sso.changed': 'Changed single sign-on', 'sso.required': 'Required single sign-on',
   'sso.optional': 'Stopped requiring single sign-on', 'sso.role_changed': 'Changed the single sign-on role', 'sso.removed': 'Turned off single sign-on',
@@ -156,7 +157,7 @@ export function accountSettingsPage(state) {
     panel('Where you are signed in', '<ul class="people">' + sessions.map(item =>
       row(device(item.agent) + (item.current ? ' (this one)' : ''), 'Last used ' + when(item.seen_at), '')).join('') + '</ul>' +
       (sessions.length > 1 ? '<div class="panel-body">' + button('Sign out everywhere else', { action: 'end-sessions', always: true }) + '</div>' : '')) +
-    panel('Delete your account', '<div class="panel-body stack"><p class="muted fine">This removes your sign-in and every workspace only you belong to. Workspaces you share stay with the other people in them.</p><div>' +
+    panel('Delete your account', '<div class="panel-body stack"><p class="muted fine">This removes your sign-in and every workspace only you belong to. Workspaces you share stay with the other people in them.' + (currentWorkspace(state)?.company ? ' To close a company with a team, an owner opens Settings.' : '') + '</p><div>' +
       button('Delete account', { action: 'delete-account', style: 'danger', always: true }) + '</div></div>') + '</div>';
 }
 

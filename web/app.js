@@ -12,6 +12,7 @@ import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, markRe
 import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
+import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
 
@@ -415,7 +416,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'review': return reviewPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
-      case 'settings': return settingsPage(state) + companyDetailsPanel(state);
+      case 'settings': return settingsPage(state) + companyDetailsPanel(state) + leavingPanels(state);
       case 'team': return teamPage(state);
       case 'audit': return auditPage(state);
       case 'me': return accountSettingsPage(state);
@@ -423,7 +424,7 @@ function render(current = route(), { preserve = false } = {}) {
       default: return setupStep(state) ? setupPage(state) : overview(state);
     }
   };
-  main.innerHTML = (current.page === 'overview' ? viewerNote(state) : '') + view();
+  main.innerHTML = (current.page === 'overview' ? closingNote(state) + viewerNote(state) : '') + view();
   main.setAttribute('aria-busy','false');
   for (const details of main.querySelectorAll('[data-run-step]')) {
     if (openSteps.includes(details.dataset.runStep)) details.open = true;
@@ -787,6 +788,26 @@ async function runAction(action, value, trigger) {
       if (dialog.open) dialog.close();
       await changeCompany(value,{status:action === 'reactivate-company' ? 'active' : 'suspended'},action === 'reactivate-company' ? 'Company reactivated.' : 'Company suspended.');
       return;
+    case 'close-company':
+      showDialog('Close ' + state.registration.company + '?','You have seven days to change your mind.',closeCompanyForm(state),'close-company-form');
+      return;
+    case 'keep-company':
+      await api(workspaceUrl('/company/close'),{method:'DELETE'});
+      await fetchBase();
+      await refreshPage();
+      notify('Your company stays.');
+      return;
+    case 'operator-close':
+      showDialog('Close ' + (state.companyDetail?.name ?? 'this company') + '?','In seven days everything in it is deleted, with the accounts of people who are in no other workspace. Its owners get an email now.',
+        '<div class="dialog-actions">' + button('Cancel',{action:'close-dialog'}) + button('Close in seven days',{action:'confirm-operator-close',value,style:'danger'}) + '</div>');
+      return;
+    case 'confirm-operator-close':
+    case 'operator-keep':
+      if (dialog.open) dialog.close();
+      state.companyDetail = await api('/api/operator/companies/' + encodeURIComponent(value) + '/close',{method:action === 'operator-keep' ? 'DELETE' : 'POST'});
+      render(route(),{preserve:true});
+      notify(action === 'operator-keep' ? 'The company stays.' : 'Closing scheduled. Its owners get an email.');
+      return;
     case 'resolve-feedback':
       await post('/api/feedback/' + encodeURIComponent(value) + '/resolve');
       state.feedback = await api('/api/feedback');
@@ -1068,7 +1089,7 @@ async function switchWorkspace(id, message = '') {
   if (state.workspaces.length) notify(message || 'Opened ' + currentWorkspace(state).name + '.');
 }
 
-const readonlyActions = new Set(['agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
+const readonlyActions = new Set(['agent-template','delete-agent','choose-agents','find-again','never-contact','suspend-company','close-company','operator-close','remove-member','revoke-key','copy-key','copy-redirect','delete-account','review-back','review-skip','review-open','review-account','review-campaign','workspaces','delete-workspace','campaign-for','edit-profile','delete-profile','add-source','add-research-sources',
   'suggest-public-urls','close-dialog','studio-tab','show-evidence','copy-draft','add-line','remove-line','cite-source','use-quote','discard-edits','toggle-menu','export','reset-demo','regenerate-draft']);
 document.addEventListener('click', event => {
   const control = event.target.closest('button[data-action]');
@@ -1257,6 +1278,22 @@ document.addEventListener('submit',event => {
       render(route(),{preserve:true});
       notify('Domain approved.');
     },event.submitter,document.getElementById('domain-error'));
+  } else if (form.id === 'close-company-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      await post(workspaceUrl('/company/close'),Object.fromEntries(new FormData(form)));
+      dialog.close();
+      await fetchBase();
+      await refreshPage();
+      notify('Closing scheduled. Every owner gets an email.');
+    },event.submitter,document.getElementById('close-company-error'));
+  } else if (form.id === 'contract-form') {
+    event.preventDefault();
+    void mutation(async () => {
+      state.companyDetail = await api('/api/operator/companies/' + encodeURIComponent(form.dataset.company) + '/contract',{method:'PUT',body:Object.fromEntries(new FormData(form))});
+      render(route(),{preserve:true});
+      notify('Contract saved.');
+    },event.submitter,document.getElementById('contract-error'));
   } else if (form.id === 'company-limit-form') {
     event.preventDefault();
     void mutation(() => changeCompany(form.dataset.company,{run_limit:Number(new FormData(form).get('run_limit'))},'Limit saved.'),
