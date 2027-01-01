@@ -99,7 +99,7 @@ That's why every signal links to its source and a person approves every draft. T
 
 ## The tour
 
-`/app?tour=1` walks through four real screens of the sample: the reason to write, the email beside its sources, a company where nothing was found, and the approval. It is the link to share. The front page's sample section and the demo's overview offer it too. The address holds the step, so reloading and going back work, and nothing about it is stored or counted. It uses simulated companies only, so a company that registered never sees it.
+`/app?tour=1` walks through four real screens of the sample: the reason to write, the email beside its sources, a company where nothing was found, and the approval. It is the link to share: LinkedIn and others show it as a card with a picture of a checked email. The front page's sample section and the demo's overview offer it too. The address holds the step, so reloading and going back work, and nothing about it is stored or counted. It uses simulated companies only, so a company that registered never sees it.
 
 ## Exports and client reports
 

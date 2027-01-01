@@ -1156,8 +1156,9 @@ def register_page() -> FileResponse:
 
 
 @app.get("/app", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+def index(request: Request) -> HTMLResponse:
+    """The app. Where the demo is, a shared link shows a card for the tour. A server for companies shows none."""
+    return page("index.html", request)
 
 
 app.mount("/static", StaticFiles(directory=WEB, check_dir=False), name="static")
