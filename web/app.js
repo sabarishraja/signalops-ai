@@ -12,6 +12,7 @@ import { agentPage, agentsPage, chooseAgentsForm, fillScout, limitAgents, markRe
 import { keepsList } from './contacts.js';
 import { readWritingRules, savedRules } from './writing.js';
 import { retentionDialog, retentionPreview } from './retention.js';
+import { resultsPage } from './results.js';
 import { closeCompanyForm, closingNote, leavingPanels } from './closing.js';
 import { accountSettingsPage, auditPage, companyDetailsPanel, deleteAccountForm, fillResponsible, isOwner, isViewer, newKeyDialog, noWorkspacePage, personLink, roleNames, teamPage, viewerNote } from './team.js';
 import { accountResults, accountsPage, activeRun, activityPage, anchor, campaignsPage, channelLabel, menuFor, newCampaignPage, overview, pages, path, productOptions, settingsPage, signalResults, signalsPage } from './workspace.js';
@@ -38,6 +39,7 @@ const state = {
   companies: [], companyDetail: null, service: null,  // The operator's console.
   sso: null,  // The company's single sign-on, for an owner.
   registration: null,  // What the company said about itself, and who is responsible.
+  outcomes: [], results: null, resultsCampaign: '',  // What happened to the messages of the account on screen, and the counts.
   agents: [], agent: null, sources: [], templates: [], verdicts: [], contacts: null, doNotContact: null, writingRules: null,
   busy: false
 };
@@ -333,14 +335,20 @@ async function refreshPage() {
       const syncs = detail && state.settings.crm?.configured
         ? await api('/api/crm/syncs?account_id=' + encodeURIComponent(detail.id)).catch(() => []) : [];
       const [verdicts,contacts] = detail && current.page === 'account' ? await Promise.all([api(accountUrl(detail.id) + '/verdicts'),api(accountUrl(detail.id) + '/contacts').catch(() => null)]) : [[],null];
+      const outcomes = detail ? await api(accountUrl(detail.id) + '/outcomes') : [];
       if (token !== navigationVersion) return;
-      Object.assign(state,{ verdicts, contacts });
+      Object.assign(state,{ verdicts, contacts, outcomes });
       state.account = detail;
       state.crmSyncs = syncs;
     } else if (current.page === 'review') {
       const queue = await api('/api/review');
       if (token !== navigationVersion) return;
       state.review = queue;
+    } else if (current.page === 'results') {
+      if (!state.campaigns.some(item => item.id === state.resultsCampaign)) state.resultsCampaign = '';  // Deleted, or of another workspace.
+      const found = await api('/api/results' + (state.resultsCampaign ? '?campaign_id=' + encodeURIComponent(state.resultsCampaign) : ''));
+      if (token !== navigationVersion) return;
+      state.results = found;
     } else if (current.page === 'team' && isOwner(state) && state.session.user) {
       const [members,invitations,keys] = await Promise.all(['/members','/invitations','/keys'].map(part => api(workspaceUrl(part))));
       if (token !== navigationVersion) return;
@@ -414,6 +422,7 @@ function render(current = route(), { preserve = false } = {}) {
       case 'signals': return signalsPage(state);
       case 'monitoring': return monitoringPage(state);
       case 'review': return reviewPage(state);
+      case 'results': return resultsPage(state);
       case 'outreach': return studioPage(state,state.account);
       case 'activity': return activityPage(state);
       case 'settings': return settingsPage(state) + companyDetailsPanel(state) + leavingPanels(state);
@@ -606,6 +615,21 @@ async function runAction(action, value, trigger) {
       notify(verdict ? 'Marked ' + verdict + '.' : 'Mark taken back. It applies from the next run.');
       return;
     }
+    case 'record-outcome': {
+      const [draftId,kind] = value.split('~');
+      const saved = await api(draftUrl(draftId) + '/outcome',{method:'PUT',body:{kind}});
+      if (state.account?.id !== saved.account_id) return;
+      state.outcomes = [...state.outcomes.filter(item => item.draft_id !== draftId),saved];
+      render(route(),{preserve:true});
+      notify('Recorded: ' + trigger.textContent + '.');
+      return;
+    }
+    case 'clear-outcome':
+      await api(draftUrl(value) + '/outcome',{method:'DELETE'});
+      state.outcomes = state.outcomes.filter(item => item.draft_id !== value);
+      render(route(),{preserve:true});
+      notify('Cleared. It no longer counts in Results.');
+      return;
     case 'find-again':
       actionDialog('Search Hunter again?','This account was already searched. Another search can use up to 5 of your Hunter credits.','Search again','confirm-find-again',value);
       return;
@@ -1179,6 +1203,7 @@ document.addEventListener('change',event => {
     case 'sso-role': void mutation(() => changeSso({role:target.value},'New people will join as ' + target.value + 's.')); break;
     case 'responsible-person': fillResponsible(target,state); break;
     case 'studio-account': navigate('outreach',target.value); break;
+    case 'results-campaign': state.resultsCampaign = target.value; void refreshPage().then(() => document.getElementById('results-campaign')?.focus()); break;
     case 'audit-area': state.audit.area = target.value; void refreshPage().then(() => document.getElementById('audit-area')?.focus()); break;
   }
   if (target.name === 'agents') limitAgents(target.closest('.agent-checks'));

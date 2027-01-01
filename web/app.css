@@ -582,3 +582,33 @@
   }
   @media(prefers-reduced-motion:reduce) {.spinner {animation:none}}
 }
+/* ---- Results: what happened to messages ---- */
+@layer pages {
+  .outcome-panel,.outcome-panel + .panel {margin-top:36px}
+  .outcomes {display:flex; flex-wrap:wrap; gap:8px; padding-top:14px}
+  .outcomes [aria-pressed="true"] {border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink); background:var(--wash)}
+  .outcome-foot {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 16px; margin-top:10px}
+  .results-said {font-size:24px; line-height:1.3; font-weight:700; letter-spacing:-.01em; text-wrap:balance}
+  .results-note {margin-top:8px; max-width:640px; font-size:15px}
+  .results {table-layout:fixed; font-variant-numeric:tabular-nums}
+  .results thead th:nth-child(1) {width:30%}
+  .results thead th:nth-child(2) {width:20%}
+  .results tbody th {padding:12px 16px 12px 0; font-size:15px; color:var(--ink); white-space:normal; overflow-wrap:anywhere}
+  .results .sent {display:flex; align-items:center; gap:12px}
+  .results .sent > span:first-child {min-width:3ch}
+  .results .bar {flex:0 1 120px}
+}
+@layer responsive {
+  @media(max-width:760px) {
+    .outcomes {display:grid; grid-template-columns:1fr 1fr}
+    .outcome-foot .button {min-height:44px}
+    .results thead {position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%)}
+    .results,.results tbody {display:block}
+    .results tr {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px 12px; padding:14px 0; border-bottom:1px solid var(--line)}
+    .results tbody th,.results td {display:block; padding:0; border:0}
+    .results tbody th,.results td:last-child {grid-column:1/-1}
+    .results td::before {content:attr(data-label); display:block; font-size:13px; color:var(--mute)}
+    .results td:last-child::before {content:attr(data-label) ": "; display:inline}
+    .results .bar {display:none}
+  }
+}

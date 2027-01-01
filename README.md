@@ -106,6 +106,14 @@ That's why every signal links to its source and a person approves every draft. T
 
 **Client report** on a campaign opens a printable page: ranked accounts, why now, the quoted sources with dates, the product hypothesis, roles, the approved drafts with a label on every line, and what is still to confirm. Type your agency's name and choose a logo at the top; both stay in your browser and are never uploaded. Pending drafts are counted but never shown. Use **Print or save as PDF** to send it.
 
+## Results
+
+SignalOps does not send messages or read your mail, so a person records what happened. Open an approved email, LinkedIn message, cold call or follow-up in **Outreach Studio** and choose one: **Sent, no answer yet**, **Replied**, **Meeting booked** or **Said no**. You can change it or clear it. It asks for no names and no notes.
+
+**Results** counts these by the signal that was strongest at the time and by channel. A share appears only from 20 sent messages in a row of the table. Below that the row says **Too few to compare**. The numbers do not show that a signal caused a reply. Simulated companies are left out as soon as a live campaign is in view.
+
+A record stays when research runs again, when the draft is rewritten and when an approval is taken back, because the message had already gone out. There is one record per message: to record a rewritten version instead, clear the old one first. Everything recorded is in the workspace download and goes when its campaign is deleted.
+
 ## Seller profiles
 
 A seller profile is one JSON file. It holds the seller's name, website and description, the domains to leave out of discovery (the seller itself and its competitors), discovery search templates, and products. Each product lists:
@@ -180,7 +188,7 @@ Set `SIGNALOPS_ACCOUNTS=1` to ask people to sign in. Accounts are off by default
 
 **Email updates:** when the first run you start in a workspace finishes, you get one email with the accounts researched, drafts ready and accounts held. **Your account** also has a weekly email, off until you turn it on. On Mondays at 08:00 UTC it lists new signals and sources in your workspaces, drafts waiting and live runs used. A week without changes sends nothing, and each email has a link that stops it without signing in.
 
-**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals and feedback count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
+**Data retention:** campaigns are kept forever unless an owner chooses otherwise in **Settings → Keep campaigns**: 30, 90, 180 or 365 days without activity. Runs, edits, approvals, feedback and recorded results count as activity, and watched campaigns are never deleted. Settings shows what would be deleted before you save, and nothing is deleted for the first 24 hours. Each deletion is in the audit log with its counts. Monthly run counts, seller profiles and the log itself are kept.
 
 The **Audit log** lists who created, ran, edited, approved and exported what, and when. An approval is saved together with its entry, including how many lines were confirmed without a source. The app has no way to edit an entry. A local install keeps the log too, under "Local user".
 

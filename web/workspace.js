@@ -12,7 +12,7 @@ import { doNotContactPanel } from './contacts.js';
 
 /** The menu: [group, [page, title, icon]...]. */
 export const navigation = [
-  ['', ['overview','Overview','overview'], ['review','Review queue','shield'], ['outreach','Outreach Studio','outreach']],
+  ['', ['overview','Overview','overview'], ['results','Results','check'], ['review','Review queue','shield'], ['outreach','Outreach Studio','outreach']],
   ['Research', ['campaigns','Campaigns','campaigns'], ['accounts','Accounts','accounts'], ['signals','Buying signals','signals'], ['monitoring','Monitoring','bell']],
   ['Setup', ['company','Your company','company'], ['agents','Agents','agents'], ['activity','Agent activity','activity'], ['team','Team','people'], ['audit','Audit log','log'], ['settings','Settings','settings']]
 ];
