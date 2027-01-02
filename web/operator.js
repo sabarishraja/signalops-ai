@@ -60,7 +60,7 @@ export function companiesPage(state) {
 }
 
 const changes = { 'company.suspended': 'Suspended', 'company.reactivated': 'Reactivated', 'company.limit_changed': 'Changed the monthly limit',
-  'company.domain_approved': 'Approved a domain', 'company.domain_removed': 'Removed a domain', 'company.sso_optional': 'Stopped requiring single sign-on',
+  'company.domain_approved': 'Approved a domain', 'company.domain_proven': 'The company proved a domain', 'company.domain_removed': 'Removed a domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'company.contract_changed': 'Saved the contract', 'company.closing_scheduled': 'Scheduled closing', 'company.closing_cancelled': 'Kept the company' };
 
 export function companyDetailPage(state) {

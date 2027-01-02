@@ -825,6 +825,22 @@ async function runAction(action, value, trigger) {
       await navigator.clipboard.writeText(value);
       notify('Redirect address copied.');
       break;
+    case 'copy-record':
+      await navigator.clipboard.writeText(value);
+      notify('Copied.');
+      break;
+    case 'check-domain':
+      try {
+        await saveDomain('POST','/' + encodeURIComponent(value) + '/check',undefined,value + ' is approved for single sign-on.');
+      } catch(error) {
+        const place = [...document.querySelectorAll('[data-domain]')].find(item => item.dataset.domain === value);
+        if (!place) throw error;
+        place.querySelector('.form-error').textContent = error.message;
+      }
+      break;
+    case 'cancel-domain':
+      await saveDomain('DELETE','/' + encodeURIComponent(value),undefined,'Cancelled. You can delete the DNS record.');
+      break;
     case 'require-sso':
       await changeSso({required:value === 'yes'},value === 'yes' ? 'Single sign-on is now required.' : 'Emailed links work again.');
       break;
@@ -1105,6 +1121,12 @@ async function saveSso(method, body, message) {
   notify(message);
 }
 
+async function saveDomain(method, path, body, message) {
+  state.sso = await api(workspaceUrl('/domains' + path),{method,body});
+  render(route(),{preserve:true});
+  notify(message);
+}
+
 const changeSso = (body, message) => saveSso('PATCH',body,message);
 
 async function changeCompany(id, change, message) {
@@ -1334,6 +1356,9 @@ document.addEventListener('submit',event => {
   } else if (form.id === 'sso-form') {
     event.preventDefault();
     void mutation(() => saveSso('PUT',Object.fromEntries(new FormData(form)),'Single sign-on saved.'),event.submitter,document.getElementById('sso-error'));
+  } else if (form.id === 'ask-domain-form') {
+    event.preventDefault();
+    void mutation(() => saveDomain('POST','',{domain:new FormData(form).get('domain')},'Now add the record to your DNS.'),event.submitter,document.getElementById('ask-domain-error'));
   } else if (form.id === 'domain-form') {
     event.preventDefault();
     void mutation(async () => {

@@ -5,11 +5,12 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from .access import SESSION_COOKIE, accounts_config, accounts_of, actor_of, config_of, current, person, require_role
 from .accounts import Refused
+from .dns_lookup import DnsDown
 from .integrations import VaultMissing
 from .models import CompanyDetail, DomainInput, EmailInput, SsoChange, SsoInput
 from .oidc import Problem
 from .public import visitor_hash
-from .sso import CALLBACK, SESSION_LIFETIME, STATE_LIFETIME, Sso
+from .sso import CALLBACK, SESSION_LIFETIME, STATE_LIFETIME, NotFound, Sso
 from .store import Actor
 
 SSO_COOKIE = "signalops_sso"
@@ -117,6 +118,38 @@ def change(payload: SsoChange, request: Request, company_id: str = Depends(compa
 @router.delete("/api/workspaces/{workspace_id}/sso")
 def remove(request: Request, company_id: str = Depends(company_owner), sso: Sso = Depends(sso_of)) -> dict:
     sso.remove(company_id, actor(request))
+    return sso.status(company_id)
+
+
+@router.post("/api/workspaces/{workspace_id}/domains", status_code=201)
+def ask_domain(payload: DomainInput, company_id: str = Depends(company_owner), sso: Sso = Depends(sso_of)) -> dict:
+    """Start proving an email domain. The answer holds the DNS record to add."""
+    try:
+        sso.ask_domain(company_id, payload.domain)
+    except Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return sso.status(company_id)
+
+
+@router.post("/api/workspaces/{workspace_id}/domains/{domain}/check")
+def check_domain(domain: str, request: Request, company_id: str = Depends(company_owner), sso: Sso = Depends(sso_of)) -> dict:
+    try:
+        sso.check_domain(company_id, domain, actor(request))
+    except NotFound as exc:
+        raise HTTPException(404, "There is no open code for that domain. Add the domain again.") from exc
+    except Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except DnsDown as exc:
+        raise HTTPException(502, "DNS did not answer. Try again in a few minutes.") from exc
+    return sso.status(company_id)
+
+
+@router.delete("/api/workspaces/{workspace_id}/domains/{domain}")
+def cancel_domain(domain: str, company_id: str = Depends(company_owner), sso: Sso = Depends(sso_of)) -> dict:
+    if not sso.cancel_domain(company_id, domain):
+        raise HTTPException(404, "There is no open code for that domain.")
     return sso.status(company_id)
 
 

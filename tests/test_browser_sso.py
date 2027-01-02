@@ -11,19 +11,34 @@ pytest.importorskip("playwright", reason="Install requirements-dev.txt to run br
 from playwright.sync_api import expect  # noqa: E402
 
 from tests import test_browser  # noqa: E402
+from tests.test_browser_accessibility import CHECK  # noqa: E402
 from tests.idp import CLIENT_ID, ISSUER, SECRET, FakeIdp  # noqa: E402
 from tests.test_browser import browse, screenshot, serve  # noqa: E402
 from tests.test_browser_accounts import OWNER, Site, no_overflow, sign_in  # noqa: E402
 from tests.test_browser_companies import ANA, register, service_settings  # noqa: E402
 
 BO = "bo@acme.example"
+# DNS has no record at the first look and the right one from the second.
+FAKE_DNS = """
+from signalops import dns_lookup, sso
+looks, record_for = [], sso.record_for
+def remember(domain, code):
+    looks.append(record_for(domain, code)["value"])
+    return record_for(domain, code)
+sso.record_for = remember
+asked = []
+def txt(name):
+    asked.append(name)
+    return [looks[-1]] if len(asked) > 1 else []
+dns_lookup.txt = txt
+"""
 FAKE_PROVIDER = "from signalops import oidc\nfrom tests.idp import FakeIdp\noidc.fetch_json = FakeIdp().fetch\n"
 
 
 @pytest.fixture(scope="module")
 def site(tmp_path_factory):
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(test_browser, "BROWSER_SERVER", FAKE_PROVIDER + test_browser.BROWSER_SERVER)
+        patch.setattr(test_browser, "BROWSER_SERVER", FAKE_PROVIDER + FAKE_DNS + test_browser.BROWSER_SERVER)
         for found in serve(tmp_path_factory.mktemp("sso"), service_settings):
             yield Site(*found)
 
@@ -73,7 +88,7 @@ def test_a_company_sets_it_up_and_a_colleague_signs_in(page, site):
     expect(page.locator("#sso-error")).to_contain_text("public https address")
     page.get_by_label("Issuer").fill(ISSUER)
     page.get_by_role("button", name="Save single sign-on").click()
-    expect(panel).to_contain_text("Waiting for an approved domain")
+    expect(panel).to_contain_text("Waiting for an email domain")
     expect(page.get_by_label("Client secret")).to_have_value("")
     both_sizes(page, "sso-settings", panel)
 
@@ -113,6 +128,32 @@ def test_a_company_sets_it_up_and_a_colleague_signs_in(page, site):
     page.goto("/app#audit")
     expect(page.locator("#main")).to_contain_text("Required single sign-on")
     expect(page.locator("#main")).to_contain_text("Signed in with single sign-on")
+
+
+def test_a_company_proves_its_own_domain(page, site):
+    register(page, site, "cleo@cedar.example", "Cedar", "cedar.example")
+    page.evaluate("() => { navigator.clipboard.writeText = async text => { window.copied = text; }; }")
+    page.goto("/app#settings")
+    panel = page.locator(".panel").filter(has=page.get_by_role("heading", name="Single sign-on"))
+    page.get_by_label("Add an email domain").fill("gmail.com")
+    page.get_by_role("button", name="Add domain").click()
+    expect(page.locator("#ask-domain-error")).to_contain_text("mailboxes to anyone")
+    page.get_by_label("Add an email domain").fill("cedar.example")
+    page.get_by_role("button", name="Add domain").click()
+    expect(panel).to_contain_text("_signalops.cedar.example")
+    page.evaluate("() => { navigator.clipboard.writeText = async text => { window.copied = text; }; }")
+    page.get_by_role("button", name="Copy value for cedar.example").click()
+    page.wait_for_function("window.copied?.startsWith('signalops-verify=')")
+    page.get_by_role("button", name="Check cedar.example").click()
+    expect(panel.get_by_role("alert").filter(has_text="No record was found")).to_be_visible()
+    assert page.evaluate(CHECK) == []
+    both_sizes(page, "domain-proof", panel)
+    page.get_by_role("button", name="Check cedar.example").click()
+    expect(page.locator("#toast")).to_contain_text("cedar.example is approved")
+    expect(page.get_by_role("button", name="Check cedar.example")).to_have_count(0)
+    expect(panel).to_contain_text("cedar.example")
+    page.goto("/app#audit")
+    expect(page.locator("#main")).to_contain_text("Proved an email domain")
 
 
 def test_a_refused_sign_in_explains_itself(page, site):

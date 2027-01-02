@@ -115,7 +115,7 @@ const events = {
   'key.created': 'Made an API key', 'key.revoked': 'Revoked an API key', 'integrations.changed': 'Changed integrations',
   'company.suspended': 'Suspended the company', 'company.reactivated': 'Reactivated the company', 'company.limit_changed': 'Changed the company’s live run limit', 'company.contract_changed': 'Changed the contract',
   'company.closing_scheduled': 'Scheduled closing the company', 'company.closing_cancelled': 'Kept the company', 'workspace.closing_scheduled': 'Scheduled closing the company', 'workspace.closing_cancelled': 'Kept the company',
-  'company.domain_approved': 'Approved an email domain', 'company.domain_removed': 'Removed an email domain', 'company.sso_optional': 'Stopped requiring single sign-on',
+  'company.domain_approved': 'Approved an email domain', 'company.domain_proven': 'Proved an email domain', 'company.domain_removed': 'Removed an email domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'sso.signed_in': 'Signed in with single sign-on', 'sso.refused': 'Refused a single sign-on', 'sso.changed': 'Changed single sign-on', 'sso.required': 'Required single sign-on',
   'sso.optional': 'Stopped requiring single sign-on', 'sso.role_changed': 'Changed the single sign-on role', 'sso.removed': 'Turned off single sign-on',
   'workspace.created': 'Created the workspace', 'workspace.renamed': 'Renamed the workspace', 'workspace.budget_changed': 'Changed the live run limit', 'workspace.rules_changed': 'Changed the writing rules', 'workspace.company_changed': 'Changed the company details', 'workspace.retention_changed': 'Changed how long campaigns are kept',

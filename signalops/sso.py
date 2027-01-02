@@ -1,7 +1,8 @@
 """Single sign-on rules: who may set it up, which addresses it speaks for, and who comes in.
 
 Anyone can register a company and name a provider of their own, so a provider is believed only about addresses in email
-domains the operator approved for that company. The design is in docs/superpowers/specs/2026-12-25-sso-design.md.
+domains approved for that company: by the operator, or by a DNS record the company added. The designs are in
+docs/superpowers/specs: 2026-12-25-sso-design.md and 2027-01-02-domain-proof-design.md.
 """
 
 import base64
@@ -14,7 +15,7 @@ from typing import Any
 from urllib.parse import urlencode
 from uuid import uuid4
 
-from . import oidc
+from . import dns_lookup, oidc
 from .accounts import MAX_PEOPLE, SHORT_SESSION, Accounts, Refused, digest, moment
 from .integrations import Unreadable, Vault, VaultMissing
 from .models import SsoChange, SsoConfig, SsoInput, SsoState, User, normal_email
@@ -28,6 +29,9 @@ STATE_LIFETIME = timedelta(minutes=10)
 SESSION_LIFETIME = SHORT_SESSION
 PER_PLACE_HOURLY = 240  # An office shares one address, and a sign-in takes two requests.
 CHECKS_HOURLY = 30  # Times a company may save its provider, which makes a request each time.
+DOMAIN_CHECKS_HOURLY = 30  # DNS lookups a company may ask for.
+MAX_CODES = 5  # Domains a company may be proving at once.
+CODE_LIFETIME = timedelta(days=14)
 REFUSALS_HOURLY = 20  # Refused sign-ins written to a company's audit log.
 CALLBACK = "/api/auth/sso/callback"
 SYSTEM: Actor = ("operator", "", "")  # Shown as "SignalOps".
@@ -44,12 +48,21 @@ shaw.ca rogers.com sympatico.ca telus.net bigpond.com optusnet.com.au uol.com.br
 telenet.be skynet.be ziggo.nl kpnmail.nl bluewin.ch mailinator.com guerrillamail.com yopmail.com 10minutemail.com onmicrosoft.com""".split())
 
 
+class NotFound(Exception):
+    """There is no open code for this domain."""
+
+
+def record_for(domain: str, code: str) -> dict[str, str]:
+    """The DNS record that proves a domain, as Settings shows it."""
+    return {"domain": domain, "name": "_signalops." + domain, "value": "signalops-verify=" + code}
+
+
 def is_mailbox_domain(domain: str) -> bool:
     return domain in MAILBOX_DOMAINS or domain.split(".")[0] in MAILBOX_NAMES
 
 
 def clean_domain(value: str) -> str:
-    """An email domain a company can own, or a ValueError in words for the operator."""
+    """An email domain a company can own, or a ValueError in words for whoever typed it."""
     domain = normalize_domain(value)
     try:
         normal_email("someone@" + domain)
@@ -94,9 +107,10 @@ class Sso:
         """What Settings shows. Never the secret."""
         with self.store.connect() as connection:
             saved, domains = self.store.sso(connection, company_id), self.store.domains(connection, company_id)
+            codes = self.store.domain_codes(connection, company_id, moment().isoformat())
         shown = saved.model_dump(include={"issuer", "client_id", "role", "required", "proven"}) if saved else {}
         return {"home": True, "can_store": self.vault is not None, "redirect_uri": self.redirect_uri, "domains": domains,
-                "configured": saved is not None} | shown
+                "pending": [record_for(domain, code) for domain, code in codes.items()], "configured": saved is not None} | shown
 
     def save(self, company_id: str, payload: SsoInput, actor: Actor) -> None:
         """Check the provider's published configuration, then save it. A sign-in has to work again before it can be required."""
@@ -151,6 +165,55 @@ class Sso:
             if self.store.delete_sso(connection, company_id):
                 self.store.write_company_event(connection, company_id, actor, "sso.removed", "Emailed links work again")
 
+    # ---- Proving a domain by DNS -----------------------------------------------------------
+
+    def ask_domain(self, company_id: str, value: str) -> None:
+        """Make the code that proves a domain. Asking again keeps it, since the record may already be in DNS."""
+        domain, time = clean_domain(value), moment()
+        with self.store.connect(write=True) as connection:
+            if domain in self.store.domains(connection, company_id):
+                raise Refused(f"{domain} is already approved for your company.")
+            codes = self.store.domain_codes(connection, company_id, time.isoformat())
+            if domain in codes:
+                return
+            if len(codes) >= MAX_CODES:
+                raise Refused(f"You can prove {MAX_CODES} domains at a time. Finish or cancel one first.")
+            self.store.add_domain_code(connection, company_id, domain, secrets.token_urlsafe(32), (time + CODE_LIFETIME).isoformat())
+
+    def check_domain(self, company_id: str, domain: str, actor: Actor) -> None:
+        """Look for the record, and approve the domain when it is there."""
+        with self.store.connect(write=True) as connection:
+            code = self.store.domain_codes(connection, company_id, moment().isoformat()).get(domain)
+            if code is None:
+                raise NotFound()
+            if not self._count(connection, "signin-domain-check:" + company_id, DOMAIN_CHECKS_HOURLY):
+                raise LimitExceeded("DNS was checked too many times. Try again in an hour.")
+        record = record_for(domain, code)
+        found = [value.strip() for value in dns_lookup.txt(record["name"])]
+        if record["value"] not in found:
+            raise Refused(f"A record was found at {record['name']}, but with a different value. Copy the value again." if found else
+                          f"No record was found at {record['name']} yet. A new record can take an hour or more to appear.")
+        with self.store.connect(write=True) as connection:
+            # The lookup took a while. The code may have been cancelled, or used in another tab.
+            if self.store.domain_codes(connection, company_id, moment().isoformat()).get(domain) != code:
+                raise NotFound()
+            if self.store.domain_holder(connection, domain):
+                raise Refused(f"{domain} is already used by another company here. Contact SignalOps.")
+            self._approve(connection, company_id, domain, actor, "company.domain_proven", f"{domain}, by DNS record")
+
+    def cancel_domain(self, company_id: str, domain: str) -> bool:
+        with self.store.connect(write=True) as connection:
+            return self.store.delete_domain_code(connection, company_id, domain)
+
+    def _approve(self, connection: sqlite3.Connection, company_id: str, domain: str, actor: Actor, action: str, summary: str) -> None:
+        self.store.add_domain(connection, company_id, domain)
+        # A code works once: a record left in DNS must prove nothing after the domain was removed, or sold.
+        self.store.delete_domain_code(connection, company_id, domain)
+        saved = self.store.sso(connection, company_id)
+        if saved and saved.required:
+            self._shorten(connection, domain)
+        self.store.write_company_event(connection, company_id, actor, action, summary)
+
     # ---- The operator ----------------------------------------------------------------------
 
     def approve_domain(self, company_id: str, value: str, actor: Actor) -> None:
@@ -159,11 +222,7 @@ class Sso:
             holder = self.store.domain_holder(connection, domain)
             if holder:
                 raise Refused(f"{domain} is already approved for {'this company' if holder[0] == company_id else holder[1]}.")
-            self.store.add_domain(connection, company_id, domain)
-            saved = self.store.sso(connection, company_id)
-            if saved and saved.required:
-                self._shorten(connection, domain)
-            self.store.write_company_event(connection, company_id, actor, "company.domain_approved", domain)
+            self._approve(connection, company_id, domain, actor, "company.domain_approved", domain)
 
     def remove_domain(self, company_id: str, domain: str, actor: Actor) -> bool:
         """Its provider no longer speaks for the domain, and whoever it signed in there is signed out."""

@@ -84,4 +84,4 @@ secret must be typed again when the issuer or client ID changes, or an owner cou
 ## Rejected
 
 - Trusting the domain of whoever registered: anyone with one mailbox at a company could then speak for all of it.
-- Proving domains by DNS record: better at scale, and a later step. The operator checks by hand for the first customers.
+- Proving domains by DNS record: better at scale, and a later step. Built on 2027-01-02: `2027-01-02-domain-proof-design.md`.

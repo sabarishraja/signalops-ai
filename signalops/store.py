@@ -366,6 +366,12 @@ class Store:
         connection.execute("CREATE INDEX IF NOT EXISTS outcomes_by_account ON outcomes(account_id)")
 
     @staticmethod
+    def _add_domain_codes(connection: sqlite3.Connection) -> None:
+        """Version 5: the codes with which companies prove their email domains. A new table only."""
+        connection.execute("CREATE TABLE IF NOT EXISTS domain_codes (company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE, "
+                           "domain TEXT NOT NULL, code TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY(company_id, domain))")
+
+    @staticmethod
     def _migrate_workspaces(connection: sqlite3.Connection) -> None:
         """Databases created before workspaces: local rows go to the default workspace, a visitor's to theirs."""
         for table, owner in (("campaigns", "json_extract(payload, '$.owner')"), ("seller_profiles", "owner")):
@@ -456,8 +462,9 @@ class Store:
             raise WorkspaceBusy(workspace_id)
         company_id = cls.company_of(connection, workspace_id)
         if company_id and cls.main_workspace(connection, company_id) == workspace_id:
-            # Another workspace's owner now speaks for the company, so the operator has to approve its domains again.
+            # Another workspace's owner now speaks for the company, so its domains have to be proven or approved again.
             connection.execute("DELETE FROM company_domains WHERE company_id=?", (company_id,))
+            connection.execute("DELETE FROM domain_codes WHERE company_id=?", (company_id,))
             connection.execute("DELETE FROM company_sso WHERE company_id=?", (company_id,))
             connection.execute("DELETE FROM company_details WHERE company_id=?", (company_id,))
         connection.execute("DELETE FROM campaigns WHERE workspace_id=?", (workspace_id,))
@@ -470,7 +477,7 @@ class Store:
 
     @staticmethod
     def purge_expired(connection: sqlite3.Connection, time: str) -> None:
-        for table in ("signin_links", "sessions", "invitations", "registrations", "sso_states"):
+        for table in ("signin_links", "sessions", "invitations", "registrations", "sso_states", "domain_codes"):
             connection.execute(f"DELETE FROM {table} WHERE expires_at <= ?", (time,))
         connection.execute("DELETE FROM usage WHERE visitor LIKE 'signin%' AND day < ?", (time[:10],))
 
@@ -1417,6 +1424,20 @@ class Store:
         return connection.execute("DELETE FROM company_domains WHERE company_id=? AND domain=?", (company_id, domain)).rowcount > 0
 
     @staticmethod
+    def domain_codes(connection: sqlite3.Connection, company_id: str, time: str) -> dict[str, str]:
+        """The domains a company is proving, each with its code."""
+        return {row["domain"]: row["code"] for row in connection.execute(
+            "SELECT domain, code FROM domain_codes WHERE company_id=? AND expires_at > ? ORDER BY domain", (company_id, time))}
+
+    @staticmethod
+    def add_domain_code(connection: sqlite3.Connection, company_id: str, domain: str, code: str, expires_at: str) -> None:
+        connection.execute("INSERT OR REPLACE INTO domain_codes VALUES (?, ?, ?, ?)", (company_id, domain, code, expires_at))
+
+    @staticmethod
+    def delete_domain_code(connection: sqlite3.Connection, company_id: str, domain: str) -> bool:
+        return connection.execute("DELETE FROM domain_codes WHERE company_id=? AND domain=?", (company_id, domain)).rowcount > 0
+
+    @staticmethod
     def shorten_sessions(connection: sqlite3.Connection, domain: str, until: str, keep_email: str) -> None:
         """Sessions of everyone at an email domain, except one address, end by a time at the latest."""
         connection.execute("UPDATE sessions SET expires_at=? WHERE expires_at > ? AND user_id IN "
@@ -2244,5 +2265,6 @@ MIGRATIONS: list[tuple[int, Callable[[sqlite3.Connection], None]]] = [
     (2, Store._add_service_tables),
     (3, Store._add_closing_tables),
     (4, Store._add_outcomes),
+    (5, Store._add_domain_codes),
 ]
 SCHEMA_VERSION = MIGRATIONS[-1][0]

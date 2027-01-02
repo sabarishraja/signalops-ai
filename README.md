@@ -232,7 +232,7 @@ Set `SIGNALOPS_SIGNUPS=company`, with accounts on, and SignalOps becomes a servi
 
 A registered company can sign in through its own OpenID Connect provider. SignalOps uses standard discovery, which Okta, Entra ID and Google Workspace publish. So far it has been tested only against a simulated provider, not against those three.
 
-1. **The operator approves the company's email domain** in the console, after checking that the company owns it. Until then single sign-on stays off. A domain belongs to one company, and mailbox domains such as `gmail.com` are refused.
+1. **The company proves its email domain.** An owner enters it in **Settings → Single sign-on**, adds the DNS record shown there and presses **Check**. The operator can also approve a domain by hand in the console. Until then single sign-on stays off. A domain belongs to one company, and mailbox domains such as `gmail.com` are refused.
 2. **An owner of the company's first workspace** adds a web application at the provider with the redirect address shown in **Settings → Single sign-on**, then saves the issuer, client ID and client secret. The server needs `SIGNALOPS_SECRET_KEY` to store the secret.
 3. **People enter their work email** on the sign-in page and choose **Continue with single sign-on**. Someone new joins the first workspace as a viewer, or as a member if the owner chose that. Someone who was removed is not added again until an owner invites them.
 

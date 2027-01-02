@@ -884,7 +884,7 @@ class CompanyMember(Record):
 class CompanyDetail(Company, TermsAccepted):
     members: list[CompanyMember]
     history: list[AuditEvent]
-    domains: list[str] = Field(default_factory=list)  # Email domains the operator approved for single sign-on.
+    domains: list[str] = Field(default_factory=list)  # Email domains approved for single sign-on.
     sso_issuer: str = ""
     sso_required: bool = False
     details: CompanyDetails | None = None  # None when it registered before we asked for them.

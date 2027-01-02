@@ -347,7 +347,7 @@ def test_a_personal_google_account_with_a_work_address_is_refused(operator, ana,
 def test_settings_never_return_the_secret(ready, ana):
     shown = ana.get(url(ana))
     assert SECRET not in shown.text and "sealed" not in shown.text
-    assert shown.json() == {"home": True, "can_store": True, "redirect_uri": "https://localhost/api/auth/sso/callback", "domains": ["acme.example"],
+    assert shown.json() == {"home": True, "can_store": True, "redirect_uri": "https://localhost/api/auth/sso/callback", "domains": ["acme.example"], "pending": [],
                             "configured": True, "issuer": ready.issuer, "client_id": CLIENT_ID, "role": "viewer", "required": False, "proven": False}
     assert SECRET not in str(audit(ana)) and ana.get(url(ana)).headers["cache-control"] == "no-store"
 

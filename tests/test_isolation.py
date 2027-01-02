@@ -24,6 +24,7 @@ BODIES = {
     "PUT /api/workspaces/{workspace_id}/retention": {"keep_days": 30},
     "PUT /api/workspaces/{workspace_id}/sso": {"issuer": "https://id.beta.example", "client_id": "x", "client_secret": "y", "role": "member"},
     "PATCH /api/workspaces/{workspace_id}/sso": {"required": False},
+    "POST /api/workspaces/{workspace_id}/domains": {"domain": "stolen.example"},
     "PATCH /api/workspaces/{workspace_id}": {"name": "Stolen"},
     "PUT /api/workspaces/{workspace_id}/budget": {"live_limit": 0},
     "PUT /api/workspaces/{workspace_id}/integrations": {"webhook_url": ""},
@@ -76,6 +77,7 @@ def acme(service, flow):  # noqa: F811
         "evidence_id": account["evidence"][0]["id"], "profile_id": ana.get("/api/settings").json()["sellers"][0]["id"],
         "feedback_id": ana.post(f"/api/drafts/{draft}/feedback", json={"body": "Secret remark", "change": True}).json()["id"],
         "invitation_id": invite(ana, "new@acme.example", workspace=space).json()["id"],
+        "domain": ana.post(f"/api/workspaces/{space}/domains", json={"domain": "proof.acme.example"}).json()["pending"][0]["domain"],
         "key_id": ana.post(f"/api/workspaces/{space}/keys", json={"name": "K", "role": "member"}).json()["id"],
     }
     assert ana.put(f"/api/campaigns/{campaign.id}/watch", json={"interval_hours": 168}).status_code in (200, 201)

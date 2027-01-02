@@ -172,14 +172,14 @@ The design is in `docs/superpowers/specs/2026-12-25-company-service-design.md`, 
 
 `oidc.py` speaks the protocol, `sso.py` holds the rules, and `sso_routes.py` the routes, which answer 404 outside service mode. Anyone can register a company and name a provider they control, so a valid ID token proves nothing on its own:
 
-- **Domains:** the address must be in a domain the operator approved for the same company (`company_domains`, one company for each domain). The operator's own address is always refused.
+- **Domains:** the address must be in a domain approved for the same company (`company_domains`, one company for each domain). The operator approves one by hand, or the company proves it with a TXT record: `domain_codes` holds the code, `dns_lookup.py` reads DNS, and a code works once. The operator's own address is always refused.
 - **Who sets it up:** owners of the company's first workspace (`Store.main_workspace`), because they own the company.
 - **The sign-in:** `sso_states` holds hashes and the endpoints found by discovery. The nonce and PKCE verifier come from an HttpOnly cookie. A state is deleted when it is presented, and one from another browser fails.
 - **The token:** RS256 or ES256 only, with a key from the provider's JWKS. `check_email_is_verified` explains the two exceptions: Entra ID, which sends no `email_verified`, and Google, whose one issuer covers personal accounts too.
 - **Requests** use the pinned connection from `providers.py`, follow no redirects, and end after six seconds in total.
 - **Requiring it** is checked in `Accounts.verify`, the one place an emailed link becomes a session. While the company is suspended, someone who also belongs to an active company may use a link, for a 24-hour session.
 
-The design is in `docs/superpowers/specs/2026-12-25-sso-design.md`.
+The designs are in `docs/superpowers/specs`: `2026-12-25-sso-design.md` and `2027-01-02-domain-proof-design.md`.
 
 ## Score and uncertainty
 
