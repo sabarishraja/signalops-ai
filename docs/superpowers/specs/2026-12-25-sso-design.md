@@ -13,7 +13,8 @@ provider with standard discovery) instead of emailed links.
 Anyone can register a company and point it at a provider they control, and that provider can sign any claim it likes.
 So a provider's word counts only inside email domains the company is known to own:
 
-- **The operator approves domains**, in the console, after checking ownership by hand. A domain belongs to one company at
+- **Domains are approved** by the operator, in the console, after checking ownership by hand, or since 2027-01-02 by a DNS
+  record (`2027-01-02-domain-proof-design.md`). A domain belongs to one company at
   most. Public mailbox domains are refused. Domains match exactly: approving `acme.com` says nothing about `eu.acme.com`.
 - **The ID token's address must be in one of that company's approved domains**, checked again when the person comes back.
 - **The operator's address never signs in through a customer's provider**, and a customer cannot require it to.

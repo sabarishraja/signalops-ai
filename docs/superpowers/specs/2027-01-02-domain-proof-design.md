@@ -27,8 +27,10 @@ the company waited. Whoever can change a domain's DNS already decides where its 
   left in DNS proves nothing later, for example after the domain was sold.
 - **One company for each domain**, as before. Whoever proves it first has it. Only someone who has just proven a domain is
   told that another company here uses it, so the page does not reveal customers.
+- **The record must be at the name itself.** A name that points elsewhere (CNAME) is refused. Otherwise, with a wildcard
+  alias to a hosting company, another customer of that company could answer for the domain.
 - Mailbox domains such as `gmail.com` are refused, and domains match exactly.
-- A company can have five open codes and make 30 checks an hour. A lookup ends after five seconds, outside any transaction.
+- A company can have five open codes and make 30 checks an hour, and four lookups run at once on the server. A lookup ends after five seconds, outside any transaction.
   The code is read again before the domain is approved, because it can change meanwhile.
 - Only owners of the first workspace can ask, check or cancel. API keys cannot.
 - The operator can still approve and remove domains by hand.

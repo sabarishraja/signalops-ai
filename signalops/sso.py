@@ -10,6 +10,7 @@ import hashlib
 import logging
 import secrets
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -32,6 +33,8 @@ CHECKS_HOURLY = 30  # Times a company may save its provider, which makes a reque
 DOMAIN_CHECKS_HOURLY = 30  # DNS lookups a company may ask for.
 MAX_CODES = 5  # Domains a company may be proving at once.
 CODE_LIFETIME = timedelta(days=14)
+DNS_AT_ONCE = 4  # A slow lookup holds one of the server's threads for five seconds.
+DNS_TURNS = threading.BoundedSemaphore(DNS_AT_ONCE)
 REFUSALS_HOURLY = 20  # Refused sign-ins written to a company's audit log.
 CALLBACK = "/api/auth/sso/callback"
 SYSTEM: Actor = ("operator", "", "")  # Shown as "SignalOps".
@@ -189,7 +192,14 @@ class Sso:
             if not self._count(connection, "signin-domain-check:" + company_id, DOMAIN_CHECKS_HOURLY):
                 raise LimitExceeded("DNS was checked too many times. Try again in an hour.")
         record = record_for(domain, code)
-        found = [value.strip() for value in dns_lookup.txt(record["name"])]
+        if not DNS_TURNS.acquire(blocking=False):
+            raise LimitExceeded("Other domains are being checked right now. Try again in a minute.")
+        try:
+            found = [value.strip() for value in dns_lookup.txt(record["name"])]
+        except dns_lookup.Alias as exc:
+            raise Refused(f"{record['name']} points to another name (CNAME). Add the TXT record at that name itself.") from exc
+        finally:
+            DNS_TURNS.release()
         if record["value"] not in found:
             raise Refused(f"A record was found at {record['name']}, but with a different value. Copy the value again." if found else
                           f"No record was found at {record['name']} yet. A new record can take an hour or more to appear.")
@@ -197,7 +207,10 @@ class Sso:
             # The lookup took a while. The code may have been cancelled, or used in another tab.
             if self.store.domain_codes(connection, company_id, moment().isoformat()).get(domain) != code:
                 raise NotFound()
-            if self.store.domain_holder(connection, domain):
+            holder = self.store.domain_holder(connection, domain)
+            if holder and holder[0] == company_id:
+                raise Refused(f"{domain} is already approved for your company.")
+            if holder:
                 raise Refused(f"{domain} is already used by another company here. Contact SignalOps.")
             self._approve(connection, company_id, domain, actor, "company.domain_proven", f"{domain}, by DNS record")
 
@@ -229,6 +242,7 @@ class Sso:
         with self.store.connect(write=True) as connection:
             if not self.store.delete_domain(connection, company_id, domain):
                 return False
+            self.store.delete_domain_code(connection, company_id, domain)  # An older release may have left one.
             self.store.shorten_sessions(connection, domain, moment().isoformat(), self.config.owner_email)
             self.store.write_company_event(connection, company_id, actor, "company.domain_removed", domain)
         return True

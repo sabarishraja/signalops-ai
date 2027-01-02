@@ -148,9 +148,13 @@ def test_a_company_proves_its_own_domain(page, site):
     expect(panel.get_by_role("alert").filter(has_text="No record was found")).to_be_visible()
     assert page.evaluate(CHECK) == []
     both_sizes(page, "domain-proof", panel)
+    page.get_by_label("Issuer").fill(ISSUER)
+    page.get_by_label("Client secret").fill(SECRET)
     page.get_by_role("button", name="Check cedar.example").click()
     expect(page.locator("#toast")).to_contain_text("cedar.example is approved")
     expect(page.get_by_role("button", name="Check cedar.example")).to_have_count(0)
+    expect(page.get_by_label("Issuer")).to_have_value(ISSUER)  # What was typed beside it stays.
+    expect(page.get_by_label("Client secret")).to_have_value(SECRET)
     expect(panel).to_contain_text("cedar.example")
     page.goto("/app#audit")
     expect(page.locator("#main")).to_contain_text("Proved an email domain")

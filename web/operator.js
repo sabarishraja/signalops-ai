@@ -60,7 +60,7 @@ export function companiesPage(state) {
 }
 
 const changes = { 'company.suspended': 'Suspended', 'company.reactivated': 'Reactivated', 'company.limit_changed': 'Changed the monthly limit',
-  'company.domain_approved': 'Approved a domain', 'company.domain_proven': 'The company proved a domain', 'company.domain_removed': 'Removed a domain', 'company.sso_optional': 'Stopped requiring single sign-on',
+  'company.domain_approved': 'Approved a domain', 'company.domain_proven': 'Proved a domain by DNS', 'company.domain_removed': 'Removed a domain', 'company.sso_optional': 'Stopped requiring single sign-on',
   'company.contract_changed': 'Saved the contract', 'company.closing_scheduled': 'Scheduled closing', 'company.closing_cancelled': 'Kept the company' };
 
 export function companyDetailPage(state) {
@@ -78,6 +78,6 @@ export function companyDetailPage(state) {
       '<input name="run_limit" type="number" min="0" max="100000" step="1" inputmode="numeric" required value="' + company.run_limit + '"></label>' + button('Save limit',{type:'submit'}) + '</div><p class="form-error" id="company-limit-error" role="alert"></p></form>') + domainsPanel(company) +
     contractPanel(company) + '</div><div>' + panel('People','<ul class="people">' + company.members.map(item => '<li><div><strong>' + html(item.name || item.email) + '</strong><small class="muted">' + (item.name ? html(item.email) + ' · ' : '') +
       (item.seen_at ? 'Last seen ' + shortDay(item.seen_at) : 'Signed out') + '</small></div>' + badge('plain',item.role.replace(/^./,letter => letter.toUpperCase())) + '</li>').join('') + '</ul>') +
-    panel('Changes you made',company.history.length ? '<ul class="people">' + company.history.map(item => '<li><div><strong>' + (changes[item.action] ?? html(item.action)) + '</strong><small class="muted">' + (['company.limit_changed','company.contract_changed','company.closing_scheduled'].includes(item.action) || item.action.startsWith('company.domain_') ? html(item.summary) + ' · ' : '') + when(item.at) + '</small></div></li>').join('') + '</ul>'
+    panel('History',company.history.length ? '<ul class="people">' + company.history.map(item => '<li><div><strong>' + (changes[item.action] ?? html(item.action)) + '</strong><small class="muted">' + (['company.limit_changed','company.contract_changed','company.closing_scheduled'].includes(item.action) || item.action.startsWith('company.domain_') ? html(item.summary) + ' · ' : '') + html(item.actor) + ' · ' + when(item.at) + '</small></div></li>').join('') + '</ul>'
       : '<p class="panel-body muted fine">None yet. The company sees your changes in its audit log, as SignalOps.</p>') + closingPanel(company) + '</div></div>';
 }

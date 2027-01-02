@@ -4,6 +4,8 @@ import sqlite3
 from datetime import timedelta
 
 import dns.exception
+import dns.message
+import dns.name
 import dns.resolver
 import pytest
 
@@ -134,6 +136,39 @@ def test_a_code_cancelled_during_the_lookup_approves_nothing(ana, zone, monkeypa
     assert ana.get(url(ana)).json()["domains"] == []
 
 
+def test_an_alias_is_not_proof(ana, zone):
+    """A wildcard alias to a hosting company would let that company's other customers answer for the domain."""
+    record = ask(ana)
+    zone[record["name"]] = dns_lookup.Alias()
+    answer = check(ana)
+    assert answer.status_code == 409 and "CNAME" in answer.json()["detail"]
+    assert ana.get(url(ana)).json()["domains"] == []
+
+
+def test_removing_a_domain_ends_a_code_the_previous_release_left(ana, zone, operator, tmp_path):  # noqa: F811
+    """After a rollback the operator may approve a domain by hand, in a release that knows nothing of codes."""
+    add(zone, ask(ana))
+    with sqlite3.connect(next(tmp_path.rglob("*.sqlite3"))) as connection:
+        connection.execute("INSERT INTO company_domains VALUES ('acme.example', ?, '2027-01-01')", (company_id(operator),))
+    own = check(ana)
+    assert own.status_code == 409 and "already approved for your company" in own.json()["detail"]
+    assert operator.delete(f"/api/operator/companies/{company_id(operator)}/domains/acme.example").status_code == 200
+    assert check(sign_in(ANA)).status_code == 404
+
+
+def test_slow_dns_cannot_use_up_the_server(ana, zone, monkeypatch):
+    add(zone, ask(ana))
+    taken = [sso.DNS_TURNS.acquire(blocking=False) for _ in range(sso.DNS_AT_ONCE)]
+    assert all(taken)
+    try:
+        assert check(ana).status_code == 429
+    finally:
+        for _ in taken:
+            sso.DNS_TURNS.release()
+    zone["_signalops.acme.example"] = dns_lookup.DnsDown()
+    assert [check(ana).status_code for _ in range(sso.DNS_AT_ONCE + 1)] == [502] * (sso.DNS_AT_ONCE + 1)  # Each gives its turn back.
+
+
 def test_cancelling(ana):
     ask(ana)
     assert ana.delete(f"{domains(ana)}/acme.example").json()["pending"] == []
@@ -190,8 +225,21 @@ class Answer:
         self.strings = strings
 
 
+class Answers(list):
+    canonical_name = dns.name.from_text("_signalops.acme.example.")
+
+
+def test_an_alias_is_noticed(monkeypatch):
+    found = Answers([Answer(b"signalops-verify=abc")])
+    found.canonical_name = dns.name.from_text("tenant.hoster.example.")
+    monkeypatch.setattr(dns.resolver.Resolver, "__init__", lambda self: None)
+    monkeypatch.setattr(dns.resolver.Resolver, "resolve", lambda self, *args, **options: found)
+    with pytest.raises(dns_lookup.Alias):
+        dns_lookup.txt("_signalops.acme.example")
+
+
 @pytest.mark.parametrize("outcome, expected", [
-    ([Answer(b"signalops-", b"verify=abc"), Answer(b"\xff")], ["signalops-verify=abc", "\ufffd"]),
+    (Answers([Answer(b"signalops-", b"verify=abc"), Answer(b"\xff")]), ["signalops-verify=abc", "\ufffd"]),
     (dns.resolver.NXDOMAIN(), []),
     (dns.resolver.NoAnswer(response=dns.message.make_response(dns.message.make_query("a.example", "TXT"))), []),
 ])

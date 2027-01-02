@@ -1123,7 +1123,11 @@ async function saveSso(method, body, message) {
 
 async function saveDomain(method, path, body, message) {
   state.sso = await api(workspaceUrl('/domains' + path),{method,body});
+  // The provider's form is beside it. A provider may show its secret only once, so what was typed there must stay.
+  const typed = new FormData(document.getElementById('sso-form') ?? undefined);
   render(route(),{preserve:true});
+  const form = document.getElementById('sso-form');
+  if (form) for (const [name,value] of typed) form.elements[name].value = value;
   notify(message);
 }
 
