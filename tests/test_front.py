@@ -137,3 +137,30 @@ def test_the_accuracy_squares_are_the_unseen_results(client):
     for text in (f"It flagged {score.tp + score.fp}.", f"{score.tp + score.fn} were there.", f"{score.tp} were real", f"found {score.tp},",
                  f"{score.fp} flagged but wrong, {score.tp} found, {score.fn} missed"):
         assert text in page, text
+
+
+def test_a_shared_link_to_the_tour_shows_a_card(make_client):
+    http, _ = make_client(public_mode=True)
+    with http:
+        text = http.get("/app?tour=1").text
+        for tag in ("og:title", "og:description", "og:image:alt"):
+            assert re.search(rf'property="{tag}" content="[^"]{{20,}}"', text), tag
+        assert 'property="og:url" content="https://signalops.sabarishraja.com/app?tour=1"' in text
+        image = re.search(r'property="og:image" content="https://signalops\.sabarishraja\.com(/[^"]+)"', text).group(1)
+        picture = http.get(image)
+        assert picture.headers["content-type"] == "image/png"
+        assert (int.from_bytes(picture.content[16:20], "big"), int.from_bytes(picture.content[20:24], "big")) == (1200, 630)
+        assert len(picture.content) < 300_000
+
+
+def test_a_server_for_companies_shows_no_demo_card(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    from tests.people import ORIGIN, service_env
+
+    service_env(monkeypatch, tmp_path)
+    from signalops.main import app
+
+    with TestClient(app, base_url=ORIGIN) as http:
+        text = http.get("/app").text
+    assert "og:" not in text and "<!--demo" not in text and 'id="main"' in text
